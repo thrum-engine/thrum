@@ -8,7 +8,6 @@ use thrum_test_support::Scratch;
 
 use super::{Use, chosen, names::used_for, stances};
 use crate::demo::{Keys, ModelWriter, Node, Part};
-use crate::material::Model;
 use crate::rig::Gaits;
 
 #[test]
@@ -156,7 +155,7 @@ fn gaits_named(model: &ModelWriter, prefix: &str) -> Option<Gaits> {
     let path = root.join("person.glb");
     model.write_glb(&path).expect("write");
     let bytes = std::fs::read(&path).expect("read");
-    let mut model = Model::read(Path::new(""), &path, &bytes).expect("glTF");
+    let mut model = crate::material::import::read(Path::new(""), &path, &bytes).expect("glTF");
     for clip in &mut model.clips {
         clip.name.insert_str(0, prefix);
     }
@@ -247,7 +246,7 @@ fn the_template_s_person_walks_and_runs_with_her_feet_still_on_the_ground() {
     let assets = "../thrum-cli/templates/3d/assets/person.glb";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(assets);
     let bytes = std::fs::read(&path).expect("person.glb");
-    let model = Model::read(Path::new(""), &path, &bytes).expect("glTF");
+    let model = crate::material::import::read(Path::new(""), &path, &bytes).expect("glTF");
     let found = crate::rig::gaits(&path, &model)
         .expect("cooks")
         .expect("gaits");
@@ -412,7 +411,7 @@ fn people() -> Vec<(&'static str, Gaits)> {
         let bytes = std::fs::read(&path).expect(file);
         let root = path.parent().expect("a folder");
         let own = path.file_name().expect("a name");
-        let model = Model::read(root, Path::new(own), &bytes).expect(file);
+        let model = crate::material::import::read(root, Path::new(own), &bytes).expect(file);
         let gaits = crate::rig::gaits(&path, &model).expect(file).expect(file);
         (file, gaits)
     })

@@ -7,11 +7,14 @@ use std::path::{Path, PathBuf};
 use glam::Vec3;
 use serde::Serialize;
 
-use crate::{CookError, document::guarded, material::Model, mesh::Primitive, rig::Posed};
+use crate::{
+    CookError, document::guarded, material::Model, mesh::primitive::Primitive, rig::Posed,
+};
 use surface::Surface;
 
 mod body;
 mod findings;
+mod geometry;
 mod maps;
 mod rays;
 mod surface;
@@ -169,8 +172,9 @@ pub struct Finding {
 pub fn appraise(root: &Path, path: &Path) -> Result<Appraisal, CookError> {
     let bytes = crate::fs::read(path)?;
     guarded(|| {
-        let model = Model::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
-        let (document, buffers) = crate::mesh::open(path)?;
+        let model =
+            crate::material::import::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
+        let (document, buffers) = crate::document::load(path)?;
         let parts = crate::mesh::primitives(&document, &buffers, &model)?;
         if parts.is_empty() {
             return Err(CookError::Source(crate::level::no_mesh(&model)));
@@ -178,7 +182,9 @@ pub fn appraise(root: &Path, path: &Path) -> Result<Appraisal, CookError> {
         let posed = crate::rig::posed(path, &model)?;
         let surface = Surface::read(&parts);
         let studies = match &model.level {
-            Some(outline) => outline.studies(&document, &buffers, &model, |_, _| None)?,
+            Some(outline) => {
+                crate::level::studies(outline, &document, &buffers, &model, |_, _| None)?
+            }
             None => vec![taken::study(&crate::mesh::everything(
                 &document, &buffers, &model,
             )?)],

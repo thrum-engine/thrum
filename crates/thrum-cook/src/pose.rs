@@ -17,11 +17,16 @@ use thrum_asset::{MeshProduct, ProductBytes, animation::SkinVertex};
 use crate::{
     cooker::{classify_source, supported_sources},
     document::guarded,
-    inspect::{Bounds3, InspectError},
-    mesh::{Read, normal_matrix, unpacked},
+    inspect::{
+        model::Read,
+        records::{Bounds3, InspectError},
+    },
+    mesh::{primitive::normal_matrix, unpacked},
     rig,
     weld::Run,
 };
+
+pub use crate::rig::pose::{Moment, PosedJoint};
 
 /// A model at one moment: +Y up, right-handed and in the metres of the file, as glTF has it.
 #[derive(Clone, Debug, Serialize)]
@@ -46,49 +51,6 @@ pub struct Pose {
     /// Which way each faces, with a length of one.
     #[serde(skip)]
     pub normals: Vec<[f32; 3]>,
-}
-
-/// A moment of a clip, and what sampling the clip does to it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Moment {
-    /// The clip's name in a game.
-    pub clip: String,
-    /// Seconds into the clip.
-    pub time: f32,
-    /// How many seconds the clip lasts.
-    pub length: f32,
-    /// The same moment on the clock of the file, whose first key need not lie at zero.
-    pub time_in_file: f32,
-    /// The samples on both sides of the moment, from 0.
-    pub between: [usize; 2],
-    /// How far the moment lies from the first of them to the second, from 0 to 1.
-    pub along: f32,
-    /// How many samples the clip was cooked into, spread evenly over its length.
-    pub samples: usize,
-    /// How far sampling alone puts the farthest joint, in metres, from where the file's own keys
-    /// would put it if they were cooked at this very moment.
-    pub joints_off: f32,
-    /// The same for the farthest vertex.
-    pub vertices_off: f32,
-}
-
-/// A node that moves or bends something, where it is at the moment.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct PosedJoint {
-    /// Its name in the file.
-    pub name: Option<String>,
-    /// Its index among the nodes of the file.
-    pub node: usize,
-    /// The joint that it hangs from, by its place in this list.
-    pub parent: Option<usize>,
-    /// Its place below its parent.
-    pub translation: [f32; 3],
-    /// Its turn below its parent, as a quaternion in XYZW order.
-    pub rotation: [f32; 4],
-    /// Its scale below its parent.
-    pub scale: [f32; 3],
-    /// From its own space to the model's, column after column.
-    pub matrix: [f32; 16],
 }
 
 /// The vertices of one primitive as one node draws it.
@@ -274,7 +236,7 @@ impl Posable {
     }
 
     fn cook(path: &Path) -> Result<Self, PoseError> {
-        let read = crate::mesh::read(path)?;
+        let read = crate::inspect::model::read(path)?;
         let mut words = CookWords {
             notes: read.model.notes.clone(),
             ..CookWords::default()

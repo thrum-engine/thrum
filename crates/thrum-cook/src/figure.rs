@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use glam::{Mat4, Quat, Vec3};
 use thrum_asset::animation::{
-    JointTransform, LocomotionParts, LocomotionSet, MAX_FEET, NAME_BYTES, SkinVertex,
+    JointTransform, LocomotionParts, LocomotionSet, MAX_FEET, SkinVertex,
 };
 
 use crate::CookError;
@@ -22,6 +22,8 @@ use crate::locomotion::{
 mod air;
 mod climb;
 pub(crate) mod file;
+pub(crate) mod joints;
+pub(crate) mod motion;
 mod names;
 mod parts;
 pub(crate) mod report;
@@ -29,6 +31,8 @@ mod sole;
 pub(crate) mod step;
 
 use file::FigureFile;
+use joints::{above, named, spine};
+use motion::{Motion, Used, frames, raise, title, used};
 pub(crate) use names::{NotThere, Use, chosen, lacks, stances, uses, words};
 use step::{Points, Slide, Step, Way};
 
@@ -41,13 +45,6 @@ const SPINE_LIMIT: f32 = 0.3;
 /// Hips that travel further than this share of the leg's length in a gait's clip travel with it.
 const TRAVEL_SHARE: f32 = 0.1;
 
-/// One clip of a model: seconds, and its poses with the last at its end.
-pub(crate) struct Motion<'m> {
-    pub(crate) name: &'m str,
-    pub(crate) seconds: f32,
-    pub(crate) poses: &'m [JointTransform],
-}
-
 /// A figure found in a model.
 pub(crate) struct Found {
     pub(crate) set: LocomotionParts,
@@ -55,40 +52,6 @@ pub(crate) struct Found {
     pub(crate) slides: BTreeMap<usize, Slide>,
     /// Clips it goes without, one sentence each.
     pub(crate) notes: Vec<String>,
-}
-
-/// One clip that is used, on the way to a loop of the set.
-struct Used<'m, 'c> {
-    index: usize,
-    /// The set it belongs to: 0 with no stance, and its stance's.
-    set: usize,
-    kind: Use,
-    clip: &'c Motion<'m>,
-    frames: Vec<Vec<JointTransform>>,
-    /// Seconds from one frame to the next.
-    dt: f32,
-    step: Step,
-}
-
-impl Used<'_, '_> {
-    fn name(&self) -> String {
-        title(self.clip.name)
-    }
-
-    /// A clip that is played once, and does not lead to its own first frame.
-    fn once(&self) -> bool {
-        matches!(self.kind, Use::Jump | Use::Land)
-    }
-
-    fn goes(&self) -> bool {
-        matches!(self.kind, Use::Gait(_) | Use::Back(_))
-    }
-
-    /// How long its frames last.
-    fn seconds(&self) -> f32 {
-        let steps = self.frames.len() - usize::from(self.once() && self.frames.len() > 1);
-        self.dt * steps as f32
-    }
 }
 
 /// The set of `clips` on `skeleton`, where `chosen` says what they are for, in the stances of these
@@ -265,28 +228,6 @@ pub(crate) fn find(
 /// The least a turn on the spot turns in a cycle, in radians.
 const LEAST_TURN: f32 = 0.02;
 
-/// The frames of a clip of `joints` as it is played.
-fn used<'m, 'c>(clip: &'c Motion<'m>, index: usize, kind: Use, joints: usize) -> Used<'m, 'c> {
-    let whole = clip.poses.len() / joints;
-    let dt = clip.seconds / (whole.max(2) as f32 - 1.0);
-    let (set, kind) = kind.parted();
-    let mut used = Used {
-        index,
-        set,
-        kind,
-        clip,
-        frames: Vec::new(),
-        dt,
-        step: Step::default(),
-    };
-    used.frames = if used.once() {
-        clip.poses.chunks_exact(joints).map(<[_]>::to_vec).collect()
-    } else {
-        frames(clip, joints)
-    };
-    used
-}
-
 /// The set of clips that are ready to be its loops.
 fn assembled(
     skeleton: &Skeleton,
@@ -388,23 +329,6 @@ fn assembled(
     assemble(&source, skeleton, AxisConversion::None, Some(front))
 }
 
-/// Move the whole body of every frame up by what `by` gives for it.
-fn raise(
-    skeleton: &Skeleton,
-    thigh: usize,
-    frames: &mut [Vec<JointTransform>],
-    by: impl Fn(usize) -> f32,
-) {
-    // The joint that everything over the legs hangs from. Joint 0 is the origin and stands still.
-    let mut top = thigh;
-    while let Some(up) = above(skeleton, top) {
-        top = up;
-    }
-    for (index, frame) in frames.iter_mut().enumerate() {
-        frame[top].translation[1] += by(index);
-    }
-}
-
 /// Keep a turn's clip facing one way: what it turns from its first frame to its last is taken out.
 fn face(skeleton: &Skeleton, thigh: usize, frames: &mut [Vec<JointTransform>]) {
     let count = frames.len();
@@ -473,52 +397,6 @@ pub(crate) fn standing(
         ..Source::default()
     };
     assemble(&source, skeleton, AxisConversion::None, Some(Vec3::Z))
-}
-
-/// A clip's name as a set holds it: a long one without its exporter's prefix, or two clips under one
-/// long prefix would be cut to the same name.
-pub(crate) fn title(name: &str) -> String {
-    let own = name.rsplit('|').next().unwrap_or(name);
-    let name = if name.len() > NAME_BYTES { own } else { name };
-    let mut end = name.len().min(NAME_BYTES);
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    name[..end].to_owned()
-}
-
-/// A clip's frames for a loop, whose last leads to its first: without the last of a clip that
-/// ends as it begins.
-fn frames(clip: &Motion<'_>, joints: usize) -> Vec<Vec<JointTransform>> {
-    let mut frames: Vec<_> = clip.poses.chunks_exact(joints).map(<[_]>::to_vec).collect();
-    if frames.len() > 1 {
-        let (first, last) = (&frames[0], &frames[frames.len() - 1]);
-        let same = first.iter().zip(last).all(|(a, b)| {
-            let turn = Quat::from_array(a.rotation).dot(Quat::from_array(b.rotation));
-            turn.abs() > 0.999_9
-        });
-        if same {
-            frames.pop();
-        }
-    }
-    frames
-}
-
-/// The parent of `joint`, but for the origin's.
-pub(crate) fn above(skeleton: &Skeleton, joint: usize) -> Option<usize> {
-    let parent = skeleton.joints[joint].parent as usize;
-    (joint > 0 && parent > 0).then_some(parent)
-}
-
-pub(crate) fn named(skeleton: &Skeleton, joint: usize, parts: &[&str]) -> bool {
-    let name = skeleton.names[joint].to_lowercase();
-    let helper = words(&skeleton.names[joint]).iter().any(|word| {
-        matches!(
-            &**word,
-            "ik" | "ctrl" | "control" | "pole" | "target" | "roll" | "end" | "leaf"
-        )
-    });
-    !helper && parts.iter().any(|part| name.contains(part))
 }
 
 /// The legs: thigh, shin and foot, by the names of the feet, and without those by which chains end
@@ -594,31 +472,6 @@ fn legs(skeleton: &Skeleton, rest: &[Mat4], loops: &[Used<'_, '_>]) -> Vec<[usiz
     legs.truncate(MAX_FEET.min(4));
     legs.sort_unstable();
     if legs.len() < 2 { Vec::new() } else { legs }
-}
-
-/// The spine: joints named for it, each above the next.
-fn spine(skeleton: &Skeleton) -> Vec<usize> {
-    let mut spine: Vec<usize> = Vec::new();
-    for joint in 1..skeleton.joints.len() {
-        if !named(
-            skeleton,
-            joint,
-            &["spine", "chest", "torso", "neck", "head"],
-        ) {
-            continue;
-        }
-        let mut parent = above(skeleton, joint);
-        while let (Some(up), Some(last)) = (parent, spine.last()) {
-            if up == *last {
-                break;
-            }
-            parent = above(skeleton, up);
-        }
-        if spine.is_empty() || parent.is_some() {
-            spine.push(joint);
-        }
-    }
-    spine
 }
 
 /// Keep a gait's clip in its place: straight travel from its first frame to its last is taken out

@@ -9,9 +9,10 @@ use serde_json::Value;
 use syn::{Block, Expr, Lit, Pat, Stmt, Type, spanned::Spanned as _, visit::Visit};
 
 use super::{
-    Form, Sources, Spot, Thing, Whole,
-    names::{Calls, Constants, Functions, Locals, Loops, Methods, Names, Places},
-    near, number_of,
+    Sources, Spot, Thing,
+    names::{Calls, Constants, Functions, Locals, Loops, Methods, Names, Places, last, two},
+    near,
+    style::{Form, Whole, number_of},
 };
 
 type Told<T> = Result<T, String>;
@@ -205,21 +206,6 @@ fn bare(mut expr: &Expr) -> &Expr {
             _ => return expr,
         };
     }
-}
-
-pub(super) fn last(path: &syn::Path) -> String {
-    path.segments
-        .last()
-        .map_or_default(|part| part.ident.to_string())
-}
-
-/// `Transform3d` and `at` of `Transform3d::at`.
-pub(super) fn two(path: &syn::Path) -> (String, String) {
-    let before = path.segments.iter().rev().nth(1);
-    (
-        before.map_or_default(|part| part.ident.to_string()),
-        last(path),
-    )
 }
 
 /// A number as it is written, with its sign.

@@ -1,7 +1,9 @@
 //! A process runs one game. Keep only the most recent validated graph,
 //! shared with the cook thread. Recheck content, including absent files, so
 //! editors that replace a file or preserve its timestamp cannot fool it.
-use super::{Path, PathBuf, Refusal, Result, Value, fs};
+use crate::{Result, fs, refusal::Refusal};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
 use std::{
     collections::BTreeSet,
     io::ErrorKind,
@@ -84,15 +86,18 @@ pub(crate) fn game_folder(directory: &Path) -> std::result::Result<(), Refusal> 
     .with("folder", directory.display().to_string()))
 }
 
-pub(crate) fn matched(directory: &Path, legacy: Option<&Path>) -> Result<Arc<Value>> {
-    game_folder(directory)?;
+pub(super) fn read_or_resolve(
+    directory: &Path,
+    legacy: Option<&Path>,
+    resolve: impl FnOnce() -> Result<Value>,
+) -> Result<Arc<Value>> {
     let mut slot = GRAPH.lock().expect("game graph");
     if let Some(graph) = slot.as_ref()
         && graph.fresh(directory, legacy)?
     {
         return Ok(Arc::clone(&graph.metadata));
     }
-    let document = super::resolve_match(directory, legacy, true)?;
+    let document = resolve()?;
     let graph = slot.insert(Graph::new(directory, legacy, document)?);
     Ok(Arc::clone(&graph.metadata))
 }

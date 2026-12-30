@@ -2,11 +2,15 @@
 //! function of the lifted sources and toolchain. The latter must run on
 //! each newly compiled game, even if a rules receipt already exists.
 use super::{
-    Cargo, CheckedBy, Result, check_isolated, check_syntax, digest, probe, read_local,
-    read_sources, rules_manifest, source_identity, source_path, target, text, validate_package,
-    write_changed,
+    files::{digest, read_local, read_sources, source_identity, source_path, validate_package},
+    isolation::{CheckedBy, check_isolated, check_syntax, rules_manifest, write_changed},
+    probe,
 };
-use crate::engine::{self, Stage};
+use crate::engine::{self, Cargo, Stage};
+use crate::{
+    Result,
+    metadata::{target, text},
+};
 use crate::{fs, own::held};
 use sha2::{Digest, Sha256};
 use std::{

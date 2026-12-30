@@ -29,7 +29,7 @@ pub(super) fn records(root: &Path, json_mode: bool) -> crate::Result<Vec<Value>>
         let path = path.ok_or("the names of soils and maps need to be UTF-8")?;
         Ok(path.replace(std::path::MAIN_SEPARATOR, "/"))
     };
-    let files = super::files(root)?;
+    let files = super::inputs::files(root)?;
     let mut folders = BTreeMap::<_, Vec<&Path>>::new();
     for file in &files {
         if let Some(folder) = thrum_cook::soil_folder(file) {
@@ -39,7 +39,7 @@ pub(super) fn records(root: &Path, json_mode: bool) -> crate::Result<Vec<Value>>
     let refused = |file: &Path, message: String, fix: &str| {
         let finding = json!({"code": "T0611", "file": file, "line": 1, "column": 1,
             "message": message, "suggested_fix": fix});
-        Box::<dyn std::error::Error>::from(super::diagnostic(&finding, json_mode))
+        Box::<dyn std::error::Error>::from(super::inputs::diagnostic(&finding, json_mode))
     };
     let mut records = Vec::new();
     for (folder, pictures) in folders {
@@ -79,7 +79,7 @@ pub(super) fn arguments(record: &Value, map: &str) -> crate::Result<String> {
 pub(crate) fn placed(catalog: &str, game: &Path) -> String {
     let assets = format!("{:?}", game.join("assets/x").to_string_lossy());
     let assets = assets.trim_end_matches("x\"");
-    let world = format!("{:?}", game.join(super::SCENERY).to_string_lossy());
+    let world = format!("{:?}", game.join(super::inputs::SCENERY).to_string_lossy());
     catalog
         .replace(
             "include_bytes!(\"../assets/",

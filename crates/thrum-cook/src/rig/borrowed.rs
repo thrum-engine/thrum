@@ -9,11 +9,11 @@ use std::path::Path;
 
 use glam::{Mat4, Quat, Vec3};
 
-use super::{ClipName, Keys, Layout, Local, Track, unit};
+use super::motion::{ClipName, Keys, Layout, Local, Track, scene_nodes, tracks, unit};
 use crate::CookError;
 use crate::figure::file::{self, FigureFile};
 use crate::figure::{NotThere, uses};
-use crate::material::{Model, beside};
+use crate::{document::beside, material::Model};
 
 /// How far a bone's rest may turn from the motion's, in radians: five degrees.
 const APART: f32 = 0.0873;
@@ -66,9 +66,7 @@ impl Tree {
             locals: nodes.iter().map(Local::of).collect(),
             worlds: vec![Mat4::IDENTITY; nodes.len()],
         };
-        let mut open: Vec<_> = super::scene_nodes(document)
-            .map(|node| (node, None))
-            .collect();
+        let mut open: Vec<_> = scene_nodes(document).map(|node| (node, None)).collect();
         while let Some((node, parent)) = open.pop() {
             let index = node.index();
             tree.parents[index] = parent;
@@ -140,7 +138,7 @@ pub(crate) fn borrow(
             let reason = format!("{motion:?} is this model itself, whose clips it has already");
             return Err(refuse(motion, reason, "Take it out of `motion`"));
         }
-        let (lender, _) = crate::mesh::open(&root.join(&found))?;
+        let (lender, _) = crate::document::load(&root.join(&found))?;
         for animation in lender.animations() {
             let name = animation.name().map_or("", str::trim);
             let known = clips.iter().any(|clip: &ClipName| clip.name == name);
@@ -243,7 +241,7 @@ impl Lender {
         document: &gltf::Gltf,
         layout: &Layout,
     ) -> Result<Result<Self, Vec<String>>, CookError> {
-        let (lent, buffers) = crate::mesh::open(path)?;
+        let (lent, buffers) = crate::document::load(path)?;
         let (own, other) = (Tree::read(document), Tree::read(&lent));
         Ok(fits(layout, &own, &other).map(|fits| Self {
             document: lent,
@@ -257,7 +255,7 @@ impl Lender {
         let joint = |node: usize| self.fits.get(&node).map(|fit| fit.joint);
         let fit_of: BTreeMap<usize, &Fit> =
             self.fits.values().map(|fit| (fit.joint, fit)).collect();
-        super::tracks(animation, &self.buffers, joint)
+        tracks(animation, &self.buffers, joint)
             .into_iter()
             .filter_map(|mut track| {
                 let fit = fit_of.get(&track.joint)?;

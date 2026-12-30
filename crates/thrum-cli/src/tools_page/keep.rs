@@ -10,13 +10,9 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Browser, reply};
+use super::{Browser, http::reply};
 use crate::fs::Run as _;
-use crate::{
-    ProcessEnvironment, Result,
-    mcp::moment::{self, Moment},
-    refusal,
-};
+use crate::{Result, process::Recent, refusal, review::stage::Turns};
 
 /// The game that is played, and where its tools answer.
 pub(super) struct Keeper {
@@ -39,7 +35,7 @@ impl Keeper {
         let keeper = Self::new(&self.game, &self.address, &self.browser);
         let work = move || {
             let person = !keeper.browser.unattended;
-            let told = match keeper.keep(moment::SECONDS, person) {
+            let told = match keeper.keep(None, person) {
                 Ok(kept) => format!(
                     "{}. Paste this to your agent{}:\n{}",
                     kept["says"].as_str().unwrap_or_default(),
@@ -64,7 +60,7 @@ impl Keeper {
     /// The person pressed the button on the page, which waits for the marker on `socket`.
     pub(super) fn for_the_page(&self, mut socket: TcpStream, asked: &Value) {
         let keeper = Self::new(&self.game, &self.address, &self.browser);
-        let seconds = asked["seconds"].as_u64().unwrap_or(moment::SECONDS);
+        let seconds = asked["seconds"].as_u64();
         let work = move || {
             let answer = keeper
                 .keep(seconds, false)
@@ -79,21 +75,30 @@ impl Keeper {
         );
     }
 
-    fn keep(&self, seconds: u64, copy: bool) -> Result<Value> {
-        let environment = ProcessEnvironment::from_vars(self.browser.vars.iter().cloned());
-        let moment = Moment {
-            seconds,
-            label: None,
-            pinned: false,
-        };
-        let copies = |marker: &str| copy && clip(marker);
-        moment::keep_from(
+    pub(super) fn play(&self, turns: Turns) -> thread::JoinHandle<()> {
+        let game = self.game.clone();
+        let browser = self.browser.for_agent();
+        thread::spawn(move || {
+            let (review, environment) = browser.review();
+            (review.play)(&game, &environment, turns);
+        })
+    }
+
+    fn keep(&self, seconds: Option<u64>, copy: bool) -> Result<Value> {
+        let (review, environment) = self.browser.review();
+        (review.keep)(
             &self.game,
             &environment,
-            Some(&self.address),
-            &moment,
-            copies,
+            &Recent {
+                seconds,
+                address: &self.address,
+                clipboard: copy.then_some(clip),
+            },
         )
+    }
+
+    pub(super) fn game(&self) -> &Path {
+        &self.game
     }
 }
 
@@ -113,7 +118,68 @@ fn clip(line: &str) -> bool {
     clip.wait().is_ok_and(|ended| ended.success()) && wrote
 }
 
-/// Whether a message of the game asks for this.
-pub(super) fn asks(message: &Value) -> bool {
-    message["event"] == "keep_moment"
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ProcessEnvironment, process::Review, review::stage::Stage};
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_review_page_keeps_its_game_and_build_inputs_across_nested_sessions() -> Result<()> {
+        let review = Review {
+            play: |game, environment, turns| {
+                let mut tick = 0;
+                turns.run(|ask| {
+                    tick += ask["step"].as_u64().ok_or("missing ticks")?;
+                    let answer =
+                        json!({"game":game, "debug":environment.web_debug_names, "tick":tick});
+                    Ok((Vec::new(), answer))
+                });
+            },
+            keep: |game, environment, recent| {
+                Ok(json!({
+                    "game": game, "debug": environment.web_debug_names, "address": recent.address,
+                    "seconds": recent.seconds, "copy": recent.clipboard.is_some(),
+                }))
+            },
+        };
+        let environment =
+            ProcessEnvironment::selected([("THRUM_WEB_DEBUG_NAMES".into(), "1".into())], review);
+        let game = Path::new("one-game");
+        let keeper = Keeper::new(game, "here", &environment.browser.for_agent());
+        assert_eq!(
+            keeper.keep(Some(7), false)?,
+            json!({"game":game, "debug":true, "address":"here", "seconds":7, "copy":false})
+        );
+        let mut stage = Stage::default();
+        for ticks in [2, 3] {
+            stage.ask(json!({"step":ticks}), |turns| keeper.play(turns));
+        }
+        let start = Instant::now();
+        loop {
+            let (_, body) = stage.get("/review/beside").expect("paired turn state");
+            let state: Value = serde_json::from_slice(&body)?;
+            if state["working"] == false {
+                assert_eq!(
+                    state["answer"],
+                    json!({"game":game, "debug":true, "tick":5})
+                );
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the worker answered"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        let private = Keeper::new(game, "replay", &environment.browser.private());
+        assert_eq!(
+            private.keep(None, false)?,
+            json!({"game":game, "debug":false, "address":"replay", "seconds":null, "copy":false})
+        );
+        let person = Keeper::new(game, "person", &environment.browser);
+        assert_eq!(person.keep(None, true)?["copy"], true);
+        Ok(())
+    }
 }

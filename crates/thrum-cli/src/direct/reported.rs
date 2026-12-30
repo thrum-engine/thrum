@@ -3,7 +3,7 @@
 //! precise artifact, including when Cargo keeps intermediates outside target.
 
 use super::{Answer, Cargo, Kept, Result, Value, fs, resolution, run};
-use crate::rules::has_kind;
+use crate::metadata::has_kind;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind},

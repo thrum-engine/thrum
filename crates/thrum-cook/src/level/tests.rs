@@ -194,7 +194,7 @@ fn a_shape_that_names_an_object_is_that_objects_and_any_other_stands_by_itself()
     let arch = solids("yard#Gate");
     assert_eq!(arch.by, By::Maker);
     assert_eq!(arch.surface.as_ref().expect("a box").triangles.len(), 12);
-    let outline = crate::material::Model::read(
+    let outline = crate::material::import::read(
         folder.0.as_ref(),
         Path::new("yard.level.glb"),
         &std::fs::read(folder.path("yard.level.glb")).expect("the file"),
@@ -296,7 +296,7 @@ fn what_a_maker_may_not_have_meant_is_told_by_name() {
     );
     let bytes = std::fs::read(folder.path("yard.level.glb")).expect("the file");
     let model =
-        crate::material::Model::read(folder.0.as_ref(), Path::new("yard.level.glb"), &bytes);
+        crate::material::import::read(folder.0.as_ref(), Path::new("yard.level.glb"), &bytes);
     let notes = model.expect("a level").notes;
     for start in [
         "'UCX_Alnoe' is the shape of 'Alnoe'",
@@ -328,7 +328,7 @@ fn a_file_that_cannot_be_read_names_the_object_as_its_maker_does() {
     );
     let bytes = std::fs::read(folder.path("yard.level.glb")).expect("the file");
     let model =
-        crate::material::Model::read(folder.0.as_ref(), Path::new("yard.level.glb"), &bytes);
+        crate::material::import::read(folder.0.as_ref(), Path::new("yard.level.glb"), &bytes);
     let notes = model.expect("a level").notes;
     assert!(
         notes

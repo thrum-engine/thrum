@@ -5,16 +5,20 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use thrum_review::{
-    CaptureRef, FrameInput, Marker, MarkerPoint, ResolvedMarker, Sequence, TakeStore,
-};
+use thrum_review::{CaptureRef, FrameInput, Marker, ResolvedMarker, Sequence, TakeStore};
 
 use super::{
     super::Purpose,
     Refusal, Result, Session, Value, checked, json,
     retain::{Kept, RetainedContext, TurnStart, keep, paused_frame},
 };
-use crate::{ProcessEnvironment, command_table::CommandTable, fs, review};
+use crate::{
+    ProcessEnvironment, fs,
+    review::{
+        replay,
+        takes::{place, thing_at},
+    },
+};
 
 /// What a person means by "just now", in seconds.
 pub(crate) const SECONDS: u64 = 30;
@@ -43,6 +47,22 @@ impl<'a> Moment<'a> {
     }
 }
 
+/// Keep a page's own game. Only the key in an attended game offers the clipboard.
+pub(crate) fn keep_recent(
+    game: &Path,
+    environment: &ProcessEnvironment,
+    asked: &crate::process::Recent<'_>,
+) -> Result<Value> {
+    let moment = Moment {
+        seconds: asked.seconds.unwrap_or(SECONDS),
+        label: None,
+        pinned: false,
+    };
+    keep_from(game, environment, Some(asked.address), &moment, |marker| {
+        asked.clipboard.is_some_and(|clip| clip(marker))
+    })
+}
+
 /// Keep what was just played in the game that answers at `address`, from a session of its own, and
 /// tell the person who plays it. `copies` puts the marker on their clipboard if it can.
 pub(crate) fn keep_from(
@@ -52,8 +72,7 @@ pub(crate) fn keep_from(
     moment: &Moment<'_>,
     copies: impl FnOnce(&str) -> bool,
 ) -> Result<Value> {
-    let table = CommandTable::default_table()?;
-    let mut session = Session::new(&table, game, environment);
+    let mut session = Session::new(game, environment);
     let mut input = json!({"target": "attach"});
     if let Some(address) = address {
         input["tools_url"] = address.into();
@@ -90,20 +109,6 @@ fn pointed(points: &Value, from: u64) -> Option<Value> {
     }
     let over = &points["under_pointer"];
     (points["pointing"] == true && within(over)).then(|| over.clone())
-}
-
-/// Where in its picture a thing was pointed at, as shares of the width and height.
-fn place(found: &Value) -> Option<MarkerPoint> {
-    let share =
-        |axis: usize| Some(found["pixel"][axis].as_f64()? / found["extent"][axis].as_f64()?);
-    MarkerPoint::new(share(0)?, share(1)?).ok()
-}
-
-/// What the person pointed at, as a take keeps it. A marker with the same point names the thing.
-pub(crate) fn thing_at(events: &[thrum_review::TakeEvent], point: Option<MarkerPoint>) -> Value {
-    let told = events.iter().find(|event| event.kind == "pointed");
-    let told = told.filter(|event| point.is_none() || place(&event.payload["what"]) == point);
-    told.map_or(Value::Null, |event| event.payload["what"].clone())
 }
 
 /// The frame of a moment that nothing drew: the tick alone.
@@ -258,7 +263,7 @@ impl Session<'_> {
         let tick = frame.newer_tick;
         let recorded = recording.digests().find(|(at, _)| *at == tick);
         let recorded = recorded.map(|(_, digest)| format!("{digest:016x}"));
-        for (key, value) in review::local_settings(&take) {
+        for (key, value) in replay::local_settings(&take) {
             // A setting that has gone since leaves the others.
             drop(self.wire("set_setting", json!({"key": key, "value": value}))?);
         }

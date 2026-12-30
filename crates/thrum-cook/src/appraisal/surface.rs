@@ -9,10 +9,11 @@ use std::{
 use glam::Vec3;
 
 use super::{
+    geometry::{Edges, Opening, Shell, Triangle, whole},
     rays::{Backs, Rays},
     winding::{self, Turned},
 };
-use crate::mesh::Primitive;
+use crate::mesh::primitive::Primitive;
 
 /// Corners nearer than this share of the model's size are one point.
 const WELD: f32 = 1e-5;
@@ -23,104 +24,11 @@ const CRACK: f32 = 1e-3;
 const SEEN: f32 = 2e-4;
 /// An opening shorter than this share of the size round its rim is left alone.
 const LEAST_RIM: f32 = 0.02;
-/// The least that a shell holds, against its area to the power of 3/2. A sheet holds nothing.
-pub(super) const HOLDS: f32 = 0.004;
-/// The square of a sheet's rim is at least this many times its area: a square's is 16, and that of a
-/// bowl 6.
-pub(super) const SHEET_RIM: f32 = 8.0;
 /// How far two normals are turned from each other where the light shows a line, as a cosine: 9
 /// degrees.
 const BREAK: f32 = 0.988;
 /// An edge that is folded further than this is meant to be seen, as a cosine: 35 degrees.
 const FOLD: f32 = 0.82;
-
-/// One piece of surface whose triangles share edges.
-#[derive(Clone, Debug)]
-pub(super) struct Shell {
-    /// Its triangles, by their place in [`Surface::triangles`].
-    pub(super) triangles: Vec<u32>,
-    pub(super) area: f32,
-    volume: f32,
-    /// The sum of its triangles' areas along their normals: nothing for a closed shell.
-    pub(super) out: Vec3,
-    pub(super) low: Vec3,
-    pub(super) high: Vec3,
-    pub(super) openings: Vec<Opening>,
-}
-
-impl Shell {
-    /// How much it holds for its area: negative when its triangles face inwards.
-    fn held(&self) -> f32 {
-        self.volume / self.area.powf(1.5).max(f32::MIN_POSITIVE)
-    }
-
-    /// Whether it is round something and faces out.
-    pub(super) fn holds(&self) -> bool {
-        self.held() >= HOLDS
-    }
-
-    /// Its longest side.
-    pub(super) fn size(&self) -> f32 {
-        (self.high - self.low).max_element()
-    }
-
-    pub(super) fn is_sheet(&self) -> bool {
-        let rims = self.openings.iter().map(|opening| opening.rim);
-        let rim = rims.fold(0.0, f32::max);
-        rim > 0.0 && (self.held().abs() < HOLDS || rim * rim > SHEET_RIM * self.area)
-    }
-
-    pub(super) fn inside_out(&self) -> bool {
-        self.held() < -HOLDS && !self.is_sheet()
-    }
-
-    pub(super) fn middle(&self) -> Vec3 {
-        (self.low + self.high) * 0.5
-    }
-}
-
-/// A rim that no triangle goes on from.
-#[derive(Clone, Debug)]
-pub(super) struct Opening {
-    pub(super) rim: f32,
-    pub(super) middle: Vec3,
-    /// Its highest point.
-    pub(super) top: f32,
-    /// A few points of it.
-    points: Vec<Vec3>,
-    /// The share of its rim that another rim lies beside, and how far off that is on the mean.
-    pub(super) beside: f32,
-    pub(super) gap: f32,
-}
-
-/// One triangle in the scene, facing out as the file winds it.
-pub(super) struct Triangle {
-    pub(super) corners: [Vec3; 3],
-    normals: [Vec3; 3],
-    /// Its points once equal places are one.
-    pub(super) points: [u32; 3],
-    pub(super) uvs: [[f32; 2]; 3],
-    /// The primitive it is in.
-    pub(super) part: u32,
-    /// Twice its area along its normal.
-    pub(super) out: Vec3,
-}
-
-impl Triangle {
-    pub(super) fn area(&self) -> f32 {
-        self.out.length() * 0.5
-    }
-
-    pub(super) fn middle(&self) -> Vec3 {
-        (self.corners[0] + self.corners[1] + self.corners[2]) / 3.0
-    }
-
-    /// How large it is on its texture, whose side is one.
-    pub(super) fn uv_area(&self) -> f32 {
-        let [a, b, c] = self.uvs;
-        ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() * 0.5
-    }
-}
 
 /// Something found along edges or on triangles: how much of it, and where most of it is.
 #[derive(Clone, Copy, Debug, Default)]
@@ -145,10 +53,6 @@ pub(super) struct Surface {
     rays: OnceLock<Rays>,
     backs: OnceLock<Backs>,
 }
-
-/// Every edge by its two points, with the triangles at it, each by its place and the corner that it
-/// starts from.
-pub(super) type Edges = HashMap<[u32; 2], Vec<(u32, u8)>>;
 
 impl Surface {
     pub(super) fn size(&self) -> Vec3 {
@@ -211,7 +115,7 @@ impl Surface {
         surface.shells = surface.shells_of(&edges, known.len(), size);
         surface.broken = surface.broken_normals(&edges);
         surface.turned = surface.turned_normals();
-        surface.mixed = winding::mixed(&surface, &edges);
+        surface.mixed = winding::mixed(&surface.triangles, &edges);
         surface
     }
 
@@ -229,8 +133,8 @@ impl Surface {
         edges
     }
 
-    pub(super) fn end(&self, (triangle, corner): (u32, u8), end: usize) -> Vec3 {
-        self.triangles[triangle as usize].corners[(usize::from(corner) + end) % 3]
+    fn end(&self, (triangle, corner): (u32, u8), end: usize) -> Vec3 {
+        self.triangles[triangle as usize].end(corner, end)
     }
 
     fn shells_of(&self, edges: &Edges, points: usize, size: f32) -> Vec<Shell> {
@@ -442,15 +346,6 @@ impl Rim {
         let on = self.out.dot(other.out) > -0.3 && self.inward.dot(other.inward) < 0.3;
         (gap < reach && on).then_some(gap)
     }
-}
-
-/// The cell of a grid along one axis, from a number that is rounded already.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a float that is out of range ends at the last cell"
-)]
-pub(super) fn whole(axis: f32) -> i64 {
-    axis as i64
 }
 
 /// Every rim by the first of its points, with one of them.

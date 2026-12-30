@@ -1,25 +1,140 @@
 //! A save can precede its filesystem notice. Compare the cooker's own
 //! persisted fingerprints under the same gate as publication. This check
 //! asks only on explicit reload. Another command of this game may have cooked the save.
-use super::{AssetWatch, Assets};
+use super::{Assets, tell_notes};
+use crate::metadata;
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
-    sync::{Condvar, Mutex},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 use thrum_asset::{AssetStore, ContentHash, Head};
-use thrum_cook::StatCache;
+use thrum_cook::{DevServer, Publications, StatCache, watch_when};
 
 #[derive(Default)]
-pub(super) struct Progress {
-    pub(super) gate: Mutex<()>,
+struct Progress {
+    gate: Mutex<()>,
     next: Condvar,
 }
 
 impl Progress {
-    pub(super) fn completed(&self) {
+    fn completed(&self) {
         self.next.notify_all();
+    }
+}
+
+impl Assets {
+    pub(crate) fn watch(
+        &self,
+        directory: &Path,
+        legacy: Option<&Path>,
+        serve: bool,
+    ) -> crate::Result<AssetWatch> {
+        metadata::admit_cook(directory, legacy)?;
+        let publications = Arc::new(Publications::default());
+        let mut cooker = self.open_cooker()?;
+        publications.announce(cooker.generation());
+        let server = serve
+            .then(|| {
+                DevServer::start(
+                    "127.0.0.1:0",
+                    cooker.store().clone(),
+                    Arc::clone(&publications),
+                )
+            })
+            .transpose()?;
+        let source = self.root.clone();
+        let directory = directory.to_owned();
+        let legacy = legacy.map(Path::to_owned);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let progress = Arc::new(Progress::default());
+        let admission = Arc::clone(&progress);
+        let thread = thread::Builder::new()
+            .name("asset cook".into())
+            .spawn(move || {
+                let mut last_refusal = None;
+                let admit = || {
+                    let permit = admission.gate.lock();
+                    let permit = permit.unwrap_or_else(PoisonError::into_inner);
+                    if let Err(error) = metadata::admit_cook(&directory, legacy.as_deref()) {
+                        let error = error.to_string();
+                        if last_refusal.as_ref() != Some(&error) {
+                            let _reported = writeln!(io::stderr().lock(), "{error}");
+                            last_refusal = Some(error);
+                        }
+                        return None;
+                    }
+                    last_refusal = None;
+                    Some(permit)
+                };
+                let result = watch_when(&mut cooker, &source, &stopping, admit, |event| {
+                    admission.completed();
+                    match &event.report {
+                        Ok(report) => {
+                            if let Some(head) = report.published.or(report.followed) {
+                                publications.announce(head.generation);
+                            }
+                            let _reported = report.failed.iter().try_for_each(|(asset, error)| {
+                                writeln!(io::stderr().lock(), "{asset}: {error}")
+                            });
+                            let _reported = tell_notes(report);
+                        }
+                        Err(error) => {
+                            let _reported = writeln!(io::stderr().lock(), "{error}");
+                        }
+                    }
+                });
+                if let Err(error) = result {
+                    let _reported = writeln!(io::stderr().lock(), "{error}");
+                }
+            })?;
+        Ok(AssetWatch {
+            store: AssetStore::new(self.output.join("store")),
+            server,
+            progress,
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+pub(crate) struct AssetWatch {
+    store: AssetStore,
+    server: Option<DevServer>,
+    progress: Arc<Progress>,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl AssetWatch {
+    /// A rebuild's SDK check cannot refuse a pin while a previously admitted
+    /// cook is still writing or announcing its generation.
+    pub(crate) fn admission(&self) -> MutexGuard<'_, ()> {
+        // The gate holds nothing a panic could leave half done.
+        let gate = self.progress.gate.lock();
+        gate.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn origin(&self) -> Option<String> {
+        self.server
+            .as_ref()
+            .map(|server| format!("http://{}", server.address()))
+    }
+}
+
+impl Drop for AssetWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _joined = thread.join();
+        }
     }
 }
 

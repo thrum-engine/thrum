@@ -6,7 +6,10 @@ use thrum_asset::animation::{
     Arm, LimbKind, LimbRecord, LocomotionParts, MAX_LIMBS, SkinVertex, SocketRecord, pack_name,
 };
 
-use super::{above, file::FigureFile, named, spine};
+use super::{
+    file::FigureFile,
+    joints::{above, named, spine},
+};
 use crate::CookError;
 use crate::locomotion::{Skeleton, SourceBend};
 

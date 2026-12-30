@@ -1,11 +1,8 @@
 //! A live MCP trace can use the accepted program without starting Cargo.
 //! Only the executable inputs and the publication are shared. The replay has
 //! its own tools marker, process, world, submission sequence and private output.
-use super::{AgentGame, GameCommand, Mode, Program, Result, native_two_part, request};
-use crate::{
-    launch::{Running, Session, chrome},
-    tools_page,
-};
+use super::{AgentGame, GameCommand, Mode, Program, Result, native_two_part};
+use crate::{launch::child::chrome, own::Session, tools_page};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -24,7 +21,11 @@ impl AgentGame {
         Ok(())
     }
 
-    pub(crate) fn replay_accepted(&self, command: &GameCommand) -> Result<Option<Self>> {
+    pub(crate) fn replay_accepted(
+        &self,
+        command: &GameCommand,
+        browser: &tools_page::Browser,
+    ) -> Result<Option<Self>> {
         let (Some(live), Some(size), Some(file)) =
             (&self.live, command.trace_size, &command.replay)
         else {
@@ -38,15 +39,7 @@ impl AgentGame {
             return Err("Confirm the running game with a successful reload before tracing a private replay.".into());
         }
         let session = Session::new(&self.session.0)?;
-        let tools = tools_page::Server::start(
-            &session.0,
-            web,
-            &tools_page::Browser {
-                unattended: true,
-                ..tools_page::Browser::default()
-            },
-        )?
-        .of(&live.base);
+        let tools = tools_page::Server::start(&session.0, web, &browser.private())?.of(&live.base);
         // Its world is a play that has been, and goes with it.
         tools.bridge.writes_source(false);
         let (server, child, program) = if let Some(current) = &self.web {
@@ -81,7 +74,7 @@ impl AgentGame {
         };
         let mut replay = Self {
             program,
-            child: child.map(Running),
+            child,
             web: server,
             tools,
             watch: std::sync::Arc::clone(&self.watch),
@@ -93,16 +86,16 @@ impl AgentGame {
         };
         replay.wait_for_link()?;
         if let Some(shaders) = &live.native_shaders {
-            request(
-                &replay.tools.bridge,
-                json!({"request":"reload_shader","shaders":shaders}),
-            )?;
+            replay
+                .tools
+                .bridge
+                .reload_result(json!({"request":"reload_shader","shaders":shaders}))?;
         }
         if let Some(effects) = &live.native_effects {
-            request(
-                &replay.tools.bridge,
-                json!({"request":"reload_effects","effects":effects}),
-            )?;
+            replay
+                .tools
+                .bridge
+                .reload_result(json!({"request":"reload_effects","effects":effects}))?;
         }
         Ok(Some(replay))
     }

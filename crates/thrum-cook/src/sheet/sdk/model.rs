@@ -11,18 +11,6 @@ use serde_json::{Value, json};
 use super::Diagnostic;
 use crate::{CookError, document::guarded, material::Model};
 
-pub(crate) fn has_model_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("glb") || extension.eq_ignore_ascii_case("gltf")
-        })
-}
-
-pub(crate) fn is_model(path: &Path) -> bool {
-    has_model_extension(path) && !crate::face::is_source(path)
-}
-
 /// The catalog records, or the first mistake found.
 pub(super) fn records(
     root: &Path,
@@ -31,7 +19,7 @@ pub(super) fn records(
     paths.sort_unstable();
     let mut models = BTreeMap::<String, PathBuf>::new();
     for path in paths {
-        let name = crate::level::stem(&path)
+        let name = crate::document::stem(&path)
             .strip_prefix(root)?
             .to_str()
             .ok_or("non-UTF-8 asset path")?
@@ -118,7 +106,7 @@ pub(crate) fn listed(
     root: &Path,
     path: &Path,
 ) -> Result<Option<ListedModel>, std::path::StripPrefixError> {
-    let name = crate::level::stem(path);
+    let name = crate::document::stem(path);
     let name = name.strip_prefix(root)?.to_string_lossy().into_owned();
     let Ok((mut record, model)) = record(root, &name, path) else {
         return Ok(None);
@@ -182,14 +170,15 @@ fn level_record(level: &thrum_scenery::Level) -> Value {
 
 fn record(root: &Path, name: &str, path: &Path) -> Result<(Value, Model), CookError> {
     let bytes = crate::fs::read(path)?;
-    if crate::level::is_level(path) {
+    if crate::document::is_level(path) {
         let own = path.strip_prefix(root).unwrap_or(path);
-        let model = guarded(|| Model::read(root, own, &bytes))?;
+        let model = guarded(|| crate::material::import::read(root, own, &bytes))?;
         let level = model.level.as_ref().expect("a level");
         return Ok((level_record(&level.level), model));
     }
     let (model, size, gaits, cloths) = guarded(|| {
-        let model = Model::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
+        let model =
+            crate::material::import::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
         let size = crate::mesh::measure(path, &model)?;
         let gaits = crate::rig::gaits(path, &model)?;
         let cloths = crate::rig::found_cloths(path, &model)?;

@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 use super::{CHANGES, CHANGES_NAME, Section, chapter, chapters, codes, items, sections, whole};
 use crate::{
     command_table::CommandTable,
-    describe, reach,
+    describe::schema,
+    reach,
     refusal::{CODES, Refusal, nearest},
     template,
 };
@@ -251,7 +252,7 @@ fn open_command(table: &CommandTable, name: &str) -> Option<Answer> {
 fn open_tool(table: &CommandTable, name: &str) -> Option<Answer> {
     let tool = table.find_mcp(name)?;
     let mut text = format!("{name}, a tool of `thrum mcp`\n\n{}\n", tool.description);
-    describe::arguments(&mut text, &tool.input_schema, 0);
+    schema::arguments(&mut text, &tool.input_schema, 0);
     for need in tool.needs {
         let _written = write!(
             text,

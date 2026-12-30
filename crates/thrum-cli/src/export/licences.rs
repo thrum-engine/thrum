@@ -9,7 +9,7 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Plan, triple};
+use super::plan::{Plan, triple};
 use crate::{
     Result,
     args::ExportTarget,

@@ -90,14 +90,14 @@ pub(crate) fn write(directory: &Path, file: &Path, ask: &Ask) -> Result<Written>
     let moment = ask
         .moment()
         .map_err(|why| Refusal::new("invalid-arguments", why).with("field", "time"))?;
-    let path = super::resolve(directory, file);
+    let path = super::file::resolve(directory, file);
     let pose = pose(&path, moment).map_err(|error| refusal(&error))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let shown = ask
         .out
         .clone()
         .unwrap_or_else(|| of_its_own(directory, &path));
-    let folder = super::resolve(directory, &shown);
+    let folder = super::file::resolve(directory, &shown);
     fs::create_dir_all(&folder)?;
     fs::write(folder.join("vertices.f32"), numbers(&pose.positions))?;
     fs::write(folder.join("normals.f32"), numbers(&pose.normals))?;
@@ -140,7 +140,7 @@ fn refusal(error: &PoseError) -> Refusal {
     let refusal = |code: &'static str| Refusal::new(code, error.to_string());
     match error {
         PoseError::File(file) => {
-            let refusal = super::refusal(file);
+            let refusal = super::file::refusal(file);
             match file {
                 thrum_cook::inspect::InspectError::InvalidSource { reason, .. } => {
                     refusal.with("cook", cook(std::slice::from_ref(reason), &[]))

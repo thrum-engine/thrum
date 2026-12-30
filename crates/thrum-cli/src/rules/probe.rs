@@ -8,9 +8,13 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Cargo, Result, has_kind, package, text, warm};
+use super::package;
 use crate::{
-    engine::{self, Set, Stage},
+    Result,
+    metadata::{has_kind, text},
+};
+use crate::{
+    engine::{self, Cargo, Set, Stage},
     own::{self, Session, Turn},
 };
 
@@ -206,7 +210,7 @@ pub(crate) fn build(
         cargo.assets.apply(&mut command);
         if let Some(inputs) = inputs {
             command.env_remove("THRUM_DEV_WEB_LIBRARY");
-            warm::dev_inputs(cargo, &mut command, Some(&inputs.game));
+            package::dev_inputs(cargo, &mut command, Some(&inputs.game));
         }
         command.args([
             "--locked",
@@ -226,7 +230,7 @@ pub(crate) fn build(
     };
     let (artifacts, extra) = if has_kind(target, "bin") {
         // The same program serves every game, so macOS scans it once.
-        let program_name = format!("rules-rustc-{}", &super::sha256(WRAPPER)[..12]);
+        let program_name = format!("rules-rustc-{}", &engine::sha256(WRAPPER)[..12]);
         let wrapper = cargo.engine.programs()?.join(&program_name);
         engine::once(&wrapper, |file| {
             let made = compile(&cargo.compiler, work, &program_name, WRAPPER, |_| {})?;
@@ -450,7 +454,7 @@ pub(crate) fn messages_or(
     command: &mut Command,
     refuse: impl FnOnce(&[Value], String) -> Box<dyn std::error::Error>,
 ) -> Result<Vec<Value>> {
-    let output = super::without_network(command)?;
+    let output = engine::without_network(command)?;
     let messages: Vec<Value> = output
         .stdout
         .split(|byte| *byte == b'\n')

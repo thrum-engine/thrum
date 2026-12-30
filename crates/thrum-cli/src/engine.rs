@@ -23,160 +23,171 @@ mod set;
 use crate::fs::{self, Run as _};
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Mutex, PoisonError},
 };
 
-use crate::{Result, rules::Cargo, source, stages};
+use crate::{Result, catalog::Assets, source, stages};
+use serde_json::Value;
 
 pub(crate) use objects::remove_old as remove_old_objects;
 pub use set::compile_one;
 pub(crate) use set::{Checkout, Fit, Set, Stage, name};
 
-/// What a person's environment says about compiling.
-#[derive(Clone, Default)]
-pub(crate) struct Settings {
-    /// Variables that change what Cargo compiles.
-    flags: Vec<(OsString, OsString)>,
-    /// The person's own compiler wrapper, such as sccache.
-    wrapper: Option<OsString>,
-    cargo_home: Option<PathBuf>,
-    /// Where a compiler given by name alone is found.
-    path: Option<OsString>,
-    /// Variables that say where the compiled engine is kept, and whether it is compiled here.
-    places: Vec<(OsString, OsString)>,
-    /// The program that started this one, which starts the tool of whichever version a game names.
-    launcher: Option<PathBuf>,
-}
-
-impl Settings {
-    pub(crate) fn from_vars(vars: &[(OsString, OsString)], cargo_home: Option<&Path>) -> Self {
-        let var = |name: &str| {
-            let mut vars = vars.iter();
-            let found = vars.find(|(key, value)| key == name && !value.is_empty());
-            found.map(|(_, value)| value.clone())
-        };
-        let mut flags: Vec<_> = vars
-            .iter()
-            .filter(|(key, _)| {
-                key.to_str().is_some_and(|key| {
-                    key.ends_with("RUSTFLAGS")
-                        || key.starts_with("CARGO_PROFILE_")
-                        || key == "CARGO_INCREMENTAL"
-                })
-            })
-            .cloned()
-            .collect();
-        flags.sort();
-        Self {
-            flags,
-            wrapper: var("RUSTC_WRAPPER").or_else(|| var("CARGO_BUILD_RUSTC_WRAPPER")),
-            cargo_home: cargo_home.map(Path::to_owned),
-            path: var("PATH"),
-            places: ["THRUM_HOME", "HOME", "USERPROFILE", set::BUILD]
-                .into_iter()
-                .filter_map(|name| Some((name.into(), var(name)?)))
-                .collect(),
-            launcher: var("THRUM_LAUNCHER").map(PathBuf::from),
-        }
-    }
-
-    /// The program to start for another run of this tool.
-    pub(crate) fn started_as(&self) -> Result<PathBuf> {
-        let launcher = self.launcher.clone().map(Ok);
-        Ok(launcher.unwrap_or_else(std::env::current_exe)?)
-    }
-
-    /// The folder of everything that serves every game: `THRUM_HOME`, or `.thrum` in the person's.
-    pub(crate) fn home(&self) -> Result<PathBuf> {
-        Ok(release::home(|name| self.place(name).cloned())?)
-    }
-
-    /// Whether somebody asked for a released engine to be compiled on this computer.
-    pub(crate) fn compiles_here(&self) -> bool {
-        self.place(set::BUILD)
-            .is_some_and(|asked| asked == "source")
-    }
-
-    fn place(&self, name: &str) -> Option<&OsString> {
-        let mut places = self.places.iter();
-        let place = places.find(|(place, _)| place == name);
-        place.map(|(_, value)| value)
-    }
-
-    /// The folder of the tool's own programs, which macOS then scans once for all games.
-    pub(crate) fn programs(&self) -> Result<PathBuf> {
-        Ok(self.home()?.join("programs"))
-    }
-
-    /// What a person's variables and Cargo's configuration files say about compiling in
-    /// `directory`.
-    pub(crate) fn choices(&self, directory: &Path) -> Vec<u8> {
-        let mut choices = Vec::new();
-        let mut add = |bytes: &[u8]| {
-            choices.extend(bytes.len().to_le_bytes());
-            choices.extend(bytes);
-        };
-        for (_, configuration) in self.configurations(directory) {
-            add(configuration.as_bytes());
-        }
-        for (name, value) in &self.flags {
-            add(name.as_encoded_bytes());
-            add(value.as_encoded_bytes());
-        }
-        choices
-    }
-
-    /// The wrapper Cargo would use for a game in `directory`, from the environment or, as Cargo
-    /// reads them, the nearest configuration file that names one.
-    pub(crate) fn wrapper(&self, directory: &Path) -> Option<OsString> {
-        self.wrapper.clone().or_else(|| {
-            self.configurations(directory).find_map(|(file, text)| {
-                let name = release::setting(&text, "build", "rustc-wrapper")?;
-                Some(if name.contains('/') && Path::new(&name).is_relative() {
-                    // It starts from the folder that holds `.cargo`.
-                    file.ancestors().nth(2)?.join(name).into()
-                } else {
-                    name.into()
-                })
-            })
-        })
-    }
-
-    fn configurations(&self, directory: &Path) -> impl Iterator<Item = (PathBuf, String)> {
-        set::configurations(directory, self.cargo_home.as_deref())
-    }
-
-    /// Whether a panic ends a game in `workspace` instead of unwinding.
-    fn aborts(&self, workspace: &Path, profile: &str) -> bool {
-        let settings = set::settings(workspace, self.cargo_home.as_deref());
-        set::aborts(&settings, profile, |name| self.flag(name))
-    }
-
-    fn flag(&self, name: &str) -> Option<OsString> {
-        let mut flags = self.flags.iter();
-        let (_, value) = flags.find(|(flag, _)| flag == name)?;
-        Some(value.clone())
-    }
-
-    /// Have the release build of a page's program optimised as one, where the maker of the game in
-    /// `workspace` has not chosen otherwise. Its engine is compiled ahead of it, in crates that are
-    /// each optimised alone.
-    pub(crate) fn as_one(&self, build: &mut Command, workspace: &Path) {
-        let settings = set::settings(workspace, self.cargo_home.as_deref());
-        for (key, value) in [("lto", "fat"), ("codegen-units", "1")] {
-            if set::chosen(&settings, "release", key, |name| self.flag(name)).is_none() {
-                build.env(set::profile_variable("release", key), value);
-            }
-        }
-    }
-}
+mod settings;
+pub(crate) use settings::Settings;
 
 pub(crate) use set::PAGE_FLAG;
 /// The target of a page in Chrome.
 pub(crate) const PAGE: &str = "wasm32-unknown-unknown";
+
+/// A game's resolved package, compiler and compiled SDK inputs for one build.
+#[derive(Clone)]
+pub(crate) struct Cargo<'a> {
+    pub(crate) directory: &'a Path,
+    pub(crate) game: &'a Value,
+    pub(crate) metadata: &'a Value,
+    pub(crate) assets: &'a Assets,
+    pub(crate) legacy: Option<&'a Path>,
+    pub(crate) structured_findings: bool,
+    /// An agent's session asks, which reads nothing but the answer and can ask again.
+    pub(crate) agent: bool,
+    pub(crate) launch_jobs: Option<usize>,
+    /// The command is about the game's page.
+    pub(crate) web: bool,
+    pub(crate) compiler: std::ffi::OsString,
+    pub(crate) path: Option<std::ffi::OsString>,
+    pub(crate) engine: Settings,
+}
+
+impl Cargo<'_> {
+    fn cargo_command(&self) -> Command {
+        // The prepared PATH starts with the selected compiler's directory.
+        // On macOS an overridden PATH plus a bare program forces std to fork.
+        // A replay hit a libnotify abort in that child before exec. Supplying
+        // the same executable by absolute path lets std use posix_spawn.
+        #[cfg(target_os = "macos")]
+        if let Some(path) = &self.path
+            && let Some(bin) = std::env::split_paths(path).next()
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cargo = bin.join("cargo");
+            if cargo.is_absolute()
+                && fs::metadata(&cargo)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            {
+                return Command::new(cargo);
+            }
+        }
+        Command::new("cargo")
+    }
+
+    pub(crate) fn command(&self, subcommand: &str) -> Command {
+        let mut command = self.cargo_command();
+        command
+            .current_dir(self.directory)
+            .arg(subcommand)
+            .env("RUSTC", &self.compiler);
+        if let Some(jobs) = self.launch_jobs
+            && matches!(subcommand, "build" | "rustc" | "clippy")
+        {
+            command.arg(format!("--jobs={jobs}"));
+        }
+        if let Some(path) = &self.path {
+            command.env("PATH", path);
+        }
+        if self.legacy.is_some() {
+            command.arg("--offline");
+        }
+        command
+    }
+}
+
+/// The compiler of the game in `directory`: the one its `rust-toolchain.toml` names, which rustup
+/// installs when it is missing, saying so. Without rustup it is the `rustc` on PATH.
+pub(crate) fn compiler(
+    explicit: Option<std::ffi::OsString>,
+    directory: &Path,
+) -> Result<std::ffi::OsString> {
+    if let Some(compiler) = explicit {
+        return Ok(compiler);
+    }
+    crate::versions::name_the_compiler(directory)?;
+    let which = || {
+        // To install one here is something that rustup is going to stop doing.
+        Command::new("rustup")
+            .args(["which", "rustc"])
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .current_dir(directory)
+            .run_and_read()
+    };
+    let Ok(mut found) = which() else {
+        return Ok("rustc".into());
+    };
+    if !found.status.success() {
+        let installed = Command::new("rustup")
+            .args(["toolchain", "install"])
+            .current_dir(directory)
+            .stdout(Stdio::null())
+            .run();
+        if installed.is_ok_and(|ended| ended.success()) {
+            found = which()?;
+        }
+    }
+    if !found.status.success() {
+        return Err(crate::refusal::Refusal::new(
+            "missing-tool",
+            "rustup has no compiler for this game; it says why above. rust-toolchain.toml names the one this engine \
+             was tested with. Install it with rustup toolchain install",
+        )
+        .into());
+    }
+    Ok(String::from_utf8(found.stdout)?.trim().into())
+}
+
+impl Cargo<'_> {
+    pub(crate) fn rules_package(&self) -> Result<Option<(&Value, &Value)>> {
+        let marked = |package: &Value| package["metadata"]["thrum"]["rules"] == true;
+        let dependencies = self.metadata["resolve"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|node| node["id"] == self.game["id"])
+            .ok_or("missing game resolution")?;
+        let rule_deps: Vec<_> = dependencies["deps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|edge| {
+                self.metadata["packages"]
+                    .as_array()?
+                    .iter()
+                    .find(|package| package["id"] == edge["pkg"] && marked(package))
+                    .map(|package| (edge, package))
+            })
+            .collect();
+        if rule_deps.len() > 1 {
+            return Err("mark one direct dependency as the game's rules package".into());
+        }
+        Ok(rule_deps.first().copied())
+    }
+}
+
+/// Run a Cargo build with what is already downloaded. Reading the game's metadata downloaded all it
+/// needs, but Cargo may still ask the network, holding a lock that every other Cargo waits for.
+pub(crate) fn without_network(command: &mut Command) -> std::io::Result<std::process::Output> {
+    let output = command.env("CARGO_NET_OFFLINE", "true").run_and_read()?;
+    if output.status.success() || !String::from_utf8_lossy(&output.stderr).contains("offline") {
+        return Ok(output);
+    }
+    command.env_remove("CARGO_NET_OFFLINE").run_and_read()
+}
+
+pub(crate) fn sha256(text: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    format!("{:x}", Sha256::digest(text))
+}
 
 impl Cargo<'_> {
     /// Have a Cargo command use the compiled engine, on `target` or this computer. None is the
@@ -349,7 +360,7 @@ pub(crate) fn compiler_identity(cargo: &Cargo<'_>) -> Vec<u8> {
         cargo
             .path
             .as_ref()
-            .or(cargo.engine.path.as_ref())
+            .or(cargo.engine.path())
             .into_iter()
             .flat_map(std::env::split_paths)
             .map(|folder| cargo.directory.join(folder).join(&name))

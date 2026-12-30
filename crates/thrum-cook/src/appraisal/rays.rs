@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use glam::Vec3;
 
-use super::surface::{Shell, Triangle, whole};
+use super::geometry::{Shell, Triangle, whole};
 
 /// Off the axes, so that a ray does not run along the faces of a box.
 const WAY: Vec3 = Vec3::new(0.137, 0.951, 0.277);

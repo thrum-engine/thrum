@@ -12,49 +12,30 @@
 //! cooked like any other model's.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gltf::Node;
 use serde_json::Value as Json;
 use thrum_asset::ContentHash;
-use thrum_scenery::{Kind, Lamp, Level, LevelModel, Place, Solids, Thing, Value, Wish};
+use thrum_scenery::{Kind, Lamp, Level, Place, Solids, Thing, Value, Wish};
 
 use crate::CookError;
 use crate::material::Model;
-use crate::mesh::{self, Primitive};
-use crate::solid::{self, Form, Part, Role};
+use crate::mesh::{self, primitive::Primitive};
+use crate::solid::{self, Form, Role};
+
+pub(crate) mod outline;
+use outline::{Outline, Piece, ROUNDING, Shape};
 
 #[cfg(test)]
 mod tests;
 
 const LAMPS: &str = "KHR_lights_punctual";
 const COPIES: &str = "EXT_mesh_gpu_instancing";
-/// How far from a right angle or from its true size an exporter's rounding leaves an axis.
-const ROUNDING: f32 = 1e-4;
 /// The candela of the brightest searchlight that anybody built.
 const BRIGHTEST: f32 = 1e10;
 /// Raised when the same file is read as another level.
 pub(crate) const VERSION: u32 = 2;
-
-/// Whether a file is a level, and not one model.
-pub(crate) fn is_level(path: &Path) -> bool {
-    let stem = path.file_stem().map(Path::new);
-    crate::sheet::sdk::model::has_model_extension(path)
-        && stem
-            .and_then(Path::extension)
-            .is_some_and(|kind| kind.eq_ignore_ascii_case("level"))
-}
-
-/// A path without its extension, and without what says that it is a level.
-pub(crate) fn stem(path: &Path) -> PathBuf {
-    let stem = path.with_extension("");
-    if is_level(path) {
-        stem.with_extension("")
-    } else {
-        stem
-    }
-}
 
 /// Why there is no picture of a file that has no triangle. A level without one is a level all the same.
 pub(crate) fn no_mesh(model: &Model) -> String {
@@ -73,38 +54,6 @@ pub(crate) fn no_mesh(model: &Model) -> String {
          where they stand",
         named.join(", ")
     )
-}
-
-/// One model of a level: a mesh of the file, as it is or as an object that cannot be a copy has it.
-#[derive(Clone, Debug)]
-pub(crate) struct Piece {
-    /// What follows the level's name and `#` in the model's.
-    pub(crate) name: String,
-    mesh: usize,
-    /// What a mirrored or slanted object does to the mesh.
-    baked: Option<Mat4>,
-    pub(crate) drawn: bool,
-    /// Its geometry and what it wears, for the picture.
-    pub(crate) print: ContentHash,
-}
-
-/// What a level file holds.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Outline {
-    pub(crate) level: Level,
-    pub(crate) pieces: Vec<Piece>,
-    /// How solid each piece is, in their order.
-    solids: Vec<Vec<Shape>>,
-    /// What is left out or taken another way, one sentence each.
-    pub(crate) notes: Vec<String>,
-}
-
-/// A shape that a piece is solid by: a mesh of the file, where it lies about the piece.
-#[derive(Clone, Debug)]
-struct Shape {
-    mesh: usize,
-    at: Mat4,
-    role: Role,
 }
 
 /// An object that is only solid, while it is not known whose shape it is.
@@ -180,7 +129,7 @@ pub(crate) fn read(
     }
     let mut ends = Vec::with_capacity(out.pieces.len());
     for piece in &mut out.pieces {
-        let primitives = piece.primitives(document, buffers, model)?;
+        let primitives = piece_primitives(piece, document, buffers, model)?;
         let corners = primitives.iter().flat_map(|part| {
             let corner = |&index: &u32| Vec3::from(part.vertices[index as usize].position);
             part.indices.iter().map(corner)
@@ -200,7 +149,11 @@ pub(crate) fn read(
         piece.print = print(&primitives, model);
         ends.push([low, high]);
     }
-    out.join(&ends, document, buffers, model)?;
+    out.join(&ends, |shape| {
+        let mesh = document.meshes().nth(shape.mesh).expect("a mesh it named");
+        let primitives = mesh::of_mesh(&mesh, Mat4::IDENTITY, buffers, model, shape.role)?;
+        Ok(print(&primitives, model))
+    })?;
     Ok(out)
 }
 
@@ -218,150 +171,68 @@ fn print(primitives: &[Primitive], model: &Model) -> ContentHash {
     ContentHash::from_bytes(*hasher.finalize().as_bytes())
 }
 
-impl Shape {
-    /// One number for its mesh.
-    fn print(
-        &self,
-        document: &gltf::Gltf,
-        buffers: &[gltf::buffer::Data],
-        model: &Model,
-    ) -> Result<ContentHash, CookError> {
-        let mesh = document.meshes().nth(self.mesh).expect("a mesh it named");
-        let primitives = mesh::of_mesh(&mesh, Mat4::IDENTITY, buffers, model, self.role)?;
-        Ok(print(&primitives, model))
-    }
+fn piece_primitives(
+    piece: &Piece,
+    document: &gltf::Gltf,
+    buffers: &[gltf::buffer::Data],
+    model: &Model,
+) -> Result<Vec<Primitive>, CookError> {
+    let mesh = document.meshes().nth(piece.mesh).expect("a mesh it named");
+    mesh::of_mesh(&mesh, piece.as_it_stands(), buffers, model, Role::Looks)
 }
 
-impl Piece {
-    fn primitives(
-        &self,
-        document: &gltf::Gltf,
-        buffers: &[gltf::buffer::Data],
-        model: &Model,
-    ) -> Result<Vec<Primitive>, CookError> {
-        let mesh = document.meshes().nth(self.mesh).expect("a mesh it named");
-        mesh::of_mesh(&mesh, self.as_it_stands(), buffers, model, Role::Looks)
+/// Its picture, as any model's mesh product, which names only the materials it wears.
+pub(crate) fn cook_piece(
+    piece: &Piece,
+    document: &gltf::Gltf,
+    buffers: &[gltf::buffer::Data],
+    model: &Model,
+) -> Result<Vec<u8>, CookError> {
+    let mut primitives = piece_primitives(piece, document, buffers, model)?;
+    let worn: std::collections::BTreeSet<_> = primitives.iter().map(|part| part.material).collect();
+    for part in &mut primitives {
+        let place = worn.range(..part.material).count();
+        part.material = u32::try_from(place).expect("fewer materials than numbers");
     }
-
-    fn as_it_stands(&self) -> Mat4 {
-        self.baked.unwrap_or(Mat4::IDENTITY)
-    }
-
-    /// Its picture, as any model's mesh product, which names only the materials it wears.
-    pub(crate) fn cook(
-        &self,
-        document: &gltf::Gltf,
-        buffers: &[gltf::buffer::Data],
-        model: &Model,
-    ) -> Result<Vec<u8>, CookError> {
-        let mut primitives = self.primitives(document, buffers, model)?;
-        let worn: std::collections::BTreeSet<_> =
-            primitives.iter().map(|part| part.material).collect();
-        for part in &mut primitives {
-            let place = worn.range(..part.material).count();
-            part.material = u32::try_from(place).expect("fewer materials than numbers");
-        }
-        Ok(mesh::build(primitives, &model.wearing(&worn))?.0)
-    }
+    Ok(mesh::build(primitives, &model.wearing(&worn))?.0)
 }
 
-impl Outline {
-    /// Name each model, once for all pieces that look alike and are solid alike. `ends` has the
-    /// corners of the box around each.
-    fn join(
-        &mut self,
-        ends: &[[Vec3; 2]],
-        document: &gltf::Gltf,
-        buffers: &[gltf::buffer::Data],
-        model: &Model,
-    ) -> Result<(), CookError> {
-        let mut alike = HashMap::new();
-        let mut named = std::collections::HashSet::new();
-        // The model that each piece becomes a copy of.
-        let mut becomes = Vec::with_capacity(self.pieces.len());
-        let (mut pieces, mut solids) = (Vec::new(), Vec::new());
-        let found = std::mem::take(&mut self.pieces).into_iter();
-        let found = found.zip(std::mem::take(&mut self.solids)).zip(ends);
-        for ((mut piece, shapes), [low, high]) in found {
-            let own = shapes.iter().map(|shape| {
-                let itself = shape.mesh == piece.mesh && shape.at == piece.as_it_stands();
-                if itself {
-                    return Ok((piece.print, [0; 16], shape.role));
+/// How solid each model of the level is, with what its maker may want to know. `known` finds
+/// what was worked out before, by what it was made from.
+pub(crate) fn studies<'k>(
+    outline: &Outline,
+    document: &gltf::Gltf,
+    buffers: &[gltf::buffer::Data],
+    model: &Model,
+    known: impl Fn(&str, u64) -> Option<&'k Solids> + Sync,
+) -> Result<Vec<solid::Study>, CookError> {
+    use rayon::prelude::*;
+    outline
+        .solids
+        .par_iter()
+        .zip(&outline.level.models)
+        .map(|(shapes, named)| {
+            let mut parts = Vec::new();
+            let mut hasher = solid::printer();
+            for shape in shapes {
+                let mesh = document.meshes().nth(shape.mesh).expect("a mesh it named");
+                let primitives = mesh::of_mesh(&mesh, shape.at, buffers, model, shape.role)?;
+                let mut own = mesh::primitive::solid_parts(&primitives);
+                for part in &mut own {
+                    part.axes = shape.at;
                 }
-                #[expect(clippy::cast_possible_truncation, reason = "places of a level")]
-                let near = |value: f32| (value / ROUNDING).round() as i64;
-                let at = shape.at.to_cols_array().map(near);
-                Ok((shape.print(document, buffers, model)?, at, shape.role))
-            });
-            let own = own.collect::<Result<Vec<_>, CookError>>()?;
-            let next = u32::try_from(pieces.len()).expect("fewer meshes than numbers");
-            let one = *alike.entry((piece.print, own)).or_insert(next);
-            becomes.push(one);
-            if one != next {
-                let first: &mut Piece = &mut pieces[one as usize];
-                first.drawn |= piece.drawn;
-                self.level.models[one as usize].drawn |= piece.drawn;
-                continue;
+                parts.extend(own);
             }
-            let own = std::mem::take(&mut piece.name);
-            let more = (2..).map(|copy| format!("{own}~{copy}"));
-            let mut names = std::iter::once(own.clone()).chain(more);
-            let name = names.find(|name| named.insert(name.clone()));
-            piece.name = name.expect("one of endless names is free");
-            self.level.models.push(LevelModel {
-                name: format!("{}#{}", self.level.name, piece.name),
-                low: low.to_array(),
-                high: high.to_array(),
-                drawn: piece.drawn,
-            });
-            pieces.push(piece);
-            solids.push(shapes);
-        }
-        (self.pieces, self.solids) = (pieces, solids);
-        for thing in &mut self.level.things {
-            if let Kind::Model { model, .. } = &mut thing.kind {
-                *model = becomes[*model as usize];
+            solid::print(&mut hasher, &parts);
+            let source = solid::printed(&hasher);
+            if let Some(solids) = known(&named.name, source) {
+                return Ok(solid::Study::known(solids, source));
             }
-        }
-        Ok(())
-    }
-
-    /// How solid each model of the level is, with what its maker may want to know. `known` finds
-    /// what was worked out before, by what it was made from.
-    pub(crate) fn studies<'k>(
-        &self,
-        document: &gltf::Gltf,
-        buffers: &[gltf::buffer::Data],
-        model: &Model,
-        known: impl Fn(&str, u64) -> Option<&'k Solids> + Sync,
-    ) -> Result<Vec<solid::Study>, CookError> {
-        use rayon::prelude::*;
-        self.solids
-            .par_iter()
-            .zip(&self.level.models)
-            .map(|(shapes, named)| {
-                let mut parts = Vec::new();
-                let mut hasher = solid::printer();
-                for shape in shapes {
-                    let mesh = document.meshes().nth(shape.mesh).expect("a mesh it named");
-                    let primitives = mesh::of_mesh(&mesh, shape.at, buffers, model, shape.role)?;
-                    let mut own = Part::of(&primitives);
-                    for part in &mut own {
-                        part.axes = shape.at;
-                    }
-                    parts.extend(own);
-                }
-                solid::print(&mut hasher, &parts);
-                let source = solid::printed(&hasher);
-                if let Some(solids) = known(&named.name, source) {
-                    return Ok(solid::Study::known(solids, source));
-                }
-                let mut study = solid::study(&named.name, &parts);
-                study.solids.source = source;
-                Ok(study)
-            })
-            .collect()
-    }
+            let mut study = solid::study(&named.name, &parts);
+            study.solids.source = source;
+            Ok(study)
+        })
+        .collect()
 }
 
 impl Reader<'_> {

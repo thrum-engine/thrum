@@ -2,7 +2,7 @@
 
 use glam::Vec3;
 
-use super::surface::{Edges, HOLDS, SHEET_RIM, Surface};
+use super::geometry::{Edges, HOLDS, SHEET_RIM, Triangle};
 
 /// A piece of surface whose triangles face two ways. Two that share an edge and face one way go along
 /// it against each other.
@@ -21,12 +21,11 @@ const NONE: u32 = u32::MAX;
 
 /// Every piece of `surface` that does not face one way all over. Pieces are joined where an edge has
 /// two triangles.
-pub(super) fn mixed(surface: &Surface, edges: &Edges) -> Vec<Turned> {
-    let starts = |(triangle, corner): (u32, u8)| {
-        surface.triangles[triangle as usize].points[usize::from(corner)]
-    };
+pub(super) fn mixed(surface: &[Triangle], edges: &Edges) -> Vec<Turned> {
+    let starts =
+        |(triangle, corner): (u32, u8)| surface[triangle as usize].points[usize::from(corner)];
     let against = |at: &[(u32, u8)]| starts(at[0]) == starts(at[1]);
-    let faces = |(own, _): (u32, u8)| surface.triangles[own as usize].out.normalize_or_zero();
+    let faces = |(own, _): (u32, u8)| surface[own as usize].out.normalize_or_zero();
     // One coat of a model lies on another with its rim at the same place, and does not go on from it.
     let covers = |at: &[(u32, u8)]| against(at) && faces(at[0]).dot(faces(at[1])) > COVERS;
     if !edges
@@ -36,7 +35,7 @@ pub(super) fn mixed(surface: &Surface, edges: &Edges) -> Vec<Turned> {
         return Vec::new();
     }
     // The triangle at each side of another, and whether they face two ways.
-    let mut beside = vec![[(NONE, false); 3]; surface.triangles.len()];
+    let mut beside = vec![[(NONE, false); 3]; surface.len()];
     for at in edges.values().filter(|at| at.len() == 2 && !covers(at)) {
         let turns = against(at);
         for (own, other) in [(at[0], at[1]), (at[1], at[0])] {
@@ -71,25 +70,27 @@ pub(super) fn mixed(surface: &Surface, edges: &Edges) -> Vec<Turned> {
 }
 
 /// Which side of a piece faces into what it holds, or none for one that is open like a sheet.
-fn inwards(surface: &Surface, beside: &[[(u32, bool); 3]], sides: &[Vec<u32>; 2]) -> Option<usize> {
+fn inwards(
+    surface: &[Triangle],
+    beside: &[[(u32, bool); 3]],
+    sides: &[Vec<u32>; 2],
+) -> Option<usize> {
     let triangles = || {
         let of = |side: usize, sign: f32| sides[side].iter().map(move |own| (*own, sign));
         of(0, 1.0).chain(of(1, -1.0))
     };
-    let corners = || triangles().flat_map(|(own, _)| surface.triangles[own as usize].corners);
+    let corners = || triangles().flat_map(|(own, _)| surface[own as usize].corners);
     let low = corners().fold(Vec3::INFINITY, Vec3::min);
     let high = corners().fold(Vec3::NEG_INFINITY, Vec3::max);
     let middle = low.midpoint(high);
     let (mut area, mut volume, mut rim) = (0.0_f32, 0.0_f32, 0.0_f32);
     for (own, sign) in triangles() {
-        let triangle = &surface.triangles[own as usize];
+        let triangle = &surface[own as usize];
         area += triangle.area();
         volume += sign * (triangle.corners[0] - middle).dot(triangle.out) / 6.0;
         for (corner, (other, _)) in (0..).zip(beside[own as usize]) {
             if other == NONE {
-                rim += surface
-                    .end((own, corner), 0)
-                    .distance(surface.end((own, corner), 1));
+                rim += triangle.end(corner, 0).distance(triangle.end(corner, 1));
             }
         }
     }

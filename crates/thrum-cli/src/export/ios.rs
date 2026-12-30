@@ -7,7 +7,10 @@ use std::{fmt::Write as _, path::Path, process::Command};
 
 use serde_json::{Value, json};
 
-use super::{Plan, bundle_identifier, licences};
+use super::{
+    licences,
+    plan::{Plan, bundle_identifier},
+};
 use crate::{
     Result,
     args::ExportTarget,

@@ -10,14 +10,20 @@ use sha2::{Digest as _, Sha256};
 use thrum_cook::Appraisal;
 
 use crate::{
-    Result,
+    ProcessEnvironment, Result,
     args::{GameCommand, Mode},
     fs::{self, File, Run as _},
     own::{self, held},
     source, stages,
 };
 
-use super::Here;
+/// Where a command runs, and with what.
+#[derive(Clone, Copy)]
+pub(crate) struct Here<'a> {
+    pub(crate) directory: &'a Path,
+    pub(crate) environment: &'a ProcessEnvironment,
+    pub(crate) json: bool,
+}
 
 /// The viewer's Cargo package.
 const PACKAGE: &str = "model-view";
@@ -133,7 +139,7 @@ pub(super) fn program(here: &Here<'_>) -> Result<own::Program> {
         &command,
         None,
         here.environment,
-        crate::launch::program,
+        crate::launch::build::program,
     )
 }
 

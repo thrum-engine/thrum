@@ -1,37 +1,12 @@
 //! Serialize cooperating writers across replacement of the target inode. Other editors
 //! take no such lock, so compare the open file and the path again immediately before rename.
 
-use super::{Sources, Spot, marked};
+use super::{Sources, Spot, Version, marked, read_version};
 use crate::{Result, fs};
 use std::{
-    io::{self, Read as _, Write as _},
+    io::{self, Write as _},
     path::{Path, PathBuf},
-    time::SystemTime,
 };
-
-#[derive(PartialEq, Eq)]
-pub(super) struct Version {
-    #[cfg(unix)]
-    inode: (u64, u64),
-    modified: SystemTime,
-    hash: blake3::Hash,
-}
-
-pub(super) fn read(path: &Path) -> Result<(String, Version)> {
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt as _;
-    let mut file = fs::open(path)?;
-    let mut all = String::new();
-    file.read_to_string(&mut all)?;
-    let info = file.metadata()?;
-    let version = Version {
-        #[cfg(unix)]
-        inode: (info.dev(), info.ino()),
-        modified: info.modified()?,
-        hash: blake3::hash(all.as_bytes()),
-    };
-    Ok((all, version))
-}
 
 pub(crate) struct Replacement {
     requested: PathBuf,
@@ -59,7 +34,9 @@ fn saved(path: &Path) -> String {
 impl Replacement {
     pub(crate) fn publish(mut self) -> Result<()> {
         let staged = self.staged.as_ref().expect("unpublished file");
-        if fs::canonicalize(&self.requested)? != self.path || read(&self.path)?.1 != self.before {
+        if fs::canonicalize(&self.requested)? != self.path
+            || read_version(&self.path)?.1 != self.before
+        {
             return Err(saved(&self.requested).into());
         }
         fs::rename(staged, &self.path)?;
@@ -88,7 +65,7 @@ impl Sources {
             "thrum: waiting for another Keep on this file",
             &mut io::stderr(),
         )?;
-        let (all, before) = read(&path)?;
+        let (all, before) = read_version(&path)?;
         let (mark, text) = marked(&all);
         let known = self.files.iter().find(|file| file.path == spot.file);
         if known.is_none_or(|known| known.version != before || known.text != text) {

@@ -24,7 +24,7 @@ use crate::{
     refusal::Refusal,
     rules::{self, probe, text},
     stages,
-    tools_page::{Browser, Server},
+    tools_page::Server,
 };
 
 const SHELL: &str = "thrum-app";
@@ -271,14 +271,7 @@ impl Package {
             Some((_, store)) => Assets::cooked(self.workspace.join(store))?,
             None => stages::time("cook_ms", || Assets::cook(&self.folder, &output))?,
         };
-        let tools = Server::start(
-            &output,
-            false,
-            &Browser {
-                unattended: true,
-                ..Browser::default()
-            },
-        )?;
+        let tools = Server::start(&output, false, &environment.browser.private())?;
         let mut launch = Command::new(program);
         launch
             .current_dir(&self.workspace)

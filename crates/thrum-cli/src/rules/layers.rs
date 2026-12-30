@@ -18,7 +18,8 @@ use syn::{
     Attribute, Expr, ExprLit, ExprMethodCall, ExprPath, Lit, Type, spanned::Spanned, visit::Visit,
 };
 
-use super::{Cargo, read_sources};
+use super::files::read_sources;
+use crate::engine::Cargo;
 use crate::{Result, catalog, refusal::edit_distance};
 
 /// The layer of a collider that names none.

@@ -418,7 +418,7 @@ fn session_tools() -> Vec<(&'static str, McpEntry)> {
             vec![
                 (
                     "section",
-                    choice("The section to read.", crate::describe::SECTIONS),
+                    choice("The section to read.", crate::describe::schema::SECTIONS),
                     false,
                 ),
                 (

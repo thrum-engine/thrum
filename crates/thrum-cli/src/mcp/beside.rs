@@ -5,8 +5,8 @@
 //! dev link, a build and saves apart from the other. A call that moves the game goes to both, a
 //! tick at a time, and what is watched is compared after each.
 
-mod compare;
-mod page;
+pub(super) mod compare;
+pub(crate) mod page;
 
 use std::{
     path::{Path, PathBuf},
@@ -18,42 +18,13 @@ use image::{ImageFormat, RgbImage, imageops};
 use serde_json::{Value, json};
 use thrum_review::Take;
 
-use super::{Connection, Purpose, Session};
+use super::{Beside, Connection, Kept, Other, Purpose, Session, dispatch};
 use crate::{Result, catalog, edition, fs, refusal::Refusal, review};
 
-use compare::{MOST_WATCHED, Watch, asked};
-pub(crate) use page::Stage;
+use compare::{MOST_WATCHED, SIDES, Watch, asked, said};
 
 /// What stands between the two halves of a joined picture, in pixels.
 const DIVIDER: u32 = 4;
-const SIDES: [&str; 2] = ["a", "b"];
-
-pub(super) struct Beside<'a> {
-    other: Other<'a>,
-    names: [String; 2],
-    /// What is read of both sides after each tick.
-    watch: Watch,
-    /// The tick each side began at.
-    from: [u64; 2],
-    now: [u64; 2],
-    marks: Option<Value>,
-    /// The call that started a recorded turn. The caller's own hands play the first side alone, and
-    /// a saved edit plays it from its start again.
-    turn: Option<Value>,
-}
-
-enum Other<'a> {
-    Game(Box<Session<'a>>),
-    /// A take from before takes kept the game's files, which has only its pictures to show.
-    Pictures(Box<Kept>),
-}
-
-struct Kept {
-    game: PathBuf,
-    take: Take,
-    why: String,
-}
-
 /// What one side is.
 #[derive(Default)]
 struct Side {
@@ -97,7 +68,7 @@ impl Side {
     /// A recorded turn played by the rules it was made with. Without the files that hold them, the
     /// take's pictures are all there is, and the reason is said.
     fn take(game: &Path, name: &str) -> Result<Self> {
-        let (store, take) = review::named_take(game, name)?;
+        let (store, take) = review::takes::named_take(game, name)?;
         let nth = WRITTEN.fetch_add(1, Ordering::Relaxed);
         let recording = game.join(format!(
             "target/.turn-{}-{nth}.thrum-rec",
@@ -328,7 +299,7 @@ impl Session<'_> {
                 why: "this take keeps no files of the game it was made from, so its own pictures and readings stand for it".to_owned(),
             }))
         } else {
-            let mut other = Session::new(self.table, self.game, self.environment);
+            let mut other = Session::new(self.game, self.environment);
             other.apart = Some(if self.apart.is_some() {
                 "review-beside"
             } else {
@@ -473,8 +444,11 @@ impl Session<'_> {
             .as_object_mut()
             .and_then(|input| input.remove("side"))
             .and_then(|side| side.as_str().map(str::to_owned));
-        if matches!(name, "start" | "stop") {
-            return self.call(name, input);
+        if name == "start" {
+            return self.start(input);
+        }
+        if name == "stop" {
+            return dispatch::one(self, name, input);
         }
         let Some(mut beside) = self.beside.take() else {
             if side.as_deref() == Some("b") {
@@ -485,7 +459,7 @@ impl Session<'_> {
                 .with("field", "side")
                 .into());
             }
-            return self.call(name, input);
+            return dispatch::one(self, name, input);
         };
         let answer = beside.call(self, name, side.as_deref(), input);
         // A first side that ended takes the second with it. A call may also have started both anew.
@@ -494,13 +468,6 @@ impl Session<'_> {
         }
         answer
     }
-}
-
-fn said(error: &Value) -> String {
-    error
-        .as_str()
-        .or_else(|| error["message"].as_str())
-        .map_or_else(|| error.to_string(), str::to_owned)
 }
 
 /// The first request that a side refused, and that side.
@@ -557,7 +524,7 @@ impl Beside<'_> {
         }
         if let Some(side) = side {
             if side == "a" {
-                return first.call(name, input);
+                return dispatch::one(first, name, input);
             }
             let Other::Game(other) = &mut self.other else {
                 return Err(self.no_game(name));
@@ -569,19 +536,19 @@ impl Beside<'_> {
                 )
                 .into());
             }
-            return other.call(name, input);
+            return dispatch::one(other, name, input);
         }
         match name {
             "time" => self.time(first, &input),
             "picture" => self.picture(first, &input),
             "reload" => self.reload(first),
             "status" => {
-                let mut status = first.call(name, input)?;
+                let mut status = dispatch::one(first, name, input)?;
                 status["beside"] = self.summary(first)?;
                 Ok(status)
             }
             "input" | "screen" => self.hands(first, name, input),
-            _ => first.call(name, input),
+            _ => dispatch::one(first, name, input),
         }
     }
 
@@ -801,10 +768,10 @@ impl Beside<'_> {
                 .and_then(|input| input.remove("picture"))
                 == Some(Value::Bool(true));
         let before = self.offset(0);
-        let left = first.call(name, input.clone())?;
+        let left = dispatch::one(first, name, input.clone())?;
         let right = match &mut self.other {
             Other::Game(other) if self.turn.is_none() && left.get("error").is_none() => {
-                Some(other.call(name, input)?)
+                Some(dispatch::one(other, name, input)?)
             }
             _ => None,
         };
@@ -902,7 +869,7 @@ impl Beside<'_> {
             .filter(|frame| frame.offset <= at && frame.picture.is_some())
             .max_by_key(|frame| frame.offset)
             .ok_or("the take keeps no picture this early in its turn")?;
-        let (store, _) = review::named_take(&kept.game, &kept.take.id.to_hex())?;
+        let (store, _) = review::takes::named_take(&kept.game, &kept.take.id.to_hex())?;
         let hash = frame.picture.as_ref().ok_or("a picture was found")?.hash;
         let png = store
             .read_picture(hash)?
@@ -918,7 +885,7 @@ impl Beside<'_> {
     /// Bring saved edits in. A recorded turn plays from its start again, by the rules as they are
     /// now, once they are known to build.
     fn reload(&mut self, first: &mut Session<'_>) -> Result<Value> {
-        let mut receipt = first.call("reload", json!({}))?;
+        let mut receipt = dispatch::one(first, "reload", json!({}))?;
         if receipt.get("error").is_some() {
             return Ok(receipt);
         }
@@ -935,7 +902,7 @@ impl Beside<'_> {
         if let Other::Game(other) = &mut self.other
             && other.copy.is_none()
         {
-            let second = other.call("reload", json!({}))?;
+            let second = dispatch::one(other, "reload", json!({}))?;
             if second.get("error").is_some() {
                 receipt["b"] = second;
                 return Ok(receipt);

@@ -4,7 +4,7 @@
 //! what was changed, by whom, from what to what and where the source says it. A change can be undone,
 //! step by step, or kept, which writes it into the maker's own file.
 
-mod keeper;
+pub(super) mod keeper;
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -15,7 +15,25 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::written::Spot;
-pub(super) use keeper::{Errand, keep_on};
+/// Something to look up in the source, or to write there.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Errand {
+    /// What the source says of a value that has just been changed.
+    Note(u64),
+    List {
+        client: String,
+        id: u64,
+    },
+    Keep {
+        client: String,
+        id: u64,
+        change: u64,
+    },
+    /// The source as it is now goes to the compiler.
+    Building,
+    /// What went to the compiler last is what runs.
+    Running,
+}
 
 /// The most changes that stand at once, and the most kept ones that are still told of.
 const MOST: usize = 256;

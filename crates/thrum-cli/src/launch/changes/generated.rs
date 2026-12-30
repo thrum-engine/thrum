@@ -1,7 +1,7 @@
 //! A path dependency can choose its own modules and includes at expansion.
 
 use super::{Changes, Check, QUIET, fs};
-use crate::{direct::Reported, fs::Run as _, rules::Cargo};
+use crate::{direct::reported::Reported, fs::Run as _, rules::Cargo};
 use serde_json::json;
 use std::{path::Path, process::Command, time::Instant};
 

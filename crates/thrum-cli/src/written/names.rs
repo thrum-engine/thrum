@@ -9,7 +9,20 @@ use syn::{
     visit::{self, Visit},
 };
 
-use super::value::{last, two};
+pub(super) fn last(path: &syn::Path) -> String {
+    path.segments
+        .last()
+        .map_or_default(|part| part.ident.to_string())
+}
+
+/// `Transform3d` and `at` of `Transform3d::at`.
+pub(super) fn two(path: &syn::Path) -> (String, String) {
+    let before = path.segments.iter().rev().nth(1);
+    (
+        before.map_or_default(|part| part.ident.to_string()),
+        last(path),
+    )
+}
 
 /// How often each name is read: where a path ends with it, and in a macro or an attribute. `Health::full` counts
 /// for both words and for `full`. The place that gives a name its value reads nothing, and neither does a

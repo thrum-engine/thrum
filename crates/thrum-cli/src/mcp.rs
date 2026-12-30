@@ -2,7 +2,7 @@
 
 use std::{
     collections::VecDeque,
-    io::{self, BufRead, Write},
+    io::Write as _,
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -14,26 +14,23 @@ use serde_json::{Value, json};
 use crate::{
     ProcessEnvironment, Result,
     args::{Cook, GameCommand, Mode},
-    command_table::{CommandTable, McpContext, McpRun},
     launch::{self, AgentGame},
     prepared_game,
     refusal::{self, Refusal, nearest},
-    source,
     tools_page::Bridge,
 };
 
 pub(crate) mod arguments;
-mod beside;
+pub(crate) mod beside;
 mod brief;
-mod experiment;
-use experiment::small;
-pub(crate) use experiment::{moment, motion, retain};
+mod dispatch;
+pub(crate) mod experiment;
+use experiment::{different::small, history::History, retain::TurnEvents};
 mod log;
+pub(super) mod protocol;
 pub(crate) mod schemas;
 pub(super) mod trace;
-pub(crate) use beside::Stage;
 
-const PROTOCOL: &str = "2025-11-25";
 const POLL: Duration = Duration::from_millis(12);
 const DEADLINE: Duration = Duration::from_secs(15);
 /// How long to go on asking a game that is away. A page in Chrome is, from its reload until the new
@@ -54,7 +51,6 @@ const GONE: Duration = Duration::from_secs(120);
 const SCENE_START: Duration = Duration::from_secs(60);
 const WATCH_WAIT: Duration = Duration::from_secs(120);
 const MAX_EVENTS: usize = 256;
-const MAX_REQUEST: usize = 256 * 1024;
 
 /// The loopback server can answer a health check before the window has
 /// serviced its first request. Keep the remaining wait for that same link.
@@ -89,111 +85,6 @@ fn attachment(game: &Path, input: &Value) -> Result<(String, Duration)> {
     }
 }
 
-pub(super) fn serve(
-    table: &CommandTable,
-    game: &Path,
-    environment: &ProcessEnvironment,
-) -> Result<()> {
-    serve_io(
-        table,
-        game,
-        environment,
-        io::stdin().lock(),
-        io::stdout().lock(),
-    )
-}
-
-pub(crate) fn serve_io(
-    table: &CommandTable,
-    game: &Path,
-    environment: &ProcessEnvironment,
-    mut input: impl BufRead,
-    mut output: impl Write,
-) -> Result<()> {
-    let mut session = Session::new(table, game, environment);
-    loop {
-        use io::Read as _;
-        let mut data = Vec::new();
-        if (&mut input)
-            .take(MAX_REQUEST as u64)
-            .read_until(b'\n', &mut data)?
-            == 0
-        {
-            return Ok(());
-        }
-        if data.len() == MAX_REQUEST && !data.ends_with(b"\n") {
-            loop {
-                let part = input.fill_buf()?;
-                if part.is_empty() {
-                    break;
-                }
-                let newline = part.iter().position(|byte| *byte == b'\n');
-                let length = newline.map_or(part.len(), |position| position + 1);
-                input.consume(length);
-                if newline.is_some() {
-                    break;
-                }
-            }
-        }
-        let response = match serde_json::from_slice::<Value>(&data) {
-            Ok(request) => session.dispatch(&request),
-            Err(_) => Some(rpc_error(&Value::Null, -32700, "Invalid JSON")),
-        };
-        if let Some(response) = response {
-            writeln!(output, "{response}")?;
-            output.flush()?;
-        }
-    }
-}
-
-fn rpc_error(id: &Value, code: i32, message: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
-fn tool_result(name: &str, mut result: Value) -> Value {
-    let failed = result.get("error").is_some() || result["success"] == false;
-    if failed {
-        result = refusal::shaped(result);
-        brief::refusal(name, &mut result);
-    } else {
-        brief::answer(name, &mut result);
-    }
-    let png = match name {
-        "picture" => result.get_mut("result"),
-        "screen" => result.get_mut("picture"),
-        "experiment" if failed => result.pointer_mut("/running/frame"),
-        _ => None,
-    }
-    .and_then(Value::as_object_mut)
-    .and_then(|picture| picture.remove("png"));
-    let mut pictures = Vec::new();
-    pictures.extend(png);
-    if matches!(name, "experiment" | "inspect" | "listen")
-        && !failed
-        && let Some(Value::Array(images)) =
-            result.as_object_mut().and_then(|row| row.remove("images"))
-    {
-        pictures.extend(images);
-    }
-    if name == "trace_input"
-        && !failed
-        && let Some(pixels) = result.pointer_mut("/result/screen/pixels")
-    {
-        for side in ["before", "after"] {
-            pictures.extend(
-                pixels[side]
-                    .as_object_mut()
-                    .and_then(|image| image.remove("png")),
-            );
-        }
-    }
-    let mut content = vec![json!({"type": "text", "text": result.to_string()})];
-    for png in pictures {
-        content.push(json!({"type": "image", "mimeType": "image/png", "data": png}));
-    }
-    json!({"isError": failed, "structuredContent": result, "content": content})
-}
-
 enum Connection {
     Owned(Box<AgentGame>),
     /// An engine scene, which has no rules, entities or saves of its own.
@@ -205,8 +96,34 @@ enum Connection {
     },
 }
 
+/// A second version lives and closes with the first session.
+struct Beside<'a> {
+    other: Other<'a>,
+    names: [String; 2],
+    /// What is read of both sides after each tick.
+    watch: beside::compare::Watch,
+    /// The tick each side began at.
+    from: [u64; 2],
+    now: [u64; 2],
+    marks: Option<Value>,
+    /// The call that started a recorded turn. The caller's own hands play the first side alone, and
+    /// a saved edit plays it from its start again.
+    turn: Option<Value>,
+}
+
+enum Other<'a> {
+    Game(Box<Session<'a>>),
+    /// A take from before takes kept the game's files, which has only its pictures to show.
+    Pictures(Box<Kept>),
+}
+
+struct Kept {
+    game: std::path::PathBuf,
+    take: thrum_review::Take,
+    why: String,
+}
+
 struct Session<'a> {
-    table: &'a CommandTable,
     game: &'a Path,
     environment: &'a ProcessEnvironment,
     running: Option<Connection>,
@@ -214,18 +131,18 @@ struct Session<'a> {
     serial: u64,
     generation: u64,
     events: VecDeque<Value>,
-    turn_events: Option<experiment::TurnEvents>,
+    turn_events: Option<TurnEvents>,
     errors: VecDeque<Value>,
     inspect_live: bool,
     auto_reload: bool,
-    experiments: experiment::History,
+    experiments: History,
     /// Where a Mac game this session starts keeps its saves and local settings, when that is not
     /// the player's own folder.
     slots: Option<std::path::PathBuf>,
     /// The files this session's game was built from, when they are not the ones in the folder.
     copy: Option<crate::edition::Copy>,
     /// Another version of the game, which goes wherever this one goes.
-    beside: Option<Box<beside::Beside<'a>>>,
+    beside: Option<Box<Beside<'a>>>,
     /// The folder of its own that this session's game keeps its files in, unless it is the only one
     /// that runs.
     apart: Option<&'static str>,
@@ -278,9 +195,8 @@ impl Purpose<'_> {
 }
 
 impl<'a> Session<'a> {
-    fn new(table: &'a CommandTable, game: &'a Path, environment: &'a ProcessEnvironment) -> Self {
+    fn new(game: &'a Path, environment: &'a ProcessEnvironment) -> Self {
         Self {
-            table,
             game,
             environment,
             running: None,
@@ -292,7 +208,7 @@ impl<'a> Session<'a> {
             errors: VecDeque::new(),
             inspect_live: false,
             auto_reload: false,
-            experiments: experiment::History::default(),
+            experiments: History::default(),
             slots: None,
             copy: None,
             beside: None,
@@ -300,133 +216,6 @@ impl<'a> Session<'a> {
             heard: None,
         }
     }
-    fn dispatch(&mut self, message: &Value) -> Option<Value> {
-        let id = &message["id"];
-        let method = message["method"].as_str();
-        if message["jsonrpc"] != "2.0" || method.is_none() {
-            return Some(rpc_error(id, -32600, "Invalid request"));
-        }
-        message.get("id")?;
-        let params = &message["params"];
-        let result = match method? {
-            "initialize" => {
-                let version = params["protocolVersion"].as_str().unwrap_or(PROTOCOL);
-                let version = match version {
-                    "2025-03-26" | "2025-06-18" | PROTOCOL => version,
-                    _ => PROTOCOL,
-                };
-                json!({"protocolVersion": version, "serverInfo": {"name": "thrum", "version": source::VERSION},
-                       "capabilities": {"tools": {}}})
-            }
-            "ping" => json!({}),
-            "tools/list" => json!({"tools": self.table.listed_tools()}),
-            "tools/call" => {
-                let name = params["name"].as_str().unwrap_or_default();
-                let arguments = params
-                    .get("arguments")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
-                // An answer that came through `more` is the answer of the tool it called.
-                let through =
-                    (name == "more").then(|| arguments["tool"].as_str().map(str::to_owned));
-                let through = through.flatten();
-                let result = self.guarded_call(name, arguments);
-                tool_result(through.as_deref().unwrap_or(name), result)
-            }
-            _ => return Some(rpc_error(id, -32601, "Method not found")),
-        };
-        Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
-    }
-
-    /// Run a tool and answer with its result or its refusal. A fault inside the tool is a refusal
-    /// too: the session and the game in it are worth more than one answer.
-    fn guarded_call(&mut self, name: &str, arguments: Value) -> Value {
-        let call = std::panic::AssertUnwindSafe(|| {
-            self.checked_call(name, arguments)
-                .unwrap_or_else(|error| refusal::document(error.as_ref()))
-        });
-        std::panic::catch_unwind(call).unwrap_or_else(|fault| {
-            let why = fault
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| fault.downcast_ref::<&str>().copied())
-                .unwrap_or("no message");
-            let running = if self.running.is_some() {
-                "The session and its game go on: `status` shows where it stands"
-            } else {
-                "The session goes on"
-            };
-            let told = format!(
-                "`{name}` failed inside the tool: {why}. {running}. This is a fault in thrum, not in your game: the same call will fail again, so use other arguments or another tool, and report it with this message"
-            );
-            refusal::document(&Refusal::new("tool-fault", told).with("tool", name))
-        })
-    }
-
-    /// Run a tool whose arguments fit its schema. Everything else is refused here, at once.
-    fn checked_call(&mut self, name: &str, mut arguments: Value) -> Result<Value> {
-        let Some(tool) = self.table.find_mcp(name) else {
-            let known: Vec<_> = self
-                .table
-                .entries()
-                .iter()
-                .filter(|entry| entry.mcp.is_some())
-                .map(|entry| entry.name)
-                .collect();
-            let near = nearest(name, known.iter().copied(), 3);
-            let (told, near) = if near.is_empty() {
-                ("The tools are", known)
-            } else {
-                ("The nearest are", near)
-            };
-            return Err(Refusal::new(
-                "unknown-tool",
-                format!("there is no tool `{name}`. {told} {}", near.join(", ")),
-            )
-            .with("nearest", near)
-            .into());
-        };
-        if arguments.is_null() {
-            arguments = json!({});
-        }
-        if name == "more"
-            && let Some(inner) = arguments["arguments"].as_str()
-            && let Ok(inner @ Value::Object(_)) = serde_json::from_str(inner)
-        {
-            // Some clients write an object of any shape as text.
-            arguments["arguments"] = inner;
-        }
-        arguments::settle(&tool.input_schema, &mut arguments);
-        arguments::check(name, tool, &arguments)?;
-        let game = matches!(
-            self.running,
-            Some(Connection::Owned(_) | Connection::Attached { .. })
-        );
-        if game && name == "takes" && arguments["operation"] == "keep" {
-            // The game that this session has, and not the one a person plays in the same folder.
-            return self.keep_moment(&moment::Moment::of(&arguments));
-        }
-        if name == "more" {
-            let name = arguments["tool"].take();
-            let name = name.as_str().unwrap_or_default();
-            if arguments["arguments"].is_object() {
-                return self.checked_call(name, arguments["arguments"].take());
-            }
-            let about = crate::describe::document(self.table, Some("tools"), Some(name))?;
-            return Ok(about["tools"][0].clone());
-        }
-        match tool.run {
-            McpRun::Builtin => self.call_sides(name, arguments),
-            McpRun::Module(handler) => {
-                let context = McpContext {
-                    directory: self.game,
-                    environment: self.environment,
-                };
-                handler(&context, &arguments)
-            }
-        }
-    }
-
     /// The running game's catalog, one section of it, or one entry of a section.
     fn catalog(&mut self, input: &Value) -> Result<Value> {
         // The schedule can be much larger than the normal navigation reply.
@@ -496,142 +285,6 @@ impl<'a> Session<'a> {
         }
         reply["result"] = json!({section: rows});
         Ok(reply)
-    }
-
-    /// Look something up in the book that this tool was built with.
-    fn docs(&self, input: &Value) -> Result<Value> {
-        if let Some(words) = input["search"].as_str() {
-            return Ok(crate::search_document(
-                words,
-                &crate::book::search(self.table, words),
-            ));
-        }
-        let full = input["full"] == true;
-        let name = input["name"].as_str();
-        let found = crate::book::find(self.table, name, full && name.is_some())?;
-        Ok(crate::found_document(&found))
-    }
-
-    fn call(&mut self, name: &str, input: Value) -> Result<Value> {
-        let automatic = self.auto_reload
-            && (matches!(name, "picture" | "screen")
-                || name == "time" && input["operation"] == "step");
-        if name == "reload" || automatic {
-            if let Some(Connection::Scene(_)) = &self.running {
-                return Err(Refusal::new(
-                    "reload-unavailable",
-                    "a scene shows a saved shader, material or asset in its next picture. After a change to its Rust, stop it and start it again",
-                )
-                .into());
-            }
-            let Some(Connection::Owned(game)) = &mut self.running else {
-                return Ok(
-                    json!({"error":"reload needs a solo game started by this server","error_code":"reload-unavailable"}),
-                );
-            };
-            let mut receipt = game.reload();
-            receipt["session"] = self.generation.into();
-            if name == "reload" || receipt.get("error").is_some() {
-                return Ok(receipt);
-            }
-        }
-        match name {
-            "frame_costs" => return self.frame_costs(&input),
-            "picture"
-                if input.get("costs").is_some_and(|v| v != false)
-                    || input.get("step").is_some_and(|v| v != 0)
-                    || input.get("gpu").is_some()
-                    || input["small"] == true =>
-            {
-                return self.picture(&input);
-            }
-            "screen" => return self.screen(input),
-            "start" => return self.start(input),
-            "experiment" => return Ok(self.experiment(&input)),
-            "trace_input" => return Ok(self.query_trace(&input)),
-            "stop" => {
-                let stopped = self.close_running();
-                self.events.clear();
-                return Ok(json!({"stopped": stopped}));
-            }
-            "check" => return Ok(self.check(input["cook"] == true)),
-            "scenes" => return self.scenes(),
-            "settings" if input["operation"] == "set" => return self.set_setting(input),
-            "settings" => return self.settings(input),
-            "catalog" => return self.catalog(&input),
-            "docs" => return self.docs(&input),
-            "describe" => {
-                return Ok(crate::describe::document(
-                    self.table,
-                    input["section"].as_str(),
-                    input["name"].as_str(),
-                )?);
-            }
-            "listen" => return self.listen(&input),
-            "inspect" => {
-                if let Some(ask) = crate::inspect::pose::Ask::told(&input)? {
-                    return crate::inspect::mcp_pose(self.game, &input, &ask);
-                }
-                if input["picture"] != true {
-                    return Ok(crate::inspect::run_mcp(self.game, &input));
-                }
-                let here = crate::view::Here {
-                    directory: self.game,
-                    environment: self.environment,
-                    json: true,
-                };
-                let file = input["path"].as_str().ok_or_else(|| {
-                    Refusal::new("invalid-argument", "a picture needs the path of a model")
-                })?;
-                return crate::view::document(here, file);
-            }
-            "log" => return self.log(&input),
-            "events" => {
-                let until = Instant::now()
-                    + Duration::from_millis(
-                        input["wait_ms"].as_u64().unwrap_or_default().min(3000),
-                    );
-                loop {
-                    for mut event in self.poll(&[])? {
-                        event["session"] = self.generation.into();
-                        self.remember(event);
-                    }
-                    if !self.events.is_empty() || Instant::now() >= until {
-                        return Ok(json!({"events": std::mem::take(&mut self.events)}));
-                    }
-                    thread::sleep(POLL);
-                }
-            }
-            _ => {}
-        }
-        let action = input["operation"].as_str().unwrap_or_default();
-        let request = match (name, action) {
-            (
-                "status" | "entities" | "entity" | "minds" | "figure" | "resource" | "input"
-                | "picture" | "watch_entity" | "pixel",
-                _,
-            ) => name,
-            ("time", "pause") => "pause",
-            ("time", "resume") => "resume",
-            ("time", "step") => "step",
-            ("time", "mark") => "mark",
-            ("time", "rewind") => "rewind",
-            ("time", "go") => "go",
-            ("time", "take_over") => "take_over",
-            ("profile", "start") => "watch_profile",
-            ("profile", "stop") | ("unsubscribe", _) => "stop",
-            ("edit", "component") => "set_component",
-            ("edit", "resource") => "set_resource",
-            ("edit", "spawn") => "spawn",
-            ("edit", "despawn") => "despawn",
-            ("changes", "list" | "") => "changes",
-            ("changes", "undo") => "undo_change",
-            ("changes", "keep") => "keep_change",
-            ("network", "get" | "") => "network",
-            ("network", "set") => "set_network",
-            _ => return Err(format!("unknown operation for {name}").into()),
-        };
-        self.wire(request, input)
     }
 
     /// The game's settings, with the numbers of a 3D scene's sky, camera and look under `scene`.
@@ -1196,7 +849,7 @@ impl<'a> Session<'a> {
             )
             .into());
         }
-        self.experiments = experiment::History::default();
+        self.experiments = History::default();
         if purpose.replay.is_none()
             && self.copy.is_none()
             && let Some(scene) = crate::scene::chosen(self.game, input["folder"].as_str())?
@@ -1302,7 +955,7 @@ impl<'a> Session<'a> {
         crate::stages::taken();
         let retained = purpose
             .owner
-            .map(|live| live.replay_accepted(&command))
+            .map(|live| live.replay_accepted(&command, &self.environment.browser))
             .transpose()?
             .flatten();
         let game = if let Some(retained) = retained {
@@ -1349,7 +1002,7 @@ impl<'a> Session<'a> {
                             break Ok(status);
                         }
                         thread::sleep(POLL);
-                        next = self.call("status", json!({}));
+                        next = self.wire("status", json!({}));
                     }
                     Err(error) => break Err(error),
                 }
@@ -1440,7 +1093,7 @@ impl<'a> Session<'a> {
     }
 
     fn close_running(&mut self) -> bool {
-        self.experiments = experiment::History::default();
+        self.experiments = History::default();
         self.beside = None;
         let closed = match self.running.take() {
             None => false,
@@ -1590,7 +1243,7 @@ mod tests {
 
     use serde_json::Value;
 
-    use super::{CommandTable, Path, ProcessEnvironment, Session, json, tool_result};
+    use super::{Path, ProcessEnvironment, Session, json, protocol::tool_result};
     use crate::tools_page;
 
     /// A page in Chrome is away while it reloads. The agent's next request waits for it, and an
@@ -1598,10 +1251,10 @@ mod tests {
     #[test]
     fn the_first_request_after_a_reload_reaches_the_new_page() -> crate::Result<()> {
         let folder = std::env::temp_dir().join(format!("thrum-mcp-reload-{}", std::process::id()));
-        let tools = tools_page::Server::start(&folder, true, &tools_page::Browser::default())?;
-        let table = CommandTable::builtin_table()?;
+        let tools =
+            tools_page::Server::start(&folder, true, &ProcessEnvironment::default().browser)?;
         let environment = ProcessEnvironment::default();
-        let mut session = Session::new(&table, &folder, &environment);
+        let mut session = Session::new(&folder, &environment);
         let bridge = tools.bridge.clone();
         // One page's life: once `begins` has come it says hello, answers so many requests by its name, and is gone.
         let page = move |name: &'static str, begins: Box<dyn FnOnce() + Send>, answers: usize| {
@@ -1688,9 +1341,8 @@ mod tests {
 
     #[test]
     fn a_run_keeps_its_slots_and_is_heard_as_start_says() {
-        let table = CommandTable::default_table().unwrap();
         let environment = ProcessEnvironment::default();
-        let mut session = Session::new(&table, Path::new("/games/marble"), &environment);
+        let mut session = Session::new(Path::new("/games/marble"), &environment);
         assert_eq!(session.players_things(&json!({})), [""; 0]);
         let asked = session.players_things(&json!({"slots": "fresh", "sound": true}));
         let folder = ["--thrum-slot-directory", "/games/marble/fresh"];

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use thrum_asset::ContentHash;
 use thrum_review::{MarkerPoint, Take, TakeId, TakeStore};
 
-use super::commands::{captures_to_json, compare_every_frame, mark};
+use super::takes::{captures_to_json, compare_every_frame, mark};
 
 /// Answer a GET for a path under `/review/`, as a media type and body. `None` is not found.
 ///

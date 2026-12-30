@@ -560,7 +560,7 @@ impl Wearer<'_> {
                 None => Cone::along(place(joint), skin),
             };
             let bind = Mat4::from_cols_array_2d(&joints[joint].inverse_bind);
-            let name = crate::figure::title(&self.names[joint]);
+            let name = crate::figure::motion::title(&self.names[joint]);
             limbs.push(ClothLimb {
                 name: pack_name(&name).unwrap_or_default(),
                 joint: u32::try_from(joint).unwrap_or(0),

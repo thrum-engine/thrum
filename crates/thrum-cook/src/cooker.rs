@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use rayon::prelude::*;
@@ -11,7 +10,6 @@ use thrum_asset::{ContentHash, Head, Manifest, ProductKind, Profile};
 
 use crate::cas::{Cas, Durability};
 use crate::document::guarded;
-use crate::material::Model;
 use crate::stat_cache::{ScanCounts, StatCache};
 use crate::texture::Quality;
 use crate::write::ContainerWriter;
@@ -19,7 +17,12 @@ use crate::{AudioKind, CookError, audio, cook_audio, font, mesh, sheet, soil, te
 
 mod identity;
 use identity::{action_key, action_key_sdk_sheet_group};
+mod job;
 mod models;
+mod round;
+
+use job::{Job, ModelJob, ModelPart};
+use round::{Product, Products, Round};
 
 const MESH_EXTENSIONS: &[&str] = &["gltf", "glb"];
 const TEXTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
@@ -192,7 +195,7 @@ pub fn classify_source(path: &Path) -> Option<SourceSpec> {
         Some("sprite_sheet")
     } else if font::is_description(path) {
         Some("font")
-    } else if crate::face::is_source(path) {
+    } else if crate::document::is_face(path) {
         Some("face")
     } else if soil::folder(path).is_some() {
         Some("soil")
@@ -274,14 +277,6 @@ pub struct CookReport {
     pub publish_time: Duration,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Product {
-    hash: ContentHash,
-    len: u64,
-}
-
-type Binding = (String, Profile);
-
 type LayeredSource<'a> = (
     &'a PathBuf,
     &'a ContentHash,
@@ -297,17 +292,6 @@ struct CookPlan {
     animation_families: Vec<Vec<String>>,
 }
 
-/// What the jobs of one cycle have produced so far.
-#[derive(Default)]
-struct Round {
-    products: Products,
-    failed: Vec<(String, String)>,
-    refused: BTreeMap<Binding, String>,
-    failed_sheets: HashSet<String>,
-    /// Failures that the next sweep may mend without an edit, by asset.
-    unsettled: HashSet<String>,
-}
-
 /// The input a font may claim and the private PNG bindings discovery may expose.
 struct FontBindings {
     input: Option<PathBuf>,
@@ -317,94 +301,6 @@ struct FontBindings {
 /// A font's last published private texture binding, or None for a non-texture input.
 /// A font missing from the map was published by a cooker that did not record this information.
 type FontInputs = BTreeMap<String, Option<String>>;
-
-type Products = BTreeMap<Binding, (ProductKind, Product)>;
-
-/// One cook job: produce `profile`'s product for an asset from these inputs.
-struct Job {
-    name: String,
-    kind: ProductKind,
-    profile: Profile,
-    key: ContentHash,
-    source: PathBuf,
-    /// Relative input paths and the hashes the key was built from.
-    inputs: Vec<(PathBuf, ContentHash)>,
-    /// The glTF model behind a mesh, a head or one of a model's maps.
-    model: Option<ModelJob>,
-    /// Which picture of a soil, whose source is a folder of them.
-    soil: Option<soil::Part>,
-}
-
-/// What a job takes from a glTF model.
-#[derive(Clone)]
-struct ModelJob {
-    model: Arc<Model>,
-    part: ModelPart,
-}
-
-/// One product of a glTF model.
-#[derive(Clone, Copy, PartialEq)]
-enum ModelPart {
-    /// Its still mesh, or everything a head cooks to.
-    Geometry,
-    /// Its skeleton or its skin.
-    Rig,
-    /// The clip at this index of [`Model::clips`].
-    Clip(usize),
-    /// The cloth at this index of [`Model::cloths`].
-    Cloth(usize),
-    /// The map at this index of [`Model::maps`].
-    Map(usize),
-    /// The model at this index of a level's.
-    Piece(usize),
-}
-
-impl Job {
-    /// Only profiles of the same preparation can share the result. A soil folder
-    /// shares its height decode, then prepares its two different maps separately.
-    fn batch(&self) -> (&Path, usize, bool) {
-        let part = self.model.as_ref().map(|model| model.part);
-        let group = match part {
-            None | Some(ModelPart::Geometry) => 0,
-            Some(
-                ModelPart::Rig | ModelPart::Clip(_) | ModelPart::Cloth(_) | ModelPart::Piece(_),
-            ) => 1,
-            Some(ModelPart::Map(map)) => 2 + map,
-        };
-        (&self.source, group, self.soil.is_some())
-    }
-
-    /// The name of the file it is a product of, which its maps' names begin with.
-    fn owner(&self) -> &str {
-        match &self.model {
-            Some(ModelJob {
-                part: ModelPart::Piece(_),
-                ..
-            }) => self.name.split('#').next().unwrap_or(&self.name),
-            _ => &self.name,
-        }
-    }
-
-    /// Whether this job shares a preparation with a table that names at least one of its model's maps.
-    fn names_maps(&self) -> bool {
-        self.model
-            .as_ref()
-            .is_some_and(|job| !matches!(job.part, ModelPart::Map(_)) && !job.model.maps.is_empty())
-    }
-}
-
-impl Round {
-    /// Record the failure of `job`, which the next sweep may mend when `unsettled`.
-    fn fail(&mut self, job: &Job, error: &CookError, unsettled: bool) {
-        self.failed.push((job.name.clone(), error.to_string()));
-        if unsettled {
-            self.unsettled.insert(job.name.clone());
-        }
-        if job.kind == ProductKind::SpriteSheet {
-            self.failed_sheets.insert(job.name.clone());
-        }
-    }
-}
 
 enum PreparedSource {
     Animation(crate::animation::Cooked),
@@ -431,7 +327,7 @@ pub struct Cooker {
     /// Action keys a profile refused, with the reason, so unchanged sources are not re-decoded.
     refusals: HashMap<ContentHash, String>,
     /// What each glTF file's bytes say, by its path and their hash.
-    models: HashMap<PathBuf, models::CachedModel>,
+    models: models::Cache,
     published: Products,
     published_font_inputs: FontInputs,
     /// The publication that `published` was read from or became.
@@ -467,7 +363,7 @@ impl Cooker {
             stat,
             actions: HashMap::new(),
             refusals: HashMap::new(),
-            models: HashMap::new(),
+            models: models::Cache::default(),
             published: BTreeMap::new(),
             published_font_inputs: BTreeMap::new(),
             published_head: None,
@@ -475,7 +371,7 @@ impl Cooker {
             verified: HashSet::new(),
             generation: 0,
             retry: false,
-            sheet_byte_limit: sheet::PAGE_BYTE_LIMIT,
+            sheet_byte_limit: sheet::pages::PAGE_BYTE_LIMIT,
         };
         cooker.recover();
         Ok(cooker)
@@ -736,7 +632,7 @@ impl Cooker {
         let before = self.stat.revision();
         let scan = self
             .stat
-            .scan_settled(&self.config.source, now, crate::watch::MAX_BATCH)
+            .scan_settled(&self.config.source, now, crate::MAX_BATCH)
             .inspect_err(|_| self.retry = true)?;
         if self.stat.revision() == before && !self.retry {
             return Ok(None);
@@ -806,7 +702,7 @@ impl Cooker {
         // A model's geometry names its maps, so it waits to learn which of them exist.
         let (geometry, others) = jobs.into_iter().partition(Job::names_maps);
         self.work(others, &mut round, &mut report);
-        let geometry = self.settle_maps(geometry, &mut round);
+        let geometry = round.settle_maps(geometry, &self.config.profiles, &self.published);
         self.work(geometry, &mut round, &mut report);
         let Round {
             mut products,
@@ -1063,7 +959,7 @@ impl Cooker {
     )]
     fn plan(&mut self) -> CookPlan {
         let files = self.stat.files();
-        self.models.retain(|path, _| files.contains_key(path));
+        self.models.retain(&files);
         let mut plan = CookPlan::default();
         let mut sheet_images = BTreeMap::<&Path, Vec<(PathBuf, ContentHash)>>::new();
         for (path, hash) in &files {
@@ -1117,7 +1013,7 @@ impl Cooker {
                 .is_some_and(|ext| ext == ANIMATION_EXTENSION)
             {
                 Some((path.with_extension(""), crate::animation::KINDS))
-            } else if crate::face::is_source(path) {
+            } else if crate::document::is_face(path) {
                 let stem = path.with_extension("").with_extension("");
                 Some((stem, crate::face::KINDS))
             } else {
@@ -1280,8 +1176,16 @@ impl Cooker {
                 }
             }
             let mut model = None;
-            if kind == ProductKind::Mesh || crate::face::is_source(path) {
-                match self.model(path, hash, &files, &mut inputs) {
+            if kind == ProductKind::Mesh || crate::document::is_face(path) {
+                let model_plan = models::Plan {
+                    source: &self.config.source,
+                    profiles: &self.config.profiles,
+                    quality: self.config.quality,
+                };
+                match self
+                    .models
+                    .read(&self.config.source, path, hash, &files, &mut inputs)
+                {
                     Ok(found) => model = Some(found),
                     Err(error) => {
                         plan.retry |= matches!(error, CookError::SourceChanged);
@@ -1292,16 +1196,17 @@ impl Cooker {
                 if let Some(model) = &model
                     && matches!(kind, ProductKind::Mesh | ProductKind::Skin)
                 {
-                    self.plan_maps(&name, path, model, &files, &inputs, &mut plan.jobs);
+                    model_plan.plan_maps(&name, path, model, &files, &inputs, &mut plan.jobs);
                 }
                 if let Some(model) = &model
                     && kind == ProductKind::Mesh
-                    && let Some(family) = self.plan_rig(&name, path, model, &inputs, &mut plan.jobs)
+                    && let Some(family) =
+                        model_plan.plan_rig(&name, path, model, &inputs, &mut plan.jobs)
                 {
                     plan.animation_families.push(family);
                 }
                 if let Some(model) = model.as_ref().filter(|model| model.level.is_some()) {
-                    self.plan_level(&name, path, model, &inputs, &mut plan.jobs);
+                    model_plan.plan_level(&name, path, model, &inputs, &mut plan.jobs);
                     continue;
                 }
             }
@@ -1588,10 +1493,10 @@ impl Cooker {
                     import(&|path| crate::rig::cook(path, model).map(PreparedSource::Rig))
                 }
                 ModelPart::Piece(_) => import(&|path| {
-                    let (document, buffers) = mesh::open(path)?;
+                    let (document, buffers) = crate::document::load(path)?;
                     Ok(PreparedSource::Level(Box::new(document), buffers))
                 }),
-                ModelPart::Geometry if crate::face::is_source(&job.source) => {
+                ModelPart::Geometry if crate::document::is_face(&job.source) => {
                     import(&|path| crate::face::cook(path, model).map(PreparedSource::Face))
                 }
                 ModelPart::Geometry => {
@@ -1698,7 +1603,8 @@ impl Cooker {
                 if job.kind == ProductKind::Font {
                     font::cook(&description, images).map(PreparedSource::Font)
                 } else {
-                    sheet::prepare(&job.source, &description, images).map(PreparedSource::Sheet)
+                    sheet::source::prepare(&job.source, &description, images)
+                        .map(PreparedSource::Sheet)
                 }
             }
         }
@@ -1759,7 +1665,8 @@ impl Cooker {
                     unreachable!("a level is prepared for its models");
                 };
                 let level = model.level.as_ref().expect("a level's own file");
-                encoded = level.pieces[*piece].cook(document, buffers, model)?;
+                encoded =
+                    crate::level::cook_piece(&level.pieces[*piece], document, buffers, model)?;
                 &encoded
             }
         };
@@ -1863,7 +1770,7 @@ fn classify(path: &Path) -> Option<(String, ProductKind, bool)> {
     } else {
         return None;
     };
-    let stem = crate::level::stem(path);
+    let stem = crate::document::stem(path);
     if kind == ProductKind::Sound {
         return Some((logical_name(&stem), kind, false));
     }

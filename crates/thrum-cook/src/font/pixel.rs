@@ -4,7 +4,7 @@ use image::{Rgba, RgbaImage};
 use serde::Deserialize;
 use thrum_asset::layout::FontSize;
 
-use super::{Font, index, invalid, missing_box};
+use super::atlas::{Font, index, invalid, missing_box};
 use crate::CookError;
 
 #[derive(Deserialize)]

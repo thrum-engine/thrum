@@ -8,12 +8,7 @@ use std::{
 use thrum_test_support::Scratch;
 
 use super::*;
-use crate::{
-    ProcessEnvironment,
-    command_table::CommandTable,
-    mcp::tool_result,
-    tools_page::{Browser, Server},
-};
+use crate::{ProcessEnvironment, mcp::protocol::tool_result, tools_page::Server};
 
 /// What reached either game, in the order it did.
 type Heard = Arc<Mutex<Vec<(&'static str, String)>>>;
@@ -29,7 +24,8 @@ fn png(size: [u32; 2], colour: [u8; 3]) -> Vec<u8> {
 /// A paused game at the far end of a dev link. Its climber stands still for three ticks after
 /// `start` and then rises by `speed` in each.
 fn game(folder: &Path, side: &'static str, start: u64, speed: u64, heard: &Heard) -> Server {
-    let server = Server::start(folder, false, &Browser::default()).expect("a tools server");
+    let server = Server::start(folder, false, &ProcessEnvironment::default().browser)
+        .expect("a tools server");
     let address = server
         .link
         .as_ref()
@@ -101,11 +97,10 @@ fn two_versions_step_together_and_say_where_they_part() {
         game(&left, "a", 10, 2, &heard),
         game(&right, "b", 11, 3, &heard),
     ];
-    let table = CommandTable::default_table().expect("the table");
     let environment = ProcessEnvironment::default();
-    let mut session = Session::new(&table, &left, &environment);
+    let mut session = Session::new(&left, &environment);
     session.running = attached(&games[0], "a");
-    let mut other = Session::new(&table, &right, &environment);
+    let mut other = Session::new(&right, &environment);
     other.running = attached(&games[1], "b");
     let mut both = Beside {
         other: Other::Game(Box::new(other)),

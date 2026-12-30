@@ -90,7 +90,7 @@ its interface, which also draws its touch buttons.
 
 ## Packaging
 
-- `thrum run --ios` builds and starts a game in a booted simulator (`crates/thrum-cli/src/launch/ios.rs`).
+- `thrum run --ios` builds in `crates/thrum-cli/src/launch/ios.rs`. Its sibling `simulator.rs` starts the game in a booted simulator.
 - `thrum export --ios` writes an Xcode project with a library for the simulator and one for a device
   (`crates/thrum-cli/src/export/ios.rs`). A device needs the maker's own signing team.
 - `ios/build-simulator.sh` packages the engine's own examples, `tests/v1-game-ios` and

@@ -5,10 +5,15 @@
 //! (`*.instances.json`) without modifying any file on disk, reaching the network, or running any
 //! external tool.
 
+pub(crate) mod model;
+pub(crate) mod records;
+
+pub use model::{MaterialSummary, MeshInspection};
+pub use records::{Bounds3, ClipSummary, Extent3, InspectError, MissingInput, RigInspection};
 use std::{
     collections::BTreeMap,
-    fmt, fs,
-    path::{Component, Path, PathBuf},
+    fs,
+    path::{Component, Path},
 };
 
 use serde::{Deserialize, Serialize};
@@ -17,202 +22,6 @@ use crate::cooker::{CookerCapabilities, ProductSpec, classify_source, supported_
 
 /// Filename suffix for local instance list files.
 pub const INSTANCE_LIST_SUFFIX: &str = ".instances.json";
-
-/// One missing external input referenced by a local source file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MissingInput {
-    /// Kind of referenced input (`texture`, `buffer`, `asset`).
-    pub kind: String,
-    /// Input path as named by the source file.
-    pub path: String,
-}
-
-/// Errors raised while inspecting a local content file.
-#[derive(Debug)]
-pub enum InspectError {
-    /// Filesystem failure opening or reading the target path.
-    Io {
-        /// Target path.
-        path: PathBuf,
-        /// Underlying OS error.
-        source: std::io::Error,
-    },
-    /// The file's format is neither accepted by the cooker nor inspectable.
-    UnsupportedFormat {
-        /// Target path.
-        path: PathBuf,
-        /// Observed extension or filename.
-        format: String,
-        /// Patterns accepted by the installed cooker.
-        supported_cooker_formats: Vec<String>,
-        /// Patterns accepted by the inspector.
-        supported_inspect_formats: Vec<String>,
-    },
-    /// The file references one or more external inputs that do not exist locally.
-    MissingInputs {
-        /// Target path.
-        path: PathBuf,
-        /// Missing referenced inputs.
-        missing: Vec<MissingInput>,
-    },
-    /// The file could not be parsed or failed content validation.
-    InvalidSource {
-        /// Target path.
-        path: PathBuf,
-        /// Human-readable reason.
-        reason: String,
-    },
-}
-
-impl fmt::Display for InspectError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io { path, source } => {
-                write!(f, "could not read {}: {source}", path.display())
-            }
-            Self::UnsupportedFormat {
-                path,
-                format,
-                supported_cooker_formats,
-                supported_inspect_formats,
-            } => write!(
-                f,
-                "unsupported format `{format}` for {}. Supported cooker formats: {}. Supported inspect formats: {}",
-                path.display(),
-                supported_cooker_formats.join(", "),
-                supported_inspect_formats.join(", ")
-            ),
-            Self::MissingInputs { path, missing } => {
-                let names: Vec<String> = missing
-                    .iter()
-                    .map(|item| format!("{} `{}`", item.kind, item.path))
-                    .collect();
-                write!(
-                    f,
-                    "{}: missing input(s): {}",
-                    path.display(),
-                    names.join(", ")
-                )
-            }
-            Self::InvalidSource { path, reason } => {
-                write!(f, "{}: invalid source: {reason}", path.display())
-            }
-        }
-    }
-}
-
-impl std::error::Error for InspectError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            _ => None,
-        }
-    }
-}
-
-/// Axis-aligned 3D bounding box.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Bounds3 {
-    /// Minimum corner `[x, y, z]`.
-    pub min: [f32; 3],
-    /// Maximum corner `[x, y, z]`.
-    pub max: [f32; 3],
-}
-
-impl Bounds3 {
-    pub(crate) fn from_points(points: impl IntoIterator<Item = [f32; 3]>) -> Option<Self> {
-        let mut iter = points.into_iter();
-        let first = iter.next()?;
-        let mut min = first;
-        let mut max = first;
-        for p in iter {
-            for axis in 0..3 {
-                min[axis] = min[axis].min(p[axis]);
-                max[axis] = max[axis].max(p[axis]);
-            }
-        }
-        Some(Self { min, max })
-    }
-}
-
-/// Axis-aligned 3D extent with size along each axis.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Extent3 {
-    /// Minimum corner `[x, y, z]`.
-    pub min: [f32; 3],
-    /// Maximum corner `[x, y, z]`.
-    pub max: [f32; 3],
-    /// Span `max - min` along `[x, y, z]`.
-    pub size: [f32; 3],
-}
-
-/// Material summary from a static glTF/GLB model.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MaterialSummary {
-    /// Material index in the glTF document.
-    pub index: usize,
-    /// Material name, or `material_<index>` when unnamed.
-    pub name: String,
-    /// Image URIs (or `"embedded"`) referenced by this material.
-    pub textures: Vec<String>,
-}
-
-/// Read-only inspection summary for a static `.gltf` or `.glb` model.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct MeshInspection {
-    /// Scene nodes visited in the default scene.
-    pub node_count: usize,
-    /// Meshes referenced by visited nodes.
-    pub mesh_count: usize,
-    /// Triangle primitives (submeshes) gathered.
-    pub primitive_count: usize,
-    /// Total vertices across gathered triangle primitives.
-    pub vertex_count: usize,
-    /// Total triangles across gathered triangle primitives.
-    pub triangle_count: usize,
-    /// World-space bounding box after node transforms.
-    pub bounds: Bounds3,
-    /// Number of materials declared in the document.
-    pub material_count: usize,
-    /// Declared materials and their referenced textures.
-    pub materials: Vec<MaterialSummary>,
-    /// What the file asks for that the cooker leaves out or Thrum draws another way.
-    pub notes: Vec<String>,
-    /// What the model is and what is wrong with it.
-    pub model: crate::Appraisal,
-}
-
-/// Summary of one animation clip in a rig source.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ClipSummary {
-    /// Clip name.
-    pub name: String,
-    /// Clip duration in seconds.
-    pub duration_seconds: f32,
-    /// Number of pose frames.
-    pub frame_count: usize,
-}
-
-/// Read-only inspection summary for a `.thanim` animation rig with clip.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct RigInspection {
-    /// Root motion convention (e.g. `in_place`).
-    pub convention: String,
-    /// Number of joints in the bind hierarchy.
-    pub joint_count: usize,
-    /// Ordered joint names.
-    pub joints: Vec<String>,
-    /// Bind-pose vertex count.
-    pub vertex_count: usize,
-    /// Skinned triangle count.
-    pub triangle_count: usize,
-    /// Bind-pose bounding box.
-    pub bounds: Bounds3,
-    /// Number of animation clips in the source.
-    pub clip_count: usize,
-    /// Animation clips carried by the source.
-    pub clips: Vec<ClipSummary>,
-}
 
 /// Instance count grouped by referenced asset name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -386,7 +195,7 @@ pub fn inspect_path(path: &Path) -> Result<InspectReport, InspectError> {
     let spec = classify_source(path).ok_or_else(|| unsupported(path))?;
 
     let details = match spec.kind {
-        "mesh" => InspectDetails::Mesh(Box::new(crate::mesh::inspect(path)?)),
+        "mesh" => InspectDetails::Mesh(Box::new(model::inspect(path)?)),
         "animation_rig" => InspectDetails::AnimationRig(crate::animation::inspect(path)?),
         _ => InspectDetails::Source(SourceSummary {
             byte_len: metadata.len(),
@@ -514,37 +323,4 @@ fn inspect_instance_list(path: &Path) -> Result<InstanceListInspection, InspectE
         extent,
         assets,
     })
-}
-
-/// `path` from the root of the disk, without a step up in it: what a model names beside itself is
-/// found by its words.
-pub(crate) fn from_the_top(path: &Path) -> std::io::Result<PathBuf> {
-    let whole = std::path::absolute(path)?;
-    let steps_up = whole.components().any(|part| part == Component::ParentDir);
-    if steps_up {
-        crate::fs::canonicalize(whole)
-    } else {
-        Ok(whole)
-    }
-}
-
-/// The `assets` folder of the game that `path` lies in.
-pub(crate) fn game_assets(path: &Path) -> Option<&Path> {
-    let mut above = path.ancestors().skip(1);
-    above.find(|folder| {
-        let game = folder.parent().filter(|_| folder.ends_with("assets"));
-        game.is_some_and(|game| game.join("Cargo.toml").is_file())
-    })
-}
-
-/// The folder that `path` and `files` are read from outside a game: the nearest `assets` over them,
-/// or else the lowest folder that holds them all.
-pub(crate) fn shared_folder(path: &Path, files: &[&PathBuf]) -> PathBuf {
-    let mut folders = path
-        .ancestors()
-        .skip(1)
-        .filter(|folder| files.iter().all(|file| file.starts_with(folder)));
-    let lowest = folders.next().unwrap_or(Path::new(""));
-    let assets = lowest.ancestors().find(|folder| folder.ends_with("assets"));
-    assets.unwrap_or(lowest).to_owned()
 }

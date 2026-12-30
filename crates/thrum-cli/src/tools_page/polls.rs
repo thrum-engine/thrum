@@ -10,7 +10,8 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Bridge, TICK, reply};
+use super::{bridge::Bridge, http::reply};
+pub(super) const TICK: Duration = Duration::from_millis(12);
 
 const MAX_WAIT: Duration = Duration::from_millis(100);
 

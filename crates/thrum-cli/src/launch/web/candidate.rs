@@ -1,18 +1,18 @@
 //! The browser validates the actual new bundle in a short-lived, hidden
 //! document. Its game() and startup checks run without a canvas or device.
 //! The live page is not replaced until that validation has succeeded.
-use super::{Edition, Server, Session, bind, bindgen_snippet, inputs};
+use super::{Edition, Pending, Server, bind, inputs};
 use crate::fs;
+use crate::own::Session;
 use crate::{
     Result,
     args::Mode,
-    launch::{changes, game_binary, live},
+    launch::{build::game_binary, changes},
     rules::Cargo,
     tools_page::Bridge,
 };
 use serde_json::{Value, json};
 use std::{
-    io,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -20,46 +20,30 @@ use std::{
 
 pub(in crate::launch) struct Bundle {
     pub(in crate::launch) units: Vec<String>,
-    pub(in crate::launch) reported: crate::direct::Reported,
+    pub(in crate::launch) reported: crate::direct::reported::Reported,
     number: u64,
     root: PathBuf,
 }
 
-pub(super) struct Pending {
+pub(in crate::launch) fn compile(
+    cargo: &Cargo<'_>,
+    session: &Session,
     number: u64,
-    root: PathBuf,
-    result: Option<Value>,
+    compact: bool,
+    edition: &changes::Edition,
+) -> Result<Bundle> {
+    let built = game_binary(cargo, "", Mode::Web, true, compact, Some(edition), session)?;
+    let root = session.0.join(number.to_string());
+    bind(cargo, &built.program, &root, compact, true)?;
+    Ok(Bundle {
+        units: built.units,
+        reported: built.reported,
+        number,
+        root,
+    })
 }
 
 impl Server {
-    pub(in crate::launch) fn serving(&self, number: u64) -> bool {
-        self.edition.lock().expect("game server edition").generation == number
-    }
-
-    pub(in crate::launch) fn stopped(&self) -> bool {
-        self.thread
-            .as_ref()
-            .is_some_and(thread::JoinHandle::is_finished)
-    }
-
-    pub(in crate::launch) fn compile(
-        cargo: &Cargo<'_>,
-        session: &Session,
-        number: u64,
-        compact: bool,
-        edition: &changes::Edition,
-    ) -> Result<Bundle> {
-        let built = game_binary(cargo, "", Mode::Web, true, compact, Some(edition), session)?;
-        let root = session.0.join(number.to_string());
-        bind(cargo, &built.program, &root, compact, true)?;
-        Ok(Bundle {
-            units: built.units,
-            reported: built.reported,
-            number,
-            root,
-        })
-    }
-
     fn wait_reply(&self, read: impl Fn(&mut Edition) -> Option<Value>) -> Result<Value> {
         let start = Instant::now();
         loop {
@@ -91,7 +75,7 @@ impl Server {
             .ok_or("no development game page")?
             .clone();
         page.sound = cargo.assets.has_sound();
-        let sound = crate::launch::sound_module(cargo, crate::engine::Stage::Making)?
+        let sound = crate::launch::build::sound_module(cargo, crate::engine::Stage::Making)?
             .map(std::sync::Arc::new);
         inputs::write(cargo.directory, &root, pass)?;
         let active = bridge.page_ready();
@@ -107,7 +91,7 @@ impl Server {
                 let _removed = fs::remove_dir_all(&root);
                 return Err(why);
             }
-            let image = live::request(bridge, json!({"request":"take_reload_handoff"}))?;
+            let image = bridge.reload_result(json!({"request":"take_reload_handoff"}))?;
             // A tools client can pause an ordinary run --web after launch.
             // A clean scene entry must honour that pause as the native host does.
             page.paused = image["paused"].as_bool().unwrap_or(page.paused);
@@ -152,54 +136,10 @@ fn attached_outcome(outcome: &mut Option<Value>, bridge: &Bridge) -> Option<Valu
     }
 }
 
-impl Edition {
-    pub(super) fn generation_message(&self) -> String {
-        self.pending.as_ref().map_or_else(
-            || self.generation.to_string(),
-            |pending| format!("check-{}", pending.number),
-        )
-    }
-    pub(super) fn report(&mut self, validation: bool, generation: Option<u64>, value: Value) {
-        if validation {
-            if let Some(pending) = self.pending.as_mut()
-                && generation == Some(pending.number)
-            {
-                pending.result = Some(value);
-            }
-        } else if generation == Some(self.generation) {
-            self.outcome = Some(value);
-        }
-    }
-    pub(super) fn serve_candidate(
-        &self,
-        path: &str,
-    ) -> io::Result<Option<(&'static str, Vec<u8>)>> {
-        let Some(pending) = self.pending.as_ref() else {
-            return Ok(None);
-        };
-        let Some(file) = path.strip_prefix("/__thrum/candidate") else {
-            return Ok(None);
-        };
-        let mime = match file {
-            "/" => {
-                return Ok(Some((
-                    "text/html",
-                    include_bytes!("../../../support/validate.html").to_vec(),
-                )));
-            }
-            "/game.js" => "text/javascript",
-            "/game_bg.wasm" => "application/wasm",
-            "/pass.json" | "/content.json" => "application/json",
-            snippet if bindgen_snippet(snippet) => "text/javascript",
-            _ => return Ok(None),
-        };
-        Ok(Some((mime, fs::read(pending.root.join(&file[1..]))?)))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
 
     #[test]
     fn only_the_current_browser_can_join_validation() -> Result<()> {

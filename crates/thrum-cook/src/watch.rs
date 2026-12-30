@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use notify::{RecursiveMode, Watcher};
 
-use crate::{CookError, CookReport, Cooker};
+use crate::{CookError, CookReport, Cooker, MAX_BATCH};
 
 /// One completed watch cycle.
 #[derive(Debug)]
@@ -30,9 +30,6 @@ pub struct WatchEvent {
 
 /// Quiet interval that closes a batch.
 pub const DEBOUNCE: Duration = Duration::from_millis(8);
-/// Longest a batch waits for quiet during continuous writes.
-pub const MAX_BATCH: Duration = Duration::from_millis(250);
-
 // Wait after a sweep completes, independently of notice traffic. At most 1/11 of the time is
 // spent sweeping, even when a tree is too large for the floor; no additional thread is needed.
 const SWEEP_FLOOR: Duration = Duration::from_millis(500);

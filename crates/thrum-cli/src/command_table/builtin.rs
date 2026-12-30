@@ -1,6 +1,36 @@
 //! The commands that `thrum` itself brings: what each is for, its flags and its usage lines.
 
-use super::{BuiltinCli, CliEntry, FORMAT, Flag, PROOF_FLAGS};
+use super::entry::{BuiltinCli, CliEntry, FORMAT, Flag};
+
+/// Flags the proof and capture harnesses pass to `run`, `serve` and `shot`.
+const PROOF_FLAGS: &[Flag] = &[
+    Flag::taking(
+        "--proof-window",
+        "<folder>",
+        "Open a proof window and write its frames",
+    ),
+    Flag::taking("--capture-fixed", "<folder>", "Capture at fixed ticks"),
+    Flag::taking(
+        "--capture-realtime",
+        "<folder>",
+        "Capture on the game's clock",
+    ),
+    Flag::taking("--capture-plan", "<file>", "What to capture"),
+    Flag::taking(
+        "--window-interface-proof",
+        "<file>",
+        "Record what the interface did",
+    ),
+    Flag::taking("--window-witness", "<file>", "Record what the window did"),
+    Flag::taking(
+        "--window-pointer-proof",
+        "<file>",
+        "Record what the pointer did",
+    ),
+    Flag::taking("--shot-size", "<width>x<height>", "A shot's size in pixels"),
+    Flag::taking("--shot-witness", "<file>", "Record what a shot drew"),
+    Flag::taking("--shot-density", "<scale>", "A shot's pixels per point"),
+];
 
 const SCENE: Flag = Flag::taking(
     "--scene",

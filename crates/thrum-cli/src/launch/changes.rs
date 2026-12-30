@@ -10,12 +10,18 @@ use std::{
 use crate::{
     Result, catalog,
     direct::Sources,
-    rules::{self, Cargo},
+    engine::Cargo,
+    metadata::{target, text},
+    rules::package,
 };
 use serde_json::Value;
 
-mod reported;
-pub(super) use reported::Discovery;
+pub(super) mod reported;
+
+/// The state of the files that the game is built from.
+pub(crate) fn saved_files(cargo: &Cargo<'_>) -> Result<u64> {
+    Changes::new(cargo).map(|changes| changes.digest())
+}
 
 const QUIET: Duration = Duration::from_millis(60);
 
@@ -66,6 +72,10 @@ struct Model {
 
 type Files = BTreeMap<PathBuf, Readers>;
 
+// The bytes admitted with each generated path. Compare only after a save
+// changed its stamp, never in the idle loop.
+type Expanded = BTreeMap<PathBuf, (Stamp, [u8; 32])>;
+
 /// Stable snapshots of build inputs; cooked outputs and generated catalog are not edit signals.
 pub(super) struct Changes {
     base: PathBuf,
@@ -76,7 +86,7 @@ pub(super) struct Changes {
     models: RefCell<Models>,
     external: BTreeSet<PathBuf>,
     // Files that only the compiler could name, as of the last built program.
-    expanded: reported::Expanded,
+    expanded: Expanded,
     // A first observation cannot consume an edit that raced the compiler.
     retry: Cell<bool>,
 }
@@ -188,8 +198,8 @@ fn local_rules(cargo: &Cargo<'_>) -> Result<Option<(PathBuf, PathBuf)>> {
     if !package["source"].is_null() {
         return Ok(None);
     }
-    let manifest = PathBuf::from(rules::text(package, "manifest_path")?);
-    let target = Path::new(rules::text(rules::target(package)?, "src_path")?);
+    let manifest = PathBuf::from(text(package, "manifest_path")?);
+    let target = Path::new(text(target(package)?, "src_path")?);
     let source = target.parent().ok_or("rules target has no folder")?;
     Ok(Some((manifest, source.to_owned())))
 }
@@ -322,7 +332,7 @@ pub(super) struct Edition {
     /// The part of `code` that is not the game's own hand-written Rust: manifests, the lockfile,
     /// Cargo's configuration, a build script, a rules package and the generated catalog.
     pub(super) fixed: [u8; 32],
-    pub(super) inputs: rules::package::Inputs,
+    pub(super) inputs: package::Inputs,
     content: [u8; 32],
     world: [u8; 32],
     shaders: [u8; 32],
@@ -493,7 +503,7 @@ impl Changes {
             records,
             code: code.into(),
             fixed: fixed.finalize().into(),
-            inputs: rules::package::Inputs {
+            inputs: package::Inputs {
                 game: format!("{code:x}-{:016x}", writes.finish()),
                 rules: package.map(|hash| hash.finalize().into()),
             },

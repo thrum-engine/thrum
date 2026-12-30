@@ -4,22 +4,20 @@ use std::{
     ffi::{OsStr, OsString},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{
-        Arc, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
 };
 
 use serde_json::{Value, json};
 use thrum_asset::{AssetError, AssetStore, Head, Profile};
-use thrum_cook::{CookConfig, Cooker, DevServer, Durability, Publications, Quality, watch_when};
+use thrum_cook::{CookConfig, Cooker, Durability, Quality};
 use thrum_shader_check::{Function, checked};
 
-use crate::{metadata, source};
+use crate::source;
 
 pub(crate) mod ground;
-mod promotion;
+mod inputs;
+pub(crate) mod promotion;
+use inputs::diagnostic;
+pub(crate) use inputs::{SCENERY, files};
 
 /// How the first line of a generated file begins. After it comes the version that wrote the file, or
 /// [`CHECKOUT`], and a full stop.
@@ -68,22 +66,6 @@ pub(crate) struct Moved {
     pub(crate) from: Option<String>,
     /// Whether this one names anything in another way.
     pub(crate) renamed: bool,
-}
-
-pub(crate) fn files(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    if root.is_dir() {
-        for entry in fs::read_dir(root)? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                files.extend(self::files(&entry.path())?);
-            } else {
-                files.push(entry.path());
-            }
-        }
-        files.sort_unstable();
-    }
-    Ok(files)
 }
 
 /// The release that wrote a generated catalog, none for a tool from a checkout, and what follows the
@@ -479,113 +461,6 @@ impl Assets {
             durability: Durability::Process,
         })?)
     }
-
-    pub(crate) fn watch(
-        &self,
-        directory: &Path,
-        legacy: Option<&Path>,
-        serve: bool,
-    ) -> crate::Result<AssetWatch> {
-        metadata::admit_cook(directory, legacy)?;
-        let publications = Arc::new(Publications::default());
-        let mut cooker = self.open_cooker()?;
-        publications.announce(cooker.generation());
-        let server = serve
-            .then(|| {
-                DevServer::start(
-                    "127.0.0.1:0",
-                    cooker.store().clone(),
-                    Arc::clone(&publications),
-                )
-            })
-            .transpose()?;
-        let source = self.root.clone();
-        let directory = directory.to_owned();
-        let legacy = legacy.map(Path::to_owned);
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = Arc::clone(&stop);
-        let progress = Arc::new(promotion::Progress::default());
-        let admission = Arc::clone(&progress);
-        let thread = thread::Builder::new()
-            .name("asset cook".into())
-            .spawn(move || {
-                let mut last_refusal = None;
-                let admit = || {
-                    let permit = admission.gate.lock();
-                    let permit = permit.unwrap_or_else(PoisonError::into_inner);
-                    if let Err(error) = metadata::admit_cook(&directory, legacy.as_deref()) {
-                        let error = error.to_string();
-                        if last_refusal.as_ref() != Some(&error) {
-                            let _reported = writeln!(io::stderr().lock(), "{error}");
-                            last_refusal = Some(error);
-                        }
-                        return None;
-                    }
-                    last_refusal = None;
-                    Some(permit)
-                };
-                let result = watch_when(&mut cooker, &source, &stopping, admit, |event| {
-                    admission.completed();
-                    match &event.report {
-                        Ok(report) => {
-                            if let Some(head) = report.published.or(report.followed) {
-                                publications.announce(head.generation);
-                            }
-                            let _reported = report.failed.iter().try_for_each(|(asset, error)| {
-                                writeln!(io::stderr().lock(), "{asset}: {error}")
-                            });
-                            let _reported = tell_notes(report);
-                        }
-                        Err(error) => {
-                            let _reported = writeln!(io::stderr().lock(), "{error}");
-                        }
-                    }
-                });
-                if let Err(error) = result {
-                    let _reported = writeln!(io::stderr().lock(), "{error}");
-                }
-            })?;
-        Ok(AssetWatch {
-            store: AssetStore::new(self.output.join("store")),
-            server,
-            progress,
-            stop,
-            thread: Some(thread),
-        })
-    }
-}
-
-pub(crate) struct AssetWatch {
-    store: AssetStore,
-    server: Option<DevServer>,
-    progress: Arc<promotion::Progress>,
-    stop: Arc<AtomicBool>,
-    thread: Option<thread::JoinHandle<()>>,
-}
-
-impl AssetWatch {
-    /// A rebuild's SDK check cannot refuse a pin while a previously admitted
-    /// cook is still writing or announcing its generation.
-    pub(crate) fn admission(&self) -> MutexGuard<'_, ()> {
-        // The gate holds nothing a panic could leave half done.
-        let gate = self.progress.gate.lock();
-        gate.unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn origin(&self) -> Option<String> {
-        self.server
-            .as_ref()
-            .map(|server| format!("http://{}", server.address()))
-    }
-}
-
-impl Drop for AssetWatch {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _joined = thread.join();
-        }
-    }
 }
 
 /// A catalog's layer list against a cooked track's: a track with no list has one unnamed layer.
@@ -669,9 +544,6 @@ fn tell_notes(report: &thrum_cook::CookReport) -> io::Result<()> {
         .iter()
         .try_for_each(|(asset, note)| writeln!(told, "{asset}: {note}"))
 }
-
-/// What a game's rules read of its models and levels, from the game's folder.
-pub(crate) const SCENERY: &str = "src/art.world";
 
 /// Bring `src/art.world` up to date: how solid each model is, and what stands in each level. What
 /// did not change since it was last written is taken from it.
@@ -981,22 +853,6 @@ fn sheet_slot_refusal(root: &Path, groups: &[SheetGroup], json_mode: bool) -> St
             "sheet_slots": sheet_slots_json(groups),
         }),
         json_mode,
-    )
-}
-
-fn diagnostic(value: &Value, json_mode: bool) -> String {
-    if json_mode {
-        return value.to_string();
-    }
-    let text = |name| value[name].as_str().unwrap_or_default();
-    format!(
-        "{}:{}:{}: {}: {}. {}",
-        text("file"),
-        value["line"],
-        value["column"],
-        text("code"),
-        text("message"),
-        text("suggested_fix")
     )
 }
 

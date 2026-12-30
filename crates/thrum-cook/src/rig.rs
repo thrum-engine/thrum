@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 use thrum_asset::animation::{
     CLIP_MAGIC, Clip, Joint, JointTransform, LocomotionParts, LoopRecord, MAX_JOINTS, NAME_BYTES,
     ROOT_PARENT, SKIN_MAGIC, Skeleton, Skin, SkinVertex, SkinnedProduct,
@@ -29,15 +29,16 @@ use crate::weld::{Became, Run};
 use crate::write::ContainerWriter;
 
 pub(crate) mod borrowed;
+pub(crate) mod motion;
 pub(crate) mod pose;
+
+use motion::{
+    ClipName, ClipNote, LEAST_SCALE, Layout, Track, draws, sample, scene_nodes, span, tracks, unit,
+};
 
 /// Version of this recipe: the BLAKE3 digest of the pinned products
 /// `cooker_identity_golden_model_rig` cooks.
 pub(crate) const VERSION: &str = "4b4d3d0e28a42ce7038fd4fa822b8bf1750bc668b97b4793a5e9f24204a38f4c";
-/// Clip samples in a second. Playback interpolates between them.
-const SAMPLE_RATE: f32 = 30.0;
-/// The smallest joint scale a skeleton holds.
-const LEAST_SCALE: f32 = 0.0001;
 /// How far a joint's bind may be from a turn, a move and a stretch before the cook says so.
 const SKEW: f32 = 0.02;
 
@@ -59,203 +60,9 @@ pub(crate) struct Rig {
     pub(crate) became: Became<SkinVertex>,
 }
 
-/// One clip of the file.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ClipName {
-    /// The author's name, or `clip <index>` for a clip without one. No two clips share a name.
-    pub(crate) name: String,
-    /// Index of the glTF animation.
-    animation: usize,
-    /// The file it is borrowed from, by its place in [`Model::motion`], when it is not the model's.
-    from: Option<usize>,
-}
-
-/// Why the cook leaves something of a file's clips out.
-#[derive(Clone, Debug)]
-pub(crate) struct ClipNote {
-    /// The clip, or `None` where it is about them all.
-    pub(crate) clip: Option<String>,
-    pub(crate) why: String,
-}
-
-/// A joint: a node that moves, or one that a joint hangs from.
-struct Bone {
-    node: usize,
-    parent: usize,
-    still: Local,
-    /// The turn that a pair of negative scales amounts to.
-    turn: Quat,
-    signs: Vec3,
-    /// -1 when the node and everything above it mirror, else 1.
-    parity: f32,
-}
-
-/// Translation, rotation and scale as the file has them.
-#[derive(Clone, Copy)]
-struct Local(Vec3, Quat, Vec3);
-
-impl Local {
-    fn of(node: &gltf::Node<'_>) -> Self {
-        let (translation, rotation, scale) = node.transform().decomposed();
-        Self(translation.into(), Quat::from_array(rotation), scale.into())
-    }
-
-    fn matrix(self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(self.2, self.1.normalize(), self.0)
-    }
-}
-
-impl Bone {
-    /// This joint's transform with positive scales, below a parent whose mirror is `above`.
-    fn transform(&self, local: Local, above: f32) -> JointTransform {
-        JointTransform {
-            translation: (local.0 * above).to_array(),
-            rotation: (unit(local.1) * self.turn).normalize().to_array(),
-            scale: (local.2 * self.signs)
-                .max(Vec3::splat(LEAST_SCALE))
-                .to_array(),
-        }
-    }
-}
-
-fn unit(rotation: Quat) -> Quat {
-    if rotation.is_finite() && rotation.length_squared() > 1e-12 {
-        rotation.normalize()
-    } else {
-        Quat::IDENTITY
-    }
-}
-
-/// How the scene's nodes become joints.
-struct Layout {
-    /// Joints from 1 on, each after its parent. Joint 0 is the origin.
-    bones: Vec<Bone>,
-    joint_of: BTreeMap<usize, usize>,
-    /// Each mesh node with the joint it hangs from and its place there.
-    meshes: Vec<(usize, usize, Mat4)>,
-}
-
-impl Layout {
-    fn read(document: &gltf::Gltf, clips: &[ClipName]) -> Self {
-        let count = document.nodes().len();
-        let mut marks = Marks {
-            animated: vec![false; count],
-            joints: vec![false; count],
-            bones: vec![false; count],
-        };
-        let animations: Vec<_> = document.animations().collect();
-        for clip in clips.iter().filter(|clip| clip.from.is_none()) {
-            for channel in animations[clip.animation].channels() {
-                if channel.target().property() != gltf::animation::Property::MorphTargetWeights {
-                    marks.animated[channel.target().node().index()] = true;
-                }
-            }
-        }
-        for node in document.nodes().filter(draws) {
-            for joint in node.skin().iter().flat_map(gltf::Skin::joints) {
-                marks.joints[joint.index()] = true;
-            }
-        }
-        let mut layout = Self {
-            bones: Vec::new(),
-            joint_of: BTreeMap::new(),
-            meshes: Vec::new(),
-        };
-        for node in scene_nodes(document) {
-            marks.mark(&node);
-            layout.hang(&node, (0, 1.0, Mat4::IDENTITY), &marks.bones);
-        }
-        layout
-    }
-
-    fn hang(&mut self, node: &gltf::Node<'_>, above: (usize, f32, Mat4), bones: &[bool]) {
-        let (parent, parity, offset) = above;
-        let local = Local::of(node);
-        let here = if bones[node.index()] {
-            let signs = local.2.signum();
-            let mirror = signs.x * signs.y * signs.z;
-            self.bones.push(Bone {
-                node: node.index(),
-                parent,
-                still: local,
-                turn: half_turn(signs * mirror),
-                signs,
-                parity: parity * mirror,
-            });
-            self.joint_of.insert(node.index(), self.bones.len());
-            (self.bones.len(), parity * mirror, Mat4::IDENTITY)
-        } else {
-            (parent, parity, offset * local.matrix())
-        };
-        if draws(node) {
-            self.meshes.push((node.index(), here.0, here.2));
-        }
-        for child in node.children() {
-            self.hang(&child, here, bones);
-        }
-    }
-
-    fn parity(&self, joint: usize) -> f32 {
-        joint
-            .checked_sub(1)
-            .map_or(1.0, |index| self.bones[index].parity)
-    }
-}
-
-/// The turn whose matrix is this diagonal of one or no pair of negative signs.
-fn half_turn(diagonal: Vec3) -> Quat {
-    match diagonal.cmplt(Vec3::ZERO).bitmask() {
-        0b110 => Quat::from_xyzw(1.0, 0.0, 0.0, 0.0),
-        0b101 => Quat::from_xyzw(0.0, 1.0, 0.0, 0.0),
-        0b011 => Quat::from_xyzw(0.0, 0.0, 1.0, 0.0),
-        _ => Quat::IDENTITY,
-    }
-}
-
-fn scene_nodes(document: &gltf::Gltf) -> impl Iterator<Item = gltf::Node<'_>> {
-    document
-        .default_scene()
-        .or_else(|| document.scenes().next())
-        .into_iter()
-        .flat_map(|scene| scene.nodes())
-}
-
-fn draws(node: &gltf::Node<'_>) -> bool {
-    node.mesh().is_some_and(|mesh| {
-        mesh.primitives()
-            .any(|primitive| primitive.mode() == gltf::mesh::Mode::Triangles)
-    })
-}
-
 /// Whether the scene of `document` has a triangle mesh.
 pub(crate) fn draws_anything(document: &gltf::Gltf) -> bool {
     !Layout::read(document, &[]).meshes.is_empty()
-}
-
-/// Which nodes have to be joints.
-struct Marks {
-    animated: Vec<bool>,
-    joints: Vec<bool>,
-    bones: Vec<bool>,
-}
-
-impl Marks {
-    /// Mark `node` and everything below it. Returns whether anything drawn follows it, and
-    /// whether it is a joint: a skin names it, a clip moves it with something drawn, or a joint
-    /// hangs from it.
-    fn mark(&mut self, node: &gltf::Node<'_>) -> (bool, bool) {
-        let index = node.index();
-        let mut followed = self.joints[index] || draws(node);
-        let mut bone = false;
-        for child in node.children() {
-            let (child_followed, child_bone) = self.mark(&child);
-            followed |= child_followed;
-            bone |= child_bone;
-        }
-        bone |= self.joints[index] || (self.animated[index] && followed);
-        self.bones[index] = bone;
-        (followed, bone)
-    }
 }
 
 /// The author's name for `animation`, or `clip <index>` for one without.
@@ -374,7 +181,7 @@ pub(crate) fn cloths(document: &gltf::Gltf, clips: &[ClipName]) -> Vec<String> {
             .nth(node)
             .and_then(|node| cloth_name(&node))
         {
-            let name = crate::figure::title(name);
+            let name = crate::figure::motion::title(name);
             if !found.contains(&name) {
                 found.push(name);
             }
@@ -406,7 +213,7 @@ pub(crate) fn found_cloths(path: &Path, model: &Model) -> Result<Vec<ClothFound>
 
 /// Cook the rig of the model at `path`, whose clips are `model.clips`.
 pub(crate) fn cook(path: &Path, model: &Model) -> Result<Rig, CookError> {
-    let (document, buffers) = crate::mesh::open(path)?;
+    let (document, buffers) = crate::document::load(path)?;
     let layout = Layout::read(&document, &model.clips);
     let mut notes = Vec::new();
     let (joints, bound) = joints(&document, &buffers, &layout, &mut notes)?;
@@ -462,7 +269,7 @@ pub(crate) fn cook(path: &Path, model: &Model) -> Result<Rig, CookError> {
                 .nodes()
                 .nth(run.node)
                 .and_then(|node| cloth_name(&node));
-            let name = crate::figure::title(name?);
+            let name = crate::figure::motion::title(name?);
             model.cloths.iter().position(|cloth| *cloth == name)
         })
         .collect();
@@ -571,7 +378,7 @@ pub(crate) struct Posed {
 
 /// The model at `path` with its poses, or `None` when nothing in it moves by a joint.
 pub(crate) fn posed(path: &Path, model: &Model) -> Result<Option<Posed>, CookError> {
-    let (document, buffers) = crate::mesh::open(path)?;
+    let (document, buffers) = crate::document::load(path)?;
     let layout = Layout::read(&document, &model.clips);
     if layout.meshes.is_empty() || !(1..MAX_JOINTS).contains(&layout.bones.len()) {
         return Ok(None);
@@ -619,7 +426,11 @@ fn figure(
     model: &Model,
     sampled: &[(f32, Vec<JointTransform>)],
 ) -> Option<Gaits> {
-    use crate::figure::{Motion, Use, chosen, find, stances, standing, title};
+    use crate::figure::{
+        Use, chosen, find,
+        motion::{Motion, title},
+        stances, standing,
+    };
     let clips = &model.clips;
     // A name that nobody has was refused as the model was read.
     let chosen = chosen(&model.clip_names(), model.figure.as_ref()).ok()??;
@@ -915,7 +726,7 @@ fn skin(
             let hung = mirror * offset;
             (bound.worlds[joint] * hung, hung.determinant() < 0.0)
         };
-        let normals_by = crate::mesh::normal_matrix(Mat3::from_mat4(place));
+        let normals_by = crate::mesh::primitive::normal_matrix(Mat3::from_mat4(place));
         let own = u32::try_from(joint).unwrap_or(0);
         for primitive in node
             .mesh()
@@ -923,7 +734,7 @@ fn skin(
             .flat_map(gltf::Mesh::primitives)
             .filter(|primitive| primitive.mode() == gltf::mesh::Mode::Triangles)
         {
-            let Some(part) = crate::mesh::Part::read(&primitive, buffers, model)? else {
+            let Some(part) = crate::mesh::primitive::Part::read(&primitive, buffers, model)? else {
                 continue;
             };
             let mut followed = if skin.is_some() {
@@ -1009,20 +820,6 @@ fn skin(
     Ok((bytes, became))
 }
 
-/// One channel's keys.
-struct Track {
-    joint: usize,
-    times: Vec<f32>,
-    keys: Keys,
-    how: gltf::animation::Interpolation,
-}
-
-enum Keys {
-    Move(Vec<Vec3>),
-    Turn(Vec<Quat>),
-    Stretch(Vec<Vec3>),
-}
-
 /// How long each clip of `model` plays.
 pub(crate) fn seconds(
     document: &gltf::Gltf,
@@ -1037,171 +834,6 @@ pub(crate) fn seconds(
     let tracks = |clip| tracks_of(document, buffers, &layout, &lenders, clip);
     let clips = model.clips.iter();
     Ok(clips.map(|clip| span(&tracks(clip)).1).collect())
-}
-
-/// When a clip starts, how long it lasts and how many steps it is sampled in. A clip of one
-/// moment is a pose, held for one sample.
-fn span(tracks: &[Track]) -> (f32, f32, usize) {
-    let all = || tracks.iter().flat_map(|track| &track.times).copied();
-    let start = all().fold(f32::INFINITY, f32::min);
-    let length = all().fold(f32::NEG_INFINITY, f32::max) - start;
-    if length.is_finite() && length > 0.0 {
-        (start, length, steps(length))
-    } else {
-        (0.0, 1.0 / SAMPLE_RATE, 0)
-    }
-}
-
-fn tracks(
-    animation: &gltf::Animation<'_>,
-    buffers: &[gltf::buffer::Data],
-    joint_of: impl Fn(usize) -> Option<usize>,
-) -> Vec<Track> {
-    use gltf::animation::util::ReadOutputs;
-    let mut tracks = Vec::new();
-    for channel in animation.channels() {
-        let Some(joint) = joint_of(channel.target().node().index()) else {
-            continue;
-        };
-        let reader = channel.reader(|buffer| buffers.get(buffer.index()).map(|data| &data.0[..]));
-        let (Some(times), Some(outputs)) = (reader.read_inputs(), reader.read_outputs()) else {
-            continue;
-        };
-        let keys = match outputs {
-            ReadOutputs::Translations(keys) => Keys::Move(keys.map(Vec3::from).collect()),
-            ReadOutputs::Rotations(keys) => {
-                Keys::Turn(keys.into_f32().map(Quat::from_array).collect())
-            }
-            ReadOutputs::Scales(keys) => Keys::Stretch(keys.map(Vec3::from).collect()),
-            ReadOutputs::MorphTargetWeights(_) => continue,
-        };
-        let times: Vec<f32> = times.collect();
-        if !times.is_empty() && times.iter().all(|time| time.is_finite()) {
-            tracks.push(Track {
-                joint,
-                times,
-                keys,
-                how: channel.sampler().interpolation(),
-            });
-        }
-    }
-    tracks
-}
-
-/// How long a clip lasts and its poses, joints in palette order.
-fn sample(tracks: &[Track], layout: &Layout) -> (f32, Vec<JointTransform>) {
-    let (start, seconds, steps) = span(tracks);
-    let mut poses = Vec::with_capacity((steps + 1) * (layout.bones.len() + 1));
-    for step in 0..=steps {
-        let at = start + seconds * step as f32 / steps.max(1) as f32;
-        poses.extend(pose_at(tracks, layout, at));
-    }
-    (seconds, poses)
-}
-
-/// The joints in palette order at a moment of the file, by its own keys.
-fn pose_at(tracks: &[Track], layout: &Layout, at: f32) -> impl Iterator<Item = JointTransform> {
-    let mut locals: Vec<Local> = layout.bones.iter().map(|bone| bone.still).collect();
-    for track in tracks {
-        track.apply(at, &mut locals[track.joint - 1]);
-    }
-    let bones = layout.bones.iter().zip(locals);
-    let moved = bones.map(|(bone, local)| bone.transform(local, layout.parity(bone.parent)));
-    std::iter::once(JointTransform::IDENTITY).chain(moved)
-}
-
-/// Even steps across a span of this many seconds.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the span is positive and an hour of samples fits"
-)]
-fn steps(span: f32) -> usize {
-    ((span.min(3_600.0) * SAMPLE_RATE).ceil() as usize).max(1)
-}
-
-impl Track {
-    fn apply(&self, at: f32, local: &mut Local) {
-        let next = self.times.partition_point(|time| *time <= at);
-        let from = next.saturating_sub(1);
-        let to = next.min(self.times.len() - 1);
-        let gap = self.times[to] - self.times[from];
-        let along = if gap > 0.0 {
-            ((at - self.times[from]) / gap).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let span = Span {
-            from,
-            to,
-            gap,
-            along,
-            how: self.how,
-        };
-        match &self.keys {
-            Keys::Move(keys) => local.0 = span.vector(keys).unwrap_or(local.0),
-            Keys::Stretch(keys) => local.2 = span.vector(keys).unwrap_or(local.2),
-            Keys::Turn(keys) => local.1 = span.turn(keys).unwrap_or(local.1),
-        }
-    }
-}
-
-/// The two keys around a moment.
-struct Span {
-    from: usize,
-    to: usize,
-    gap: f32,
-    along: f32,
-    how: gltf::animation::Interpolation,
-}
-
-impl Span {
-    fn vector(&self, keys: &[Vec3]) -> Option<Vec3> {
-        use gltf::animation::Interpolation::{CubicSpline, Linear, Step};
-        let value = match self.how {
-            Step => *keys.get(self.from)?,
-            Linear => keys.get(self.from)?.lerp(*keys.get(self.to)?, self.along),
-            CubicSpline => {
-                let [a, leaving, arriving, b] = self.spline();
-                let key = |key: usize, part: usize| keys.get(key * 3 + part).copied();
-                key(self.from, 1)? * a
-                    + key(self.from, 2)? * leaving
-                    + key(self.to, 0)? * arriving
-                    + key(self.to, 1)? * b
-            }
-        };
-        value.is_finite().then_some(value)
-    }
-
-    fn turn(&self, keys: &[Quat]) -> Option<Quat> {
-        use gltf::animation::Interpolation::{CubicSpline, Linear, Step};
-        Some(match self.how {
-            Step => unit(*keys.get(self.from)?),
-            Linear => unit(*keys.get(self.from)?).slerp(unit(*keys.get(self.to)?), self.along),
-            CubicSpline => {
-                let [a, leaving, arriving, b] = self.spline();
-                let key = |key: usize, part: usize| keys.get(key * 3 + part).copied();
-                unit(
-                    key(self.from, 1)? * a
-                        + key(self.from, 2)? * leaving
-                        + key(self.to, 0)? * arriving
-                        + key(self.to, 1)? * b,
-                )
-            }
-        })
-    }
-
-    /// Hermite weights of the first value, its tangent, the second value's tangent and it.
-    fn spline(&self) -> [f32; 4] {
-        let t = self.along;
-        let (square, cube) = (t * t, t * t * t);
-        [
-            2.0 * cube - 3.0 * square + 1.0,
-            (cube - 2.0 * square + t) * self.gap,
-            (cube - square) * self.gap,
-            3.0 * square - 2.0 * cube,
-        ]
-    }
 }
 
 #[cfg(test)]

@@ -15,6 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rayon::prelude::*;
 use thrum_asset::{ContentHash, Head};
 
+/// Longest a batch waits for quiet during continuous writes.
+pub const MAX_BATCH: Duration = Duration::from_millis(250);
+
 /// Window inside which an unchanged stamp is not trusted.
 pub const RACY_WINDOW_NS: i128 = 1_000_000_000;
 

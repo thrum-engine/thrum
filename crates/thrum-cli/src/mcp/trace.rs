@@ -119,7 +119,8 @@ impl Session<'_> {
         }
         let [width, height] = viewport(query).ok_or("a viewport of 1 to 16384 pixels")?;
         if query["live"] == true && self.running.is_none() {
-            let attached = self.start(json!({"target":"attach"}))?;
+            let attached =
+                self.start_game(&json!({"target":"attach"}), &super::Purpose::default())?;
             if attached["status"].get("error").is_some() {
                 return Ok(attached["status"].clone());
             }
@@ -174,7 +175,7 @@ impl Session<'_> {
             }
             _ => None,
         };
-        let mut replay = Session::new(self.table, self.game, self.environment);
+        let mut replay = Session::new(self.game, self.environment);
         let started = replay.start_game(
             &json!({"target":target,"width":width,"height":height}),
             &super::Purpose {
@@ -388,7 +389,6 @@ pub(crate) fn option_refusal(args: &[String]) -> Option<String> {
 }
 
 pub(crate) fn cli(
-    table: &crate::command_table::CommandTable,
     game: &Path,
     env: &ProcessEnvironment,
     args: &[String],
@@ -408,7 +408,7 @@ pub(crate) fn cli(
         Refusal::told(document)
     };
     let (query, pictures) = asked(args).map_err(|document| refused(document).misread())?;
-    let result = Session::new(table, game, env).query_trace(&query);
+    let result = Session::new(game, env).query_trace(&query);
     if result.get("error").is_some() {
         return Err(refused(result).into());
     }

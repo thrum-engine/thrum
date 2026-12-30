@@ -319,8 +319,8 @@ fn skeleton_header(bytes: &[u8]) -> Result<(Vec<SourceJoint>, AxisConversion), C
 /// Inspect a `.thanim` rig and its clip without writing any files.
 pub(crate) fn inspect(
     path: &Path,
-) -> Result<crate::inspect::RigInspection, crate::inspect::InspectError> {
-    use crate::inspect::{Bounds3, ClipSummary, InspectError, RigInspection};
+) -> Result<crate::inspect::records::RigInspection, crate::inspect::records::InspectError> {
+    use crate::inspect::records::{Bounds3, ClipSummary, InspectError, RigInspection};
 
     let bytes = std::fs::read(path).map_err(|source| InspectError::Io {
         path: path.to_path_buf(),

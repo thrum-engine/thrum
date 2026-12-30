@@ -9,11 +9,11 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{RgbImage, codecs::png::PngEncoder};
 use serde_json::{Value, json};
-use thrum_hearing::{RATE, Report, recording, wav};
+use thrum_hearing::{Report, recording, wav};
 
 use crate::{
     Result,
-    args::{self, GameCommand},
+    args::{GameCommand, take_format},
     command_table::{CliContext, CliEntry, FORMAT, Flag},
     fs,
     refusal::Refusal,
@@ -89,7 +89,7 @@ struct Asked {
 
 fn asked(words: &[String]) -> std::result::Result<Asked, String> {
     let mut asked = Asked::default();
-    let mut words = args::take_format(words.to_vec())?.into_iter();
+    let mut words = take_format(words.to_vec())?.into_iter();
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
         match &*word {
@@ -195,7 +195,7 @@ fn play(context: &CliContext<'_>, asked: &Asked) -> Result<Told> {
         .as_ref()
         .map(|file| context.directory.join(file));
     if let Some(name) = &asked.take {
-        let (store, take) = review::named_take(context.directory, name)?;
+        let (store, take) = review::takes::named_take(context.directory, name)?;
         let recording = own.file("thrum-rec");
         store.write_replay(&take, &recording)?;
         replay = Some(recording);
@@ -363,11 +363,6 @@ fn of_its_own(directory: &Path, file: &Path) -> PathBuf {
     } else {
         picture
     }
-}
-
-/// How long a sound is, in words of the page's axis.
-fn seconds(frames: &[[f32; 2]]) -> f32 {
-    frames.len() as f32 / RATE as f32
 }
 
 #[cfg(test)]

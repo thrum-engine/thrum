@@ -15,7 +15,6 @@ use super::{
 };
 use crate::{
     ProcessEnvironment, Result,
-    command_table::CommandTable,
     mcp::{Session, Value, json},
     refusal::Refusal,
     review::capture,
@@ -205,9 +204,8 @@ pub(crate) fn record(
 }
 
 fn attempt(game: &Path, environment: &ProcessEnvironment, request: &Request) -> Result<Value> {
-    let table = CommandTable::default_table()?;
     let folder = capture::Folder::new(game)?;
-    let mut session = Session::new(&table, game, environment);
+    let mut session = Session::new(game, environment);
     // The player's own saves and local settings must neither change the take nor be changed by it.
     session.slots = Some(folder.slots());
     let started = session.start_game(
@@ -290,7 +288,7 @@ fn attempt(game: &Path, environment: &ProcessEnvironment, request: &Request) -> 
         frames: turn.frames,
     };
     let (id, take) = retain::keep(game, context, kept)?;
-    let mut reply = crate::review::summary(game, id)?;
+    let mut reply = crate::review::takes::summary(game, id)?;
     reply["take"] = take;
     reply["target"] = request.target.as_str().into();
     reply["adapter"] = started["status"]["result"]["adapter"].clone();

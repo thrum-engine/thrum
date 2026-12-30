@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Plan, licences};
+use super::{licences, plan::Plan};
 use crate::{ProcessEnvironment, Result, args::ExportTarget, rules::text, source};
 
 pub(super) fn export(

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use thrum_asset::{ContentHash, ProductKind, Profile, layout::CONTAINER_FORMAT};
 
-use crate::{face, mesh, texture::Quality};
+use crate::{document, mesh, texture::Quality};
 
 #[derive(Clone, Copy)]
 struct KindVersions {
@@ -94,7 +94,7 @@ impl CookerIdentity<'_> {
         // A head's skeleton and skin come from its importer, not the `.thanim` one.
         if inputs
             .first()
-            .is_some_and(|(path, _)| face::is_source(path))
+            .is_some_and(|(path, _)| document::is_face(path))
         {
             hasher.update(self.versions.face_rig.as_bytes());
         }

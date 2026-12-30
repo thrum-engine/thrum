@@ -3,15 +3,16 @@
 //!
 //! The first experiment after a save has nothing to compare with, so it plays the plan twice: on the
 //! rules and assets that still run, and again once the saved ones do.
-mod different;
+pub(super) mod different;
+pub(super) mod history;
+use history::Comparison;
 pub(crate) mod moment;
 pub(crate) mod motion;
 mod plan;
 mod recorded;
 pub(crate) mod retain;
-pub(super) use different::small;
 pub(super) use recorded::recorded_plan;
-pub(super) use retain::TurnEvents;
+use retain::TurnEvents;
 
 /// Turn one `read` argument into the request it stands for.
 pub(super) fn one_read(value: &Value) -> Result<Value> {
@@ -25,23 +26,6 @@ use crate::refusal::Refusal;
 use std::time::Instant;
 
 const MAX_RESULT: usize = 8 * 1024 * 1024;
-
-#[derive(Default)]
-pub(super) struct History {
-    last: Option<Plan>,
-    reference: Option<Comparison>,
-    pinned: bool,
-    revision: u64,
-}
-
-struct Comparison {
-    label: Value,
-    plan: Plan,
-    start: Value,
-    samples: Vec<Value>,
-    /// Whether the client was sent these pictures.
-    seen: bool,
-}
 
 /// A plan played from the paused tick, which is where the game stands again.
 struct Turn {
@@ -73,7 +57,7 @@ impl Session<'_> {
         let mut observing = None;
         let mut kept = None;
         let result = (|| -> Result<Option<Comparison>> {
-            let plan = Plan::parse(input, self.experiments.last.as_ref())?;
+            let plan = self.experiments.plan(input)?;
             let before = self.show_before(&plan, input)?;
             receipt = self.saved_edits(&mut observing)?;
             let art = match &self.running {
@@ -176,14 +160,16 @@ impl Session<'_> {
             return Ok(Some(anchor));
         }
         let turn = self.play(plan, false)?;
-        self.experiments.pinned = input["pin"] == true;
-        self.experiments.reference = Some(Comparison {
-            label: "before this save".into(),
-            plan: plan.clone(),
-            start: turn.start,
-            samples: turn.samples,
-            seen: false,
-        });
+        self.experiments.remember(
+            Comparison {
+                label: "before this save".into(),
+                plan: plan.clone(),
+                start: turn.start,
+                samples: turn.samples,
+                seen: false,
+            },
+            input["pin"] == true,
+        );
         Ok(Some(anchor))
     }
 
@@ -335,15 +321,9 @@ impl Session<'_> {
                 let revision = reply["result"]["revision"]
                     .as_u64()
                     .ok_or("missing watcher revision")?;
-                let mut receipt = reply["result"]["receipt"].take();
-                if receipt.is_null()
-                    || (revision == self.experiments.revision && receipt.get("error").is_none())
-                {
-                    receipt = json!({"reloaded":[]});
-                }
-                receipt["watch_revision"] = revision.into();
-                self.experiments.revision = revision;
-                Ok(receipt)
+                Ok(self
+                    .experiments
+                    .receipt(revision, reply["result"]["receipt"].take()))
             }
         }
     }
@@ -433,121 +413,4 @@ fn sampled(plan: &Plan, at: u64, offset: u64) -> Vec<Value> {
     }
     requests.insert(requests.len() - seen, json!({"request":"world"}));
     requests
-}
-
-impl History {
-    /// Whether the kept result shows this plan's ticks from this start.
-    fn compares(&self, plan: &Plan, start: &Value) -> bool {
-        let kept = self.reference.as_ref();
-        kept.is_some_and(|prior| prior.start == *start && prior.plan.frames == plan.frames)
-    }
-
-    /// Compare on from `after` with what was kept from `before`. A save that changes the level
-    /// changes the world that stands at the same tick.
-    fn follow(&mut self, before: &Value, after: &Value) {
-        if let Some(kept) = &mut self.reference
-            && kept.start == *before
-            && before["tick"] == after["tick"]
-        {
-            kept.start = after.clone();
-        }
-    }
-
-    fn compare(&mut self, current: Comparison, input: &Value) -> Result<Value> {
-        let compares = self.compares(&current.plan, &current.start);
-        let previous = self.reference.as_ref().filter(|_| compares);
-        let mut rows = Vec::new();
-        let mut images = Vec::new();
-        for (index, sample) in current.samples.iter().enumerate() {
-            let png = &sample["frame"]["png"];
-            let mut row = json!({"offset":sample["offset"]});
-            if current.plan.read.is_some() {
-                row["state"] = sample["state"].clone();
-            }
-            let mut news = true;
-            if let Some(prior) = previous {
-                let other = &prior.samples[index];
-                let old = &other["frame"]["png"];
-                if current.plan.read.is_some()
-                    && current.plan.read == prior.plan.read
-                    && other["state"] != sample["state"]
-                {
-                    row["previous_state"] = other["state"].clone();
-                }
-                row["world"] = different::worlds(&other["world"], &sample["world"]);
-                let mut part = None;
-                row["picture"] = if png == old {
-                    json!({"changed":0})
-                } else {
-                    let before = different::image(old.as_str().ok_or("missing PNG")?)?;
-                    let after = different::image(png.as_str().ok_or("missing PNG")?)?;
-                    let mut told = different::pictures(&before, &after);
-                    if told["changed"] == 0 && before != after {
-                        told["slightly"] = true.into();
-                    }
-                    part = different::cut(&before, &told["box"])?;
-                    told
-                };
-                // Only the part that changed is worth a second look at how it was.
-                let was = match input["pairs"].as_bool() {
-                    Some(true) => Some(old.clone()),
-                    Some(false) => None,
-                    None => part.map(Value::from),
-                };
-                if let Some(was) = was {
-                    row["previous_image"] = images.len().into();
-                    images.push(was);
-                }
-                news = !prior.seen || input["pairs"] == true || row["picture"]["changed"] != 0;
-            }
-            // The client has the picture already when nothing in it changed.
-            if news {
-                row["image"] = images.len().into();
-                images.push(png.clone());
-            }
-            rows.push(row);
-        }
-        let replace = previous.is_none() || !self.pinned || input.get("pin").is_some();
-        let pinned = input["pin"]
-            .as_bool()
-            .unwrap_or(self.pinned && previous.is_some());
-        let mut reply = json!({"start":current.start,"samples":rows,"pinned":pinned});
-        if !current.label.is_null() {
-            reply["label"] = current.label.clone();
-        }
-        if let Some(prior) = previous {
-            reply["comparison"] =
-                json!({"same_actions":prior.plan.actions == current.plan.actions});
-            if !prior.label.is_null() {
-                reply["comparison"]["label"] = prior.label.clone();
-            }
-            let same = |row: &Value| row["picture"]["changed"] == 0 && row["world"] == json!([]);
-            let slight = |row: &Value| row["picture"]["slightly"] == true;
-            let rows = reply["samples"].as_array().map_or(&[][..], Vec::as_slice);
-            if rows.iter().any(slight) && rows.iter().all(same) {
-                reply["next"] =
-                    "The picture differs only slightly at these ticks. Send pairs to look \
-                    at both, or give later frames, such as [30], for a changed rule."
-                        .into();
-            } else if rows.iter().all(same) {
-                reply["next"] = "Nothing differs at these ticks. A changed rule shows once it has \
-                    run: give later frames, such as [30], and the actions that need it."
-                    .into();
-            }
-        }
-        if input["small"] == true {
-            for image in &mut images {
-                *image = small(image.as_str().ok_or("missing PNG")?)?.into();
-            }
-        }
-        reply["images"] = images.into();
-        self.last = Some(current.plan.clone());
-        self.pinned = pinned;
-        if replace {
-            self.reference = Some(current);
-        } else if let Some(kept) = &mut self.reference {
-            kept.seen = false;
-        }
-        Ok(reply)
-    }
 }

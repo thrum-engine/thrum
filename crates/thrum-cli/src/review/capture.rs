@@ -15,7 +15,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use thrum_review::{CameraDescriptor, CaptureRef, FrameInput, Sequence};
 
-use super::{chrome::Chrome, replay::send_and_wait};
+use super::{chrome::Chrome, requests::send_and_wait};
 use crate::{
     ProcessEnvironment, Result,
     args::{GameCommand, Mode, Page},

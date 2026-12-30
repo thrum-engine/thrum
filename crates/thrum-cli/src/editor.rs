@@ -25,11 +25,10 @@ use crate::{
     ProcessEnvironment, Result,
     catalog::Assets,
     command_table::{CliContext, CliEntry},
-    engine::{self, Set, Stage},
+    engine::{self, Cargo, Set, Stage},
     fs::{self, Run as _},
-    metadata,
+    metadata::{self, has_kind, text},
     refusal::Refusal,
-    rules::{self, Cargo, has_kind, text},
     source,
 };
 
@@ -66,14 +65,14 @@ impl Known {
         let packages = cargo.metadata["packages"].as_array().into_iter().flatten();
         let mut packages: Vec<_> = packages.map(|package| string(&package["id"])).collect();
         packages.sort_unstable();
-        let graph = rules::sha256(&packages.join("\n"));
+        let graph = engine::sha256(&packages.join("\n"));
         if graph == self.graph {
             return Ok(());
         }
         let mut ask = cargo.command("metadata");
         ask.args(["--format-version", "1", "--locked"]);
         ask.args(["--filter-platform", &cargo.host()?]);
-        let said = rules::without_network(&mut ask)?;
+        let said = engine::without_network(&mut ask)?;
         if !said.status.success() {
             return Err(String::from_utf8_lossy(&said.stderr).trim().into());
         }
@@ -424,7 +423,7 @@ pub(crate) fn with_game<T>(
     let directory = &fs::canonicalize(directory)?;
     let metadata = metadata::matched(directory, None)?;
     let game = metadata::package(&metadata, directory)?;
-    let compiler = rules::compiler(environment.rustc.clone(), directory)?;
+    let compiler = engine::compiler(environment.rustc.clone(), directory)?;
     let path = crate::prepared_path(&compiler, environment.path.as_ref());
     act(&Cargo {
         directory,

@@ -8,6 +8,12 @@ use std::{
 
 use crate::{Result, fs::Run as _, refusal::Refusal};
 
+/// The simulator on a Mac with Apple silicon.
+pub(crate) const SIMULATOR: &str = "aarch64-apple-ios-sim";
+
+/// The iPhone itself, for which only what players get is ever compiled.
+pub(crate) const IPHONE: &str = "aarch64-apple-ios";
+
 /// Have Rust's library for `target` beside a game's compiler. rustup says what it fetches.
 pub(crate) fn have(compiler: &OsStr, target: &str) -> Result<()> {
     if is_here(compiler, target)? {

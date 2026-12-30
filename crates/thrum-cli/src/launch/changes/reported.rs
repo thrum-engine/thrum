@@ -1,14 +1,10 @@
 //! Change the watched compiler inputs only with the build that found them.
 //! A save during a build stays visible to the next poll.
 
-use super::{Changes, Check, Edition, Files, Result, Stamp, fs};
-use crate::direct::Reported;
+use super::{Changes, Check, Edition, Expanded, Files, Result, Stamp, fs};
+use crate::direct::reported::Reported;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::PathBuf, time::SystemTime};
-
-// The bytes admitted with each generated path. Compare only after a save
-// changed its stamp, never in the idle loop.
-pub(super) type Expanded = BTreeMap<PathBuf, (Stamp, [u8; 32])>;
+use std::time::SystemTime;
 
 struct Watch {
     expanded: Expanded,

@@ -1,26 +1,104 @@
 //! One admission and promotion path for an explicitly reloaded MCP game
 //! and the automatic watcher in thrum run.
 mod data;
+pub(super) mod open;
+mod outcome;
 mod receipt;
 mod replay;
 mod save;
 
-use super::{AgentGame, GameCommand, Mode, Program, Result, changes, mac_reload, native_two_part};
-use crate::{
-    catalog::{self, Assets},
-    metadata,
-    rules::{Cargo, CheckedBy, warm},
-    tools_page::Bridge,
-};
-pub(super) use receipt::Unconfirmed;
-use receipt::Write;
-use serde_json::{Value, json};
 use std::{
     ffi::OsString,
-    path::PathBuf,
+    io,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
+
+use super::{
+    Ended, changes,
+    child::{Running, native_two_part},
+    mac_reload,
+    program::Program,
+    web,
+};
+use crate::{
+    Result,
+    args::{GameCommand, Mode},
+    catalog::{self, Assets},
+    metadata,
+    own::Session,
+    rules::{Cargo, warm},
+    tools_page::{self, Bridge},
+};
+use outcome::{Promotion, elapsed};
+use receipt::{Unconfirmed, Write};
+use serde_json::{Value, json};
+
+pub(crate) struct AgentGame {
+    /// The game's own program on this Mac.
+    program: Option<Program>,
+    /// The browser that shows its page.
+    child: Option<Running>,
+    web: Option<web::Server>,
+    pub(crate) tools: tools_page::Server,
+    watch: std::sync::Arc<catalog::promotion::AssetWatch>,
+    native: Option<mac_reload::MacParts>,
+    // The host or browser can install a write before we receive the
+    // complete receipt. Until then, disk cannot say what is running.
+    unconfirmed: Unconfirmed,
+    session: Session,
+    /// Where this game keeps its saves, where the tool chose it.
+    slots: Option<PathBuf>,
+    live: Option<Live>,
+}
+
+impl AgentGame {
+    pub(crate) fn same_device(&self, other: &Self) -> bool {
+        self.program
+            .as_ref()
+            .zip(other.program.as_ref())
+            .is_some_and(|(a, b)| a.same_process(b))
+    }
+
+    /// How its program ended, if it did for good, and why, if that is known.
+    pub(crate) fn exited(&mut self) -> io::Result<Option<Ended>> {
+        if let Some(over) = self.program.as_ref().and_then(Program::over) {
+            return Ok(Some(over));
+        }
+        let Some(child) = &mut self.child else {
+            return Ok(None);
+        };
+        Ok(child.exited()?.map(|status| Ended { status, why: None }))
+    }
+
+    /// The folder this game keeps its saves in, and whether that is removed when it stops.
+    pub(crate) fn slots(&self) -> Option<(&Path, bool)> {
+        let slots = self.slots.as_deref()?;
+        Some((slots, slots.starts_with(&self.session.0)))
+    }
+
+    /// A folder, removed with this game, for another version of it to keep its saves in.
+    pub(crate) fn slots_beside(&self) -> PathBuf {
+        self.session.0.join("slots-beside")
+    }
+
+    /// Where a Web game's page is served.
+    pub(crate) fn page(&self) -> Option<&str> {
+        self.web.as_ref().map(|server| server.address.as_str())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for AgentGame {
+    fn drop(&mut self) {
+        if self.web.is_some()
+            && let Some(child) = &mut self.child
+        {
+            child.retire_browser();
+        }
+    }
+}
 
 pub(super) struct Live {
     base: PathBuf,
@@ -46,16 +124,8 @@ pub(super) struct Live {
     started: usize,
 }
 
-fn elapsed(started: Instant) -> f64 {
-    started.elapsed().as_secs_f64() * 1000.0
-}
-
 impl Live {
-    pub(super) fn new(
-        cargo: &Cargo<'_>,
-        command: &GameCommand,
-        output: &std::path::Path,
-    ) -> Result<Self> {
+    pub(super) fn new(cargo: &Cargo<'_>, command: &GameCommand, output: &Path) -> Result<Self> {
         let mut changes = changes::Changes::new(cargo)?;
         let accepted = changes.read(command.mcp && !cargo.web)?;
         let drawn = cargo.assets.head()?.map_or(0, |head| head.generation);
@@ -84,15 +154,15 @@ impl Live {
         self.changes.verify(&self.accepted, changes::Check::Startup)
     }
 
-    pub(super) fn verify_build(
+    fn verify_build(
         &self,
-        report: &crate::direct::Reported,
-    ) -> Result<Option<changes::Discovery>> {
+        report: &crate::direct::reported::Reported,
+    ) -> Result<Option<changes::reported::Discovery>> {
         self.changes
             .built(&self.accepted, changes::Check::Startup, report)
     }
 
-    pub(super) fn started(&mut self, found: Option<changes::Discovery>) {
+    fn started(&mut self, found: Option<changes::reported::Discovery>) {
         self.changes.installed(&mut self.accepted, found);
     }
 
@@ -113,16 +183,14 @@ impl Live {
             program.connected()?;
         }
         if let Some(shaders) = &self.native_shaders {
-            request(
-                &host.tools.bridge,
-                json!({"request":"reload_shader","shaders":shaders}),
-            )?;
+            host.tools
+                .bridge
+                .reload_result(json!({"request":"reload_shader","shaders":shaders}))?;
         }
         if let Some(effects) = &self.native_effects {
-            request(
-                &host.tools.bridge,
-                json!({"request":"reload_effects","effects":effects}),
-            )?;
+            host.tools
+                .bridge
+                .reload_result(json!({"request":"reload_effects","effects":effects}))?;
         }
         Ok(())
     }
@@ -207,7 +275,7 @@ impl Live {
             }
             (promoted?, None)
         };
-        let status = if promotion.reply["waiting_for_tab"] == true {
+        let status = if promotion.waiting_for_tab() {
             Value::Null
         } else {
             drawn(
@@ -248,12 +316,12 @@ fn promote_code(
     cargo: &Cargo<'_>,
     live: &Live,
     edition: &changes::Edition,
-) -> Result<(Promotion, Option<changes::Discovery>)> {
+) -> Result<(Promotion, Option<changes::reported::Discovery>)> {
     let command = &live.command;
     let number = live.generation;
     if let Some(server) = &host.web {
         let built = warm::build(cargo, &live.output, || {
-            super::web::Server::compile(
+            web::candidate::compile(
                 cargo,
                 &host.session,
                 number,
@@ -272,10 +340,10 @@ fn promote_code(
             host.unconfirmed.sent(Write::Program);
         }
         let reply = outcome?;
-        super::web::tell_prints(cargo, &host.tools.bridge)?;
+        web::tell_prints(cargo, &host.tools.bridge)?;
         built.accepted(cargo)?;
         return Ok((
-            Promotion::compiled(&built, handoff, reply, built.built.units.clone()),
+            Promotion::compiled(&built, handoff, reply, built.built.units.clone(), None),
             discovery,
         ));
     }
@@ -325,7 +393,7 @@ fn promote_code(
         drop(host.program.take());
         let entry = host.session.0.join("entry");
         let resume = host.session.0.join("resume");
-        let whole = mac_reload::is_whole(cargo);
+        let whole = super::build::is_whole(cargo);
         let resumes = whole && crate::fs::copy(&entry, &resume).is_ok();
         let launch = native_two_part(
             cargo.directory,
@@ -348,7 +416,7 @@ fn promote_code(
         {
             use std::io::Write as _;
             let _reported = writeln!(
-                std::io::stderr().lock(),
+                io::stderr().lock(),
                 "code reload: {why}; the game opens again"
             );
         }
@@ -357,105 +425,15 @@ fn promote_code(
     if reply["restart"] != true {
         built.accepted(cargo)?;
     }
-    let mut result = Promotion::compiled(&built, handoff, reply, built.built.units.clone());
-    result.direct = built.built.direct;
+    let result = Promotion::compiled(
+        &built,
+        handoff,
+        reply,
+        built.built.units.clone(),
+        built.built.direct,
+    );
     host.native = Some(built.built);
     Ok((result, discovery))
-}
-
-struct Promotion {
-    reply: Value,
-    units: Vec<String>,
-    /// The compiler's and linker's times, when a Mac save did not need Cargo.
-    direct: Option<[f64; 2]>,
-    check_ms: f64,
-    compile_ms: f64,
-    checked_by: Option<CheckedBy>,
-    handoff: Instant,
-}
-
-impl Promotion {
-    fn compiled<T>(
-        build: &warm::Candidate<T>,
-        handoff: Instant,
-        reply: Value,
-        units: Vec<String>,
-    ) -> Self {
-        Self {
-            reply,
-            units,
-            check_ms: build.check_ms,
-            compile_ms: build.compile_ms,
-            checked_by: build.checked_by,
-            handoff,
-            direct: None,
-        }
-    }
-
-    fn result(&self, status: &Value, started: Instant, cook_ms: f64, reloaded: &[&str]) -> Value {
-        let outcome = &self.reply;
-        let world = if outcome["waiting_for_tab"] == true {
-            "waiting_for_tab"
-        } else if outcome["restart"] == true {
-            "restarted_host"
-        } else if outcome["kept_world"] == false {
-            "reentered_scene"
-        } else {
-            "kept"
-        };
-        let mut reply = json!({"reloaded":reloaded,"world":world,"tick":status["tick"],"digest":status["result"]["digest"],
-            "compiled_units":self.units.len(),"rules_clippy_runs":u32::from(self.checked_by.is_some()),
-            "step_ms":{"cook_ms":cook_ms,"check_ms":self.check_ms,"compile_ms":self.compile_ms,
-            "handoff_ms":elapsed(self.handoff),"total_ms":elapsed(started)}});
-        if reloaded.contains(&"assets") {
-            reply["assets"] = status["result"]["assets"].clone();
-        }
-        if !self.units.is_empty() {
-            reply["compiled_by"] = if self.direct.is_some() {
-                "rustc"
-            } else {
-                "cargo"
-            }
-            .into();
-        }
-        if let Some(checked_by) = self.checked_by {
-            reply["rules_checked_by"] = checked_by.name().into();
-        }
-        if let Some([rustc, link]) = self.direct {
-            reply["step_ms"]["rustc_ms"] = rustc.into();
-            reply["step_ms"]["link_ms"] = link.into();
-        }
-        let said = [&outcome["diagnostic"], &outcome["restart_warning"]];
-        if let Some(message) = said.into_iter().find_map(Value::as_str) {
-            reply["reason"] = message.into();
-        }
-        // The rest of what the game said is in the fields above, or in `status`.
-        for (name, usual) in [
-            ("loaded_by", json!("memory")),
-            ("setting_clamps", json!([])),
-        ] {
-            let said = &outcome[name];
-            let way = said.get("way").unwrap_or(said);
-            if !said.is_null() && *way != usual {
-                reply["handoff"][name] = said.clone();
-            }
-        }
-        for time in reply["step_ms"].as_object_mut().into_iter().flatten() {
-            // A tenth of a millisecond is as well as anybody can compare two saves.
-            if let Some(ms) = time.1.as_f64() {
-                *time.1 = ((ms * 10.).round() / 10.).into();
-            }
-        }
-        reply
-    }
-}
-
-pub(super) fn request(bridge: &Bridge, query: Value) -> Result<Value> {
-    let reply = bridge.reload_request(query, Duration::from_secs(20))?;
-    if reply.get("error").is_some() {
-        return Err(reply.to_string().into());
-    }
-    Ok(reply["result"].clone())
 }
 
 fn drawn(bridge: &Bridge, head: Option<thrum_asset::Head>) -> Result<Value> {
@@ -490,7 +468,9 @@ pub(super) fn refusal(message: &str) -> Value {
 impl AgentGame {
     /// MCP owns promotion of code and data in this game. The independent
     /// cook must also stay on this drawn generation while we sample.
-    pub(crate) fn experiment_art(&self) -> Option<(std::sync::Arc<catalog::AssetWatch>, u64)> {
+    pub(crate) fn experiment_art(
+        &self,
+    ) -> Option<(std::sync::Arc<catalog::promotion::AssetWatch>, u64)> {
         self.live
             .as_ref()
             .map(|live| (std::sync::Arc::clone(&self.watch), live.drawn))
@@ -531,10 +511,10 @@ impl AgentGame {
         if self.native.is_none() || reply["world"] == "restarted_host" {
             return Ok(reply);
         }
-        let engine = request(
-            &self.tools.bridge,
-            json!({"request":"reload_engine_shaders"}),
-        )?;
+        let engine = self
+            .tools
+            .bridge
+            .reload_result(json!({"request":"reload_engine_shaders"}))?;
         if let Some(files) = engine["files"].as_array().filter(|files| !files.is_empty()) {
             reply["engine_shaders"] = json!({"files":files,"outcome":engine["outcome"]});
             if let Some(reloaded) = reply["reloaded"].as_array_mut() {
@@ -558,7 +538,7 @@ impl AgentGame {
                     Err(format!("the game stopped: {ended}").into())
                 };
             }
-            if self.web.as_ref().is_some_and(super::web::Server::stopped) {
+            if self.web.as_ref().is_some_and(web::Server::stopped) {
                 return Err("the game server stopped unexpectedly".into());
             }
             // Only acknowledge clients present before this scan. The
@@ -572,7 +552,7 @@ impl AgentGame {
                 revision += 1;
                 // In one piece, because what the game prints is written beside it.
                 let line = format!("THRUM_RELOAD={latest}\n");
-                let _reported = std::io::stderr().lock().write_all(line.as_bytes());
+                let _reported = io::stderr().lock().write_all(line.as_bytes());
                 // A second save might have arrived during the build.
                 continue;
             }
@@ -621,15 +601,11 @@ mod tests {
     #[test]
     fn a_kept_world_says_what_of_the_save_was_refused() {
         let warning = "the level stands as it was: T0607";
-        let promotion = Promotion {
-            reply: json!({"kept_world": true, "diagnostic": null, "restart_warning": warning}),
-            units: Vec::new(),
-            direct: None,
-            check_ms: 0.0,
-            compile_ms: 0.0,
-            checked_by: None,
-            handoff: Instant::now(),
-        };
+        let promotion = Promotion::data(
+            json!({"kept_world": true, "diagnostic": null, "restart_warning": warning}),
+            0.0,
+            Instant::now(),
+        );
         let said = promotion.result(&json!({}), Instant::now(), 0.0, &["code"]);
         assert_eq!(
             (&said["world"], &said["reason"]),

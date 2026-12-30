@@ -7,12 +7,88 @@
 
 use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use gltf::json::{Root, validation::Checked};
 use serde_json::Value;
 
 use crate::CookError;
+
+fn has_model_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("glb") || extension.eq_ignore_ascii_case("gltf")
+        })
+}
+
+pub(crate) fn is_model(path: &Path) -> bool {
+    has_model_extension(path) && !is_face(path)
+}
+
+/// Whether `path` names a head: `*.face.gltf` or `*.face.glb`.
+pub(crate) fn is_face(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            name.ends_with(".face.gltf") || name.ends_with(".face.glb")
+        })
+}
+
+/// Whether a file is a level, and not one model.
+pub(crate) fn is_level(path: &Path) -> bool {
+    let stem = path.file_stem().map(Path::new);
+    has_model_extension(path)
+        && stem
+            .and_then(Path::extension)
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("level"))
+}
+
+/// A path without its extension, and without what says that it is a level.
+pub(crate) fn stem(path: &Path) -> PathBuf {
+    let stem = path.with_extension("");
+    if is_level(path) {
+        stem.with_extension("")
+    } else {
+        stem
+    }
+}
+
+/// The file a glTF URI names from `directory`, relative to the source root, or `None` when it
+/// leaves the root.
+pub(crate) fn beside(directory: &Path, uri: &str) -> Option<PathBuf> {
+    let mut path = directory.to_path_buf();
+    for component in Path::new(&decoded(uri)).components() {
+        match component {
+            Component::Normal(name) => path.push(name),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !path.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(path)
+}
+
+/// `uri` with its `%xx` escapes decoded; a malformed escape stays as written.
+fn decoded(uri: &str) -> String {
+    let bytes = uri.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let code = (bytes[at] == b'%')
+            .then(|| uri.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        out.push(code.unwrap_or(bytes[at]));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| uri.to_owned())
+}
 
 /// How deep nodes may hang below each other. The walks over them recurse.
 const DEEPEST: usize = 512;
@@ -61,6 +137,17 @@ pub(crate) fn open(path: &Path) -> Result<gltf::Gltf, CookError> {
     }
 }
 
+/// A glTF file and its buffers.
+pub(crate) fn load(path: &Path) -> Result<(gltf::Gltf, Vec<gltf::buffer::Data>), CookError> {
+    let import = |source: gltf::Error| CookError::MeshImport {
+        path: Some(path.into()),
+        source,
+    };
+    let document = open(path)?;
+    let buffers = buffers(&document, document.blob.clone(), path).map_err(import)?;
+    Ok((document, buffers))
+}
+
 /// The buffers of the document at `path`. One in a file of its own that cannot be read is named.
 pub(crate) fn buffers(
     document: &gltf::Document,
@@ -75,9 +162,7 @@ pub(crate) fn buffers(
         let mut files = document
             .buffers()
             .filter_map(|buffer| match buffer.source() {
-                gltf::buffer::Source::Uri(uri) if !uri.starts_with("data:") => {
-                    crate::material::beside(folder, uri)
-                }
+                gltf::buffer::Source::Uri(uri) if !uri.starts_with("data:") => beside(folder, uri),
                 _ => None,
             });
         let named = files.find_map(|file| crate::fs::read(file).err());

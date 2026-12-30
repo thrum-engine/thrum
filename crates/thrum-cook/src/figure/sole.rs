@@ -3,7 +3,10 @@
 use glam::{Mat4, Vec3};
 use thrum_asset::animation::{JointTransform, SkinVertex, Sole};
 
-use super::{named, step::Points};
+use super::{
+    joints::{self, named},
+    step::Points,
+};
 use crate::locomotion::{Skeleton, globals};
 
 /// Vertices this near the lowest are on the sole, as a share of the leg's length.
@@ -29,7 +32,7 @@ fn hangs(skeleton: &Skeleton, joint: usize, above: usize) -> bool {
         if here == above {
             return true;
         }
-        joint = super::above(skeleton, here);
+        joint = joints::above(skeleton, here);
     }
     false
 }
@@ -37,7 +40,7 @@ fn hangs(skeleton: &Skeleton, joint: usize, above: usize) -> bool {
 /// The toes: the joint below the foot that is named for them, or else the one furthest ahead.
 fn toes(skeleton: &Skeleton, foot: usize, stood: &[Mat4], front: Vec3, leg: f32) -> Option<usize> {
     let place = |joint: usize| stood[joint].w_axis.truncate();
-    let below = |joint: &usize| super::above(skeleton, *joint) == Some(foot);
+    let below = |joint: &usize| joints::above(skeleton, *joint) == Some(foot);
     let children: Vec<usize> = (1..stood.len()).filter(below).collect();
     let by_name = |joint: &&usize| named(skeleton, **joint, &["toe", "ball"]);
     let ahead = |joint: usize| (place(joint) - place(foot)).dot(front);

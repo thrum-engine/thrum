@@ -596,7 +596,7 @@ pub fn normal_texel(right: f32, up: f32) -> [u8; 4] {
     let unit = glam::vec3(right, up, 1.0).normalize();
     let [x, y, z] = unit
         .to_array()
-        .map(|value| super::unit_byte((value * 127.0 + 128.0) / 255.0));
+        .map(|value| super::pictures::unit_byte((value * 127.0 + 128.0) / 255.0));
     [x, y, z, 255]
 }
 
@@ -633,7 +633,7 @@ pub fn write_material_samples(path: &Path) -> std::io::Result<()> {
     let hollows = model.texture(128, 128, |x, y| {
         let local = |value: u32| ((value % 64) as f32 + 0.5) / 32.0 - 1.0;
         let edge = (local(x).hypot(local(y)) - 0.8).abs();
-        [super::unit_byte(0.35 + edge * 3.0), 0, 0, 255]
+        [super::pictures::unit_byte(0.35 + edge * 3.0), 0, 0, 255]
     })?;
     let polish = model.texture(64, 64, |x, _| {
         let rough = u8::try_from(250 - x * 3).unwrap_or(0);

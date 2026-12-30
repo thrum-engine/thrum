@@ -34,7 +34,7 @@ use thrum_asset::{ContentHash, ProductBytes, ProductKind};
 
 use crate::animation::{AnimationCookReport, influences};
 use crate::material::Model;
-use crate::{CookError, mesh, write::ContainerWriter};
+use crate::{CookError, mesh::primitive::smooth_normals, write::ContainerWriter};
 
 pub(crate) const KINDS: [(ProductKind, &str); 3] = [
     (ProductKind::Skeleton, "skeleton"),
@@ -44,16 +44,6 @@ pub(crate) const KINDS: [(ProductKind, &str); 3] = [
 
 /// Largest element of `rest * inverse bind - identity`, as [`Skeleton::open`] allows.
 const BIND_TOLERANCE: f32 = 0.002;
-
-/// Whether `path` names a head: `*.face.gltf` or `*.face.glb`.
-pub(crate) fn is_source(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            let name = name.to_ascii_lowercase();
-            name.ends_with(".face.gltf") || name.ends_with(".face.glb")
-        })
-}
 
 pub(crate) struct Cooked {
     skeleton: Vec<u8>,
@@ -606,7 +596,7 @@ fn read_geometry(
         let own = read_indices(&primitive, buffers, count, &at("indices"))?;
         let normals = match primitive.get(&Semantic::Normals) {
             Some(a) => read_items(&a, buffers, Dimensions::Vec3, &at("normals"))?,
-            None => mesh::smooth_normals(&positions, &own),
+            None => smooth_normals(&positions, &own),
         };
         let (material, uv_set) = model.slot(&primitive.material());
         let read = |set| read_uvs(&primitive, buffers, set, count, &at("texture coordinates"));

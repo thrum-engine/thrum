@@ -9,7 +9,14 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-use super::said;
+pub(super) const SIDES: [&str; 2] = ["a", "b"];
+
+pub(super) fn said(error: &Value) -> String {
+    error
+        .as_str()
+        .or_else(|| error["message"].as_str())
+        .map_or_else(|| error.to_string(), str::to_owned)
+}
 
 /// The most that one answer lists of what differs in a watched value.
 const MOST_FIELDS: usize = 8;
@@ -22,7 +29,7 @@ const NEAR: usize = 64;
 type Pairs = HashMap<String, String>;
 
 #[derive(Default)]
-pub(super) struct Watch {
+pub(in crate::mcp) struct Watch {
     /// The requests that read each thing.
     pub(super) asks: Vec<Value>,
     pairs: Pairs,
@@ -213,7 +220,7 @@ impl Watch {
                 json!({
                     "watch": asked(&self.asks[field.ask]),
                     "at": field.at.join("."),
-                    "side": super::SIDES[field.side],
+                    "side": SIDES[field.side],
                 })
             };
             answer["only_on_one_side"] = self.lone.fields.iter().map(row).collect();

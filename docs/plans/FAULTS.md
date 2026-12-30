@@ -116,7 +116,7 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 - `sword.png` and `sword.linear.png` in one folder are both refused, "several sources map to one logical name", though anybody
   would name a colour map and its data map so (`classify` in `crates/thrum-cook/src/cooker.rs`). Read.
 - A clip whose length is a hair over a whole number of steps gets one step more and drifts up to 3 mm from its keys, and a
-  STEP key becomes a slide (`steps` in `crates/thrum-cook/src/rig.rs`). Mending it changes cooked bytes. Measured.
+  STEP key becomes a slide (`steps` in `crates/thrum-cook/src/rig/motion.rs`). Mending it changes cooked bytes. Measured.
 - While a game is being written, a scene with hundreds of copies of one rock opens and checks that rock once for each copy. In
   Chrome this is on the page's own thread (`open` in `crates/thrum-asset-gpu/src/load.rs`). Read.
 
@@ -147,7 +147,7 @@ More about clouds is under [their known limits](CLOUDS/DESIGN.md#known-limits).
 - A 2D game full of sprites may lose milliseconds: two functions return from inside a `switch`, a form that cost 3D surfaces
   4 ms (`crates/thrum-render/src/sprite/pass.wgsl`). Read, and not timed.
 - An exported page is optimised as one program, which takes 88 s in place of 5 and makes it 3 % larger. Measure that apart
-  from the rest and probably turn it off (`as_one` in `crates/thrum-cli/src/engine.rs`). Measured.
+  from the rest and probably turn it off (`as_one` in `crates/thrum-cli/src/engine/settings.rs`). Measured.
 
 ## The Mac and the iPhone
 

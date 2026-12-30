@@ -4,65 +4,22 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
-    thread,
 };
 
 use serde_json::json;
 
 use crate::{
-    ProcessEnvironment, Result,
-    args::{GameCommand, Mode, take_format},
+    Result,
+    args::take_format,
     command_table::{CliContext, CliEntry, FORMAT, Flag},
     editor,
+    engine::Cargo,
     engine::{self, PAGE, Stage, parts, release::Release},
-    fs::{self, Run as _},
-    launch::ios::SIMULATOR,
-    metadata,
-    rules::{self, Cargo},
-    source, targets, versions,
+    fs::Run as _,
+    metadata, source,
+    targets::{self, IPHONE, SIMULATOR},
+    versions,
 };
-
-/// The iPhone itself, for which only what players get is ever compiled.
-pub(crate) const IPHONE: &str = "aarch64-apple-ios";
-
-/// Fetch the engine of a game that was just made, draw the game with it and return the picture. The
-/// engine for the game's players follows by itself, while somebody plays. None is an engine that does
-/// not arrive compiled, which takes minutes to compile and so waits for a command that needs it.
-pub(crate) fn first_picture(
-    folder: &Path,
-    environment: &ProcessEnvironment,
-) -> Result<Option<PathBuf>> {
-    let release = source::released().filter(|_| !environment.engine.compiles_here());
-    let sets = release.and_then(parts::of_this_computer);
-    let Some((release, [making, _])) = release.zip(sets) else {
-        return Ok(None);
-    };
-    let folder = &fs::canonicalize(folder)?;
-    // Without rustup there may be no use for the engine, which the build then says.
-    if parts::rustup() {
-        thread::scope(|scope| {
-            // It installs the compiler meanwhile, if that is missing.
-            scope.spawn(|| {
-                rules::compiler(environment.rustc.clone(), folder)
-                    .map(drop)
-                    .ok()
-            });
-            parts::fetch(release, &making)
-        })?;
-    }
-    let picture = folder.join("target/first.png");
-    fs::create_dir_all(folder.join("target"))?;
-    let shot = GameCommand {
-        mode: Mode::Shot,
-        game_args: vec!["--thrum-shot".to_owned(), picture.display().to_string()],
-        shot: Some(picture.clone()),
-        ..GameCommand::default()
-    };
-    crate::dispatch(folder, &shot, None, environment, &mut io::sink())?;
-    // Whatever needs the rest fetches it, if this cannot.
-    engine::behind(&environment.engine.started_as()?, &["get"], folder)?;
-    Ok(Some(picture))
-}
 
 /// While somebody plays on a page or a phone, fetch what an export for it needs.
 pub(crate) fn the_rest(cargo: &Cargo<'_>, of: Wanted) -> Result<()> {

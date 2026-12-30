@@ -127,7 +127,7 @@ pub(super) fn packages<'a>(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .any(|target| crate::rules::has_kind(target, "proc-macro"));
+                .any(|target| crate::metadata::has_kind(target, "proc-macro"));
         if package["source"].is_null() {
             local.insert((id, web), (package, web));
         }

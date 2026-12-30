@@ -1,5 +1,11 @@
 use std::path::PathBuf;
 
+mod game;
+mod options;
+pub(crate) use game::{Cook, GameCommand, Mode, Page, Saves};
+use options::argument;
+pub(crate) use options::{take_format, wants_json};
+
 use crate::command_table::{BuiltinCli, CliRun, CommandTable};
 
 #[derive(Debug)]
@@ -170,41 +176,6 @@ fn inspect(
     Ok(Action::Inspect(path, ask))
 }
 
-/// Whether a command line asks for JSON, read even from one that is refused.
-pub(crate) fn wants_json(input: &[String]) -> bool {
-    let mut words = input.iter();
-    let mut json = false;
-    while let Some(word) = words.next() {
-        let format = match word.strip_prefix("--message-format=") {
-            Some(format) => Some(format),
-            None if word == "--message-format" => words.next().map(String::as_str),
-            None => continue,
-        };
-        json = format == Some("json");
-    }
-    json
-}
-
-/// Take `--message-format` out of a finishing command's arguments, so no command reads it itself.
-pub(crate) fn take_format(input: Vec<String>) -> Result<Vec<String>, String> {
-    let mut rest = Vec::with_capacity(input.len());
-    let mut words = input.into_iter();
-    while let Some(word) = words.next() {
-        let format = if word == "--message-format" {
-            argument(&mut words, "--message-format")?
-        } else if let Some(format) = word.strip_prefix("--message-format=") {
-            format.to_owned()
-        } else {
-            rest.push(word);
-            continue;
-        };
-        if !matches!(format.as_str(), "text" | "json") {
-            return Err(format!("unknown message format {format}. Use text or json"));
-        }
-    }
-    Ok(rest)
-}
-
 fn export(table: &CommandTable, mut input: impl Iterator<Item = String>) -> Result<Action, String> {
     let (mut target, mut out) = (None, None);
     while let Some(option) = input.next() {
@@ -226,80 +197,6 @@ fn export(table: &CommandTable, mut input: impl Iterator<Item = String>) -> Resu
     }
     let target = target.ok_or("name what to export: --mac, --web, --ios or --server")?;
     Ok(Action::Export(ExportCommand { target, out }))
-}
-
-#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
-pub(crate) enum Mode {
-    #[default]
-    Mac,
-    Web,
-    Ios,
-    Check,
-    Shot,
-    Offscreen,
-    Serve,
-}
-
-#[derive(Debug, Default, Clone)]
-pub(crate) struct GameCommand {
-    pub(crate) mode: Mode,
-    pub(crate) mcp: bool,
-    pub(crate) saves: Saves,
-    pub(crate) web_debug_names: bool,
-    pub(crate) trace_size: Option<[u32; 2]>,
-    pub(crate) json: bool,
-    pub(crate) game_args: Vec<String>,
-    pub(crate) bind: Option<String>,
-    pub(crate) join: Option<String>,
-    pub(crate) scene: Option<String>,
-    /// What the engine prints of what it logs, such as `wgpu=warn`.
-    pub(crate) log: Option<String>,
-    pub(crate) record: Option<PathBuf>,
-    pub(crate) replay: Option<PathBuf>,
-    pub(crate) page: Page,
-    /// Bring the cooked assets and their generated names up to date before a check.
-    pub(crate) cook: Cook,
-    /// Where `thrum shot` writes its picture.
-    pub(crate) shot: Option<PathBuf>,
-    /// The folder of its own that a game keeps its files in, while another runs from the same place.
-    pub(crate) apart: Option<&'static str>,
-}
-
-/// Whose saves, settings and controls an agent's game plays with.
-#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
-pub(crate) enum Saves {
-    #[default]
-    Own,
-    Player,
-}
-
-/// What a check does about assets that changed since they were cooked.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Cook {
-    /// Refuse them.
-    #[default]
-    Refuse,
-    /// Name them in `src/art.rs`. The running game cooks them into the store it holds.
-    Names,
-    /// Name and cook them.
-    All,
-}
-
-/// Who opens a Web game's page.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Page {
-    /// The launcher, or the player from the printed address. An agent's page starts paused.
-    #[default]
-    Launcher,
-    /// The caller, in a browser it drives. The page runs on the game's clock.
-    Caller,
-}
-
-fn argument(input: &mut impl Iterator<Item = String>, option: &str) -> Result<String, String> {
-    input
-        .next()
-        .filter(|value| !value.starts_with("--"))
-        .ok_or_else(|| format!("{option} needs a value"))
 }
 
 /// A shot's path or its plan's, read from the folder the command was run from, whichever folder the game runs in.
@@ -472,18 +369,15 @@ fn game_options(
             "--cook" if game.mode == Mode::Check => {
                 game.cook = Cook::All;
             }
-            "--offscreen" if !target_set && game.mode == Mode::Mac => {
-                game.mode = Mode::Offscreen;
-                game.game_args
-                    .extend(["--thrum-dev-session".into(), "offscreen".into()]);
-                target_set = true;
-            }
-            "--mac" | "--web" | "--ios" if !target_set && game.mode == Mode::Mac => {
-                game.mode = match option.as_str() {
+            "--mac" | "--web" | "--ios" | "--offscreen"
+                if !target_set && game.mode == Mode::Mac =>
+            {
+                game.select_target(match option.as_str() {
                     "--web" => Mode::Web,
                     "--ios" => Mode::Ios,
+                    "--offscreen" => Mode::Offscreen,
                     _ => Mode::Mac,
-                };
+                });
                 target_set = true;
             }
             "--shot" if legacy && !target_set => {
@@ -682,8 +576,33 @@ fn validate(mut game: GameCommand) -> Result<Action, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, parse};
+    use super::{Action, GameCommand, Mode, parse};
     use crate::command_table::CommandTable;
+
+    #[test]
+    fn a_viewer_starts_its_game_with_the_run_arguments_for_that_target() {
+        let table = CommandTable::default_table().unwrap();
+        for (flag, mode) in [
+            ("--mac", Mode::Mac),
+            ("--web", Mode::Web),
+            ("--ios", Mode::Ios),
+            ("--offscreen", Mode::Offscreen),
+        ] {
+            let Action::Game(run) = parse(&table, ["run", flag].map(str::to_owned), false).unwrap()
+            else {
+                panic!("{flag} starts no game");
+            };
+            let mut view = GameCommand::default();
+            view.select_target(mode);
+            assert_eq!(view.mode, run.mode);
+            assert_eq!(view.game_args, run.game_args);
+            if mode == Mode::Offscreen {
+                assert_eq!(run.game_args, ["--thrum-dev-session", "offscreen"]);
+            } else {
+                assert_eq!(run.game_args, Vec::<String>::new());
+            }
+        }
+    }
 
     fn game_args(input: &[&str]) -> Vec<String> {
         let table = CommandTable::builtin_table().expect("the commands");

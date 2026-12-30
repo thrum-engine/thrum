@@ -5,8 +5,8 @@ use thrum_scenery::{Kind, Thing, Wish};
 
 use super::{
     Appraisal, Finding, Seen, Wears,
+    geometry::{Opening, Shell},
     maps::Use,
-    surface::{Opening, Shell},
 };
 
 /// Taller than this is not a thing one means to make, but a file in centimetres.

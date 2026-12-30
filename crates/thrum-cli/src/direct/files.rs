@@ -2,7 +2,7 @@
 //! traversal. An include we cannot resolve gives the decision back to Cargo.
 
 use super::{Cargo, Result, fs, resolution};
-use crate::rules::has_kind;
+use crate::metadata::has_kind;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,

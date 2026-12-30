@@ -9,8 +9,6 @@
 use glam::{DVec3, Mat4, Vec3};
 use thrum_scenery::{By, Solids, Surface};
 
-use crate::mesh::Primitive;
-
 pub(crate) mod fewer;
 pub(crate) mod hull;
 #[cfg(test)]
@@ -196,28 +194,6 @@ pub(crate) fn printed(hasher: &blake3::Hasher) -> u64 {
 }
 
 impl Part {
-    /// The parts that are objects of a file, with the primitives of one object together.
-    pub(crate) fn of(primitives: &[Primitive]) -> Vec<Self> {
-        let mut parts: Vec<(usize, Self)> = Vec::new();
-        for primitive in primitives {
-            let at = |index: u32| Vec3::from(primitive.vertices[index as usize].position);
-            let triangles = primitive.indices.as_chunks::<3>().0.iter();
-            let triangles = triangles.map(|triangle| triangle.map(at));
-            match parts.last_mut() {
-                Some((node, part)) if *node == primitive.node => part.triangles.extend(triangles),
-                _ => parts.push((
-                    primitive.node,
-                    Self {
-                        role: primitive.role,
-                        triangles: triangles.collect(),
-                        axes: primitive.axes,
-                    },
-                )),
-            }
-        }
-        parts.into_iter().map(|(_, part)| part).collect()
-    }
-
     fn points(&self) -> Vec<DVec3> {
         self.triangles
             .iter()

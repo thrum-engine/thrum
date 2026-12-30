@@ -13,8 +13,17 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use thrum_asset::layout::{FontKern, FontSize};
 use zeno::{Command, Join, Mask, Stroke};
 
-use super::{Font, Size, index, invalid, missing_box};
+use super::atlas::{Font, index, invalid, missing_box};
 use crate::CookError;
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Size {
+    points: f32,
+    #[serde(default)]
+    outline: f32,
+}
 
 const PUNCTUATION: &str = "–—‘’“”…•×−€←↑→↓";
 

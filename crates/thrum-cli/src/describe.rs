@@ -17,7 +17,8 @@ use crate::{
 /// The document's shape. Raise it when a field changes its meaning or goes away.
 const SCHEMA_VERSION: u32 = 2;
 
-pub(crate) const SECTIONS: &[&str] = &["capabilities", "commands", "tools", "errors", "settings"];
+pub(crate) mod schema;
+use schema::SECTIONS;
 
 /// Environment variables the tool reads, and whether a maker or the repository's own harnesses
 /// set each.
@@ -340,7 +341,7 @@ pub(crate) fn text(table: &CommandTable, section: Option<&str>, name: Option<&st
                 "errors" => "code",
                 _ => return setting(name),
             };
-            return book::find(table, Some(&format!("{kind}:{name}")), false)
+            return book::lookup::find(table, Some(&format!("{kind}:{name}")), false)
                 .map_or_else(|refusal| refusal.to_string(), |found| found.text);
         }
         (Some("capabilities"), None) => text = reach::text(),
@@ -410,45 +411,6 @@ fn setting(name: &str) -> String {
         })
 }
 
-/// List a tool's arguments and the shapes inside them.
-pub(crate) fn arguments(text: &mut String, schema: &Value, depth: usize) {
-    shape(text, schema, "", depth);
-}
-
-fn shape(text: &mut String, schema: &Value, path: &str, depth: usize) {
-    let required = schema["required"].as_array();
-    for (name, field) in schema["properties"].as_object().into_iter().flatten() {
-        let path = if path.is_empty() {
-            name.clone()
-        } else {
-            format!("{path}.{name}")
-        };
-        let mut kind = match &field["type"] {
-            Value::String(kind) => kind.clone(),
-            Value::Array(kinds) => kinds
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" or "),
-            _ => "any value".to_owned(),
-        };
-        if let Some(allowed) = field["enum"].as_array() {
-            let names: Vec<_> = allowed.iter().filter_map(Value::as_str).collect();
-            kind = names.join("|");
-        }
-        if let (Some(least), Some(most)) = (field["minimum"].as_f64(), field["maximum"].as_f64()) {
-            let _written = write!(kind, " {least} to {most}");
-        }
-        if required.is_some_and(|required| required.contains(&json!(name))) {
-            kind.push_str(", required");
-        }
-        let about = field["description"].as_str().unwrap_or_default();
-        let _written = write!(text, "\n{}- `{path}` ({kind}): {about}", "  ".repeat(depth));
-        shape(text, field, &path, depth + 1);
-        shape(text, &field["items"], &format!("{path}[]"), depth + 1);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,11 +453,14 @@ mod tests {
 
     #[test]
     fn every_variable_the_tool_reads_is_described() {
-        for (source, end) in [
-            (include_str!("lib.rs"), "/// Dispatch the"),
-            (include_str!("engine.rs"), "/// The wrapper Cargo would use"),
+        // Tests also pass in deliberately unrecognised variables.
+        for read in [
+            include_str!("process.rs")
+                .split_once("#[cfg(test)]")
+                .unwrap()
+                .0,
+            include_str!("engine/settings.rs"),
         ] {
-            let read = &source[source.find("fn from_vars").unwrap()..source.find(end).unwrap()];
             let mut names = read
                 .split('"')
                 .filter(|word| {

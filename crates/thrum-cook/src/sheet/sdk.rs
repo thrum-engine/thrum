@@ -362,7 +362,7 @@ pub(crate) fn catalog_with_limit(
                 audio.push(path);
             } else if effect::is_effect(&path) {
                 effects.push(path);
-            } else if model::is_model(&path) {
+            } else if crate::document::is_model(&path) {
                 models.push(path);
             } else if crate::figure::file::is_figure(&path) {
                 told.push(path);

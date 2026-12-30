@@ -10,7 +10,36 @@ use crate::{Result, refusal::Refusal, source};
 
 mod cache;
 
-pub(super) use cache::{game_folder, matched};
+pub(super) use cache::game_folder;
+
+pub(crate) fn matched(directory: &Path, legacy: Option<&Path>) -> Result<std::sync::Arc<Value>> {
+    game_folder(directory)?;
+    cache::read_or_resolve(directory, legacy, || resolve_match(directory, legacy, true))
+}
+
+pub(crate) fn target(package: &Value) -> Result<&Value> {
+    let targets = package["targets"]
+        .as_array()
+        .ok_or("Cargo omitted package targets")?;
+    ["lib", "rlib", "bin"]
+        .into_iter()
+        .find_map(|kind| targets.iter().find(|target| has_kind(target, kind)))
+        .ok_or_else(|| "the game must have a library or executable target".into())
+}
+
+pub(crate) fn has_kind(target: &Value, kind: &str) -> bool {
+    target["kind"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|value| value == kind)
+}
+
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value[key]
+        .as_str()
+        .ok_or_else(|| format!("Cargo metadata omitted {key}").into())
+}
 
 pub(super) fn admit_cook(directory: &Path, legacy: Option<&Path>) -> Result<()> {
     if cache::current(directory, legacy)?.is_some() {

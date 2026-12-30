@@ -1,13 +1,20 @@
 //! `PLAYTEST` entries contributed to the tool's command table.
 
-use std::{path::Path, process::ExitCode, time::Instant};
+use std::{
+    path::Path,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Map, Value, json};
-use thrum_playtest::protocol::SHORTEST_WAIT;
+use thrum_playtest::{
+    Report,
+    protocol::{Offered, SHORTEST_WAIT},
+};
 
 use super::{
     explore, found,
-    run::{self, Found, Request},
+    run::{self, Request},
     told, watch,
 };
 use crate::{
@@ -18,6 +25,13 @@ use crate::{
         schemas::{text, whole},
     },
 };
+
+/// What a playtest answers with: the scenarios there are, or what one of them found.
+enum Found {
+    Scenarios(Offered),
+    Played(Box<Report>, Duration),
+    Watched(watch::Watched),
+}
 
 const FLAGS: &[Flag] = &[
     Flag::taking(

@@ -7,12 +7,10 @@ use thrum_review::{
     FrameInput, FrameRecord, Marker, ResolvedMarker, Sequence, TakeEvent, TakeStore,
 };
 
+use super::takes::thing_at;
 use crate::{
     Result, edition, fs,
-    mcp::{
-        moment::thing_at,
-        retain::{Kept, RetainedContext, TurnStart, keep},
-    },
+    mcp::experiment::retain::{Kept, RetainedContext, TurnStart, keep},
 };
 
 /// Write the play that leads up to a marked moment to one file, `out` or one in `target/sent`.
@@ -130,7 +128,7 @@ pub(super) fn unpack(game: &Path, file: &str) -> Result<Value> {
     let opened = TakeStore::open_project(game)?.open_take(id)?;
     let point = match &moment["point"] {
         Value::Null => None,
-        point => Some(super::commands::point(point)?),
+        point => Some(super::takes::point(point)?),
     };
     let marker = Marker::for_frame(&opened, 0, point)?;
     let same = edition::saved_rules(game)? == rules;

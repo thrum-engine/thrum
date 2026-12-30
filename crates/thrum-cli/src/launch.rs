@@ -1,35 +1,36 @@
-mod changes;
+pub(crate) mod build;
+pub(crate) mod changes;
+mod child;
+mod edits;
 pub(crate) mod ios;
 mod live;
 mod mac_reload;
 mod program;
+mod simulator;
 pub(crate) mod web;
 
 use crate::fs::{self, Run as _};
 use std::{
-    collections::BTreeMap,
     io::{self, Write},
-    path::{Path, PathBuf},
-    process::{Child, Command},
+    path::Path,
+    process::Command,
     thread,
     time::Duration,
 };
 
+use build::{Built, build, development};
+use child::{Running, native};
+use edits::Edits;
+pub(crate) use live::AgentGame;
+use live::open::launch_game;
 pub(crate) use program::Ended;
-use program::Program;
-use serde_json::Value;
 
 use crate::{
     Result,
-    args::{GameCommand, Mode, Page},
-    catalog,
-    direct::Reported,
-    engine::{PAGE, Stage},
-    metadata,
-    one_graph::Graph,
-    own::{self, Session, Turn},
-    rules::{Cargo, has_kind, package, probe::messages, text},
-    source, stages, tools_page,
+    args::{GameCommand, Mode},
+    own::Session,
+    rules::Cargo,
+    tools_page,
 };
 
 /// The lease helper will wait for this command to exit. Build only the
@@ -103,7 +104,7 @@ pub(crate) fn run(
         );
     }
     if command.mode == Mode::Ios {
-        return ios::run(cargo, command, output, digest, dev, browser, ios_env);
+        return simulator::run(cargo, command, output, digest, dev, browser, ios_env);
     }
     // A game that is only heard ends by itself, and nobody works it.
     let listens = command.game_args.iter().any(|arg| arg == "--thrum-listen");
@@ -149,18 +150,15 @@ pub(crate) fn run(
         .transpose()?;
     let link = tools.as_ref().and_then(|server| server.link.as_ref());
     let mut edits = Edits::new(cargo, &reported)?;
-    let mut child = Running(
-        native(
-            cargo,
-            command,
-            &executable,
-            Some((&session.0.join("entry"), None)),
-            link,
-        )?
-        .start()?,
-    );
+    let mut child = Running::start(&mut native(
+        cargo,
+        command,
+        &executable,
+        Some((&session.0.join("entry"), None)),
+        link,
+    )?)?;
     loop {
-        if let Some(status) = child.0.try_wait()? {
+        if let Some(status) = child.exited()? {
             drop(watch);
             return if status.success() {
                 Ok(())
@@ -178,22 +176,18 @@ pub(crate) fn run(
                     } else {
                         None
                     };
-                    child.0.kill()?;
-                    child.0.wait()?;
+                    child.stop_before_restart()?;
                     let rebuilt = Cargo {
                         assets: &assets,
                         ..cargo.clone()
                     };
-                    child = Running(
-                        native(
-                            &rebuilt,
-                            command,
-                            &rebuilt_executable,
-                            Some((&entry, resume)),
-                            link,
-                        )?
-                        .start()?,
-                    );
+                    child = Running::start(&mut native(
+                        &rebuilt,
+                        command,
+                        &rebuilt_executable,
+                        Some((&entry, resume)),
+                        link,
+                    )?)?;
                     let _removed = fs::remove_file(&executable);
                     executable = rebuilt_executable;
                 }
@@ -206,71 +200,11 @@ pub(crate) fn run(
     }
 }
 
-pub(super) struct AgentGame {
-    /// The game's own program on this Mac.
-    program: Option<Program>,
-    /// The browser that shows its page.
-    child: Option<Running>,
-    web: Option<web::Server>,
-    pub(super) tools: tools_page::Server,
-    watch: std::sync::Arc<catalog::AssetWatch>,
-    native: Option<mac_reload::MacParts>,
-    // The host or browser can install a write before we receive the
-    // complete receipt. Until then, disk cannot say what is running.
-    unconfirmed: live::Unconfirmed,
-    session: Session,
-    /// Where this game keeps its saves, where the tool chose it.
-    slots: Option<PathBuf>,
-    live: Option<live::Live>,
-}
-
-impl AgentGame {
-    pub(super) fn same_device(&self, other: &Self) -> bool {
-        self.program
-            .as_ref()
-            .zip(other.program.as_ref())
-            .is_some_and(|(a, b)| a.same_process(b))
-    }
-
-    /// How its program ended, if it did for good, and why, if that is known.
-    pub(super) fn exited(&mut self) -> io::Result<Option<Ended>> {
-        if let Some(over) = self.program.as_ref().and_then(Program::over) {
-            return Ok(Some(over));
-        }
-        let Some(child) = &mut self.child else {
-            return Ok(None);
-        };
-        Ok(child
-            .0
-            .try_wait()?
-            .map(|status| Ended { status, why: None }))
-    }
-
-    /// The folder this game keeps its saves in, and whether that is removed when it stops.
-    pub(crate) fn slots(&self) -> Option<(&Path, bool)> {
-        let slots = self.slots.as_deref()?;
-        Some((slots, slots.starts_with(&self.session.0)))
-    }
-
-    /// A folder, removed with this game, for another version of it to keep its saves in.
-    pub(crate) fn slots_beside(&self) -> PathBuf {
-        self.session.0.join("slots-beside")
-    }
-
-    /// Where a Web game's page is served.
-    pub(super) fn page(&self) -> Option<&str> {
-        self.web.as_ref().map(|server| server.address.as_str())
-    }
-}
-
 /// Split one machine's default capacity between independent startup
 /// builds. Keep small machines and other commands on Cargo's usual path.
 pub(super) fn startup_jobs(cargo: &Cargo<'_>, command: &GameCommand) -> Option<usize> {
     let native = command.mode != Mode::Web;
-    if !editor(cargo, command)
-        || !development(cargo, command)
-        || native && mac_reload::is_whole(cargo)
-    {
+    if !editor(cargo, command) || !development(cargo, command) || native && build::is_whole(cargo) {
         return None;
     }
     let lanes = if command.mode == Mode::Web { 3 } else { 2 };
@@ -318,749 +252,6 @@ pub(super) fn beside_game(
         editor(cargo, command),
         Some(first),
     )
-}
-
-fn launch_game(
-    cargo: &Cargo<'_>,
-    command: &GameCommand,
-    output: &Path,
-    browser: &tools_page::Browser,
-    editor: bool,
-    first: Option<&AgentGame>,
-) -> Result<AgentGame> {
-    let session = Session::new(output)?;
-    let slots = slots_of(command, &cargo.game["name"], output, &session);
-    let own_slots;
-    let command = match &slots {
-        Some(slots) if named_slots(command).is_none() => {
-            let mut with_slots = command.clone();
-            with_slots
-                .game_args
-                .extend([SLOTS.into(), slots.display().to_string()]);
-            own_slots = with_slots;
-            &own_slots
-        }
-        _ => command,
-    };
-    let is_web = command.mode == Mode::Web;
-    // Keep the same edition from compilation through admission. Data
-    // saves can remain pending when the first link comes up.
-    let mut live = editor
-        .then(|| live::Live::new(cargo, command, output))
-        .transpose()?;
-    let executable = |edition: Option<&changes::Edition>| {
-        if is_web
-            && let Some(edition) = edition
-            && cargo.launch_jobs.is_some()
-        {
-            return crate::rules::warm::start_web(cargo, output, &edition.inputs, || {
-                game_binary(
-                    cargo,
-                    "",
-                    Mode::Web,
-                    true,
-                    !command.web_debug_names,
-                    Some(edition),
-                    &session,
-                )
-            });
-        }
-        let crate::rules::Checked {
-            digest,
-            source,
-            notes,
-            ..
-        } = crate::rules::check_saved_identities(
-            cargo,
-            output,
-            edition.map(|edition| &edition.inputs),
-        )?;
-        crate::rules::tell(&notes);
-        if command.trace_size.is_some()
-            && let Some(recording) = &command.replay
-        {
-            recorded_under(recording, &source)?;
-        }
-        game_binary(
-            cargo,
-            &digest,
-            command.mode,
-            true,
-            !command.web_debug_names,
-            edition,
-            &session,
-        )
-    };
-    let watch = cargo.assets.watch(cargo.directory, cargo.legacy, is_web)?;
-    let mut native_parts = None;
-    let (tools, web, child, program) = if is_web {
-        let executable = executable(live.as_ref().map(|live| &live.accepted))?;
-        if let Some(live) = &mut live {
-            live.started(live.verify_build(&executable.reported)?);
-        }
-        let (tools, server) = web::development(
-            cargo,
-            command,
-            &session,
-            &executable.program,
-            &watch,
-            browser,
-        )?;
-        crate::get::the_rest(cargo, crate::get::Wanted::Web)?;
-        let child = (command.mcp && command.page == Page::Launcher)
-            .then(|| chrome(&session, &server.address))
-            .transpose()?;
-        (tools, Some(server), child, None)
-    } else {
-        let marker = if command.trace_size.is_some() || command.apart.is_some() {
-            &session.0
-        } else {
-            cargo.directory
-        };
-        let tools = tools_page::Server::start(marker, false, browser)?.of(cargo.directory);
-        let link = tools.link.as_ref();
-        let entry = session.0.join("entry");
-        let paired = command.mode == Mode::Offscreen
-            && command.mcp
-            && command
-                .game_args
-                .windows(2)
-                .any(|pair| pair[0] == "--thrum-crew-side" && pair[1] == "first");
-        let mut command = if let Some(live) = &mut live {
-            // Validate the actual library before opening a device, as on
-            // an engine restart. This avoids compiling and linking a second
-            // copy of the game just to run its startup checks.
-            let mut found = None;
-            let mut start = || {
-                crate::rules::warm::start(
-                    cargo,
-                    output,
-                    || mac_reload::build_parts(cargo, &session, 1, &live.accepted),
-                    |parts, pass| {
-                        found = live.verify_build(&parts.reported)?;
-                        stages::time("check_start_ms", || {
-                            mac_reload::preflight(cargo, &session, parts, pass)
-                        })
-                    },
-                )
-            };
-            let parts = match start() {
-                Err(why) if mac_reload::link_again(&*why) => start()?,
-                result => result?,
-            };
-            live.started(found);
-            let entry = (entry.as_path(), None);
-            let command =
-                native_two_part(cargo.directory, cargo.assets, command, &parts, entry, link)?;
-            native_parts = Some(parts);
-            command
-        } else {
-            native(
-                cargo,
-                command,
-                &executable(None)?.program,
-                Some((&entry, None)),
-                link,
-            )?
-        };
-        // A recording begins with its own world, so its game cannot go on in another program.
-        let goes_on = live.is_some();
-        // The second game has its own rules, files, saves, world and tools bridge.
-        // Its GPU work belongs to the first device only for the identical live engine.
-        let program = if let Some(first) = first
-            && let Some(owner) = &first.program
-            && let (Some(a), Some(b)) = (&first.native, &native_parts)
-            && a.engine.is_some()
-            && a.engine == b.engine
-            && let Some(library) = &b.game_dylib
-        {
-            owner.alongside(&command, library, &tools.bridge)?
-        } else {
-            if paired && native_parts.as_ref().is_some_and(|p| p.engine.is_some()) {
-                command
-                    .stdin(std::process::Stdio::piped())
-                    .args(["--thrum-beside-pipe", "stdin"]);
-            }
-            Program::start(command, &session.0.join("kept"), goes_on, &tools.bridge)?
-        };
-        (tools, None, None, Some(program))
-    };
-    if !command.mcp && command.mode == Mode::Offscreen {
-        writeln!(io::stderr().lock(), "THRUM_TOOLS_URL={}", tools.address)?;
-    }
-    if !command.mcp {
-        tools.bridge.show_said();
-    }
-    Ok(AgentGame {
-        program,
-        child: child.map(Running),
-        web,
-        tools,
-        watch: std::sync::Arc::new(watch),
-        native: native_parts,
-        unconfirmed: live::Unconfirmed::default(),
-        session,
-        slots,
-        live,
-    })
-}
-
-const SLOTS: &str = "--thrum-slot-directory";
-
-/// The folder for saves that a game's own arguments name.
-fn named_slots(command: &GameCommand) -> Option<&String> {
-    let mut arguments = command.game_args.iter();
-    arguments.find(|argument| *argument == SLOTS)?;
-    arguments.next()
-}
-
-/// Where a game keeps its saves, settings and controls. `None` leaves it to the game: a window's own
-/// folder, a page's storage, or nothing for a replay.
-fn slots_of(
-    command: &GameCommand,
-    package: &Value,
-    output: &Path,
-    session: &Session,
-) -> Option<PathBuf> {
-    if let Some(named) = named_slots(command) {
-        return Some(named.into());
-    }
-    if command.replay.is_some() {
-        return None;
-    }
-    match command.mode {
-        // Where a window's game keeps them (`saves_of` in crates/thrum-game/src/game/play/mac.rs).
-        Mode::Offscreen | Mode::Mac if command.saves == crate::args::Saves::Player => {
-            let home = std::env::home_dir()?;
-            let games = home.join("Library/Application Support/Thrum");
-            Some(games.join(package.as_str()?))
-        }
-        // Agents play at the same time as each other and as the player, so each game of theirs
-        // begins with empty slots of its own, removed with it.
-        Mode::Offscreen | Mode::Mac if command.mcp => Some(session.0.join("slots")),
-        // A run without a window keeps what it saves from one start to the next.
-        Mode::Offscreen => Some(output.join("slots")),
-        _ => None,
-    }
-}
-
-/// A replay reproduces a recording's digests only under the rules that made it, so a trace of one
-/// made under other rules is refused before the game is built, naming both rule-set identities.
-fn recorded_under(recording: &Path, current: &str) -> Result<()> {
-    let bytes = fs::read(recording)?;
-    let header = bytes
-        .strip_prefix(b"THRUM RUN 1\n".as_slice())
-        .or_else(|| bytes.strip_prefix(b"THRUM RUN 2\n".as_slice()))
-        .map_or(bytes.as_slice(), |stream| {
-            stream
-                .split(|&byte| byte == b'\n')
-                .next()
-                .unwrap_or_default()
-        });
-    let recorded = serde_json::from_slice::<Value>(header)
-        .ok()
-        .and_then(|run| run["rules"].as_str().map(str::to_owned));
-    match recorded {
-        Some(recorded) if recorded != current => Err(format!(
-            "{} was recorded under the rule set {recorded}, and this game's rule set is {current}. \
-             Record the run again under these rules, or replay its inputs under the new rules \
-             with play_recording in a test.",
-            recording.display()
-        )
-        .into()),
-        _ => Ok(()),
-    }
-}
-
-fn chrome(session: &Session, address: &str) -> Result<Child> {
-    let profile = session.0.join("chrome");
-    Ok(crate::review::chrome::headless(&profile)
-        .arg("--window-size=960,640")
-        .arg(format!("{address}/"))
-        .start()?)
-}
-
-struct Running(Child);
-
-// Let Chrome retire its child renderers before deleting their profile.
-// Child::kill is the bounded fallback in Running if the browser hung.
-#[cfg(unix)]
-impl Drop for AgentGame {
-    fn drop(&mut self) {
-        if self.web.is_some()
-            && let Some(Running(child)) = &mut self.child
-            && matches!(child.try_wait(), Ok(None))
-        {
-            let sent = Command::new("/bin/kill")
-                .arg("-TERM")
-                .arg(child.id().to_string())
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .run();
-            if sent.is_ok_and(|status| status.success()) {
-                let started = std::time::Instant::now();
-                while started.elapsed() < Duration::from_secs(3)
-                    && matches!(child.try_wait(), Ok(None))
-                {
-                    thread::sleep(Duration::from_millis(12));
-                }
-            }
-        }
-    }
-}
-fn native_two_part(
-    directory: &Path,
-    assets: &catalog::Assets,
-    command: &GameCommand,
-    parts: &mac_reload::MacParts,
-    (entry_out, resume): (&Path, Option<&Path>),
-    link: Option<&crate::dev_link::Listener>,
-) -> Result<Command> {
-    let mut launch = Command::new(&parts.host);
-    launch.args(&command.game_args).current_dir(directory);
-    if let Some(library) = &parts.game_dylib {
-        launch.env("THRUM_DEV_GAME_DYLIB", library);
-    }
-    assets.apply(&mut launch);
-    if let Some(link) = link {
-        launch
-            .arg("--thrum-dev-link")
-            .arg(link.address()?.to_string());
-    }
-    launch.arg("--thrum-entry-out").arg(entry_out);
-    if let Some(resume) = resume {
-        launch.arg("--thrum-entry-in").arg(resume);
-    }
-    if command.mcp {
-        launch
-            .env("THRUM_BACKGROUND", "1")
-            .stdin(std::process::Stdio::null());
-    }
-    Ok(launch)
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _stopped = self.0.kill();
-        let _waited = self.0.wait();
-    }
-}
-
-fn native(
-    cargo: &Cargo<'_>,
-    command: &GameCommand,
-    path: &Path,
-    entry: Option<(&Path, Option<&Path>)>,
-    link: Option<&crate::dev_link::Listener>,
-) -> Result<Command> {
-    let mut launch = Command::new(path);
-    launch.args(&command.game_args).current_dir(cargo.directory);
-    cargo.assets.apply(&mut launch);
-    if let Some(address) = &command.bind {
-        launch.args(["--thrum-host", address]);
-    }
-    if let Some(ticket) = &command.join {
-        launch.args(["--thrum-join", ticket]);
-    }
-    if let Some(link) = link {
-        launch
-            .arg("--thrum-dev-link")
-            .arg(link.address()?.to_string());
-    }
-    if let Some((output, resume)) = entry {
-        launch.arg("--thrum-entry-out").arg(output);
-        if let Some(resume) = resume {
-            launch.arg("--thrum-entry-in").arg(resume);
-        }
-    }
-    if command.mcp {
-        launch.env("THRUM_BACKGROUND", "1");
-    }
-    if command.mode == Mode::Offscreen || command.mcp {
-        launch.stdin(std::process::Stdio::null());
-    }
-    Ok(launch)
-}
-
-/// The state of the files that the game is built from.
-pub(crate) fn saved_files(cargo: &Cargo<'_>) -> Result<u64> {
-    changes::Changes::new(cargo).map(|changes| changes.digest())
-}
-
-struct Edits {
-    changes: changes::Changes,
-    pending: Option<(catalog::Assets, Option<thrum_asset::Head>)>,
-}
-
-impl Edits {
-    fn new(cargo: &Cargo<'_>, reported: &Reported) -> Result<Self> {
-        let mut changes = changes::Changes::new(cargo)?;
-        changes.restarted(reported)?;
-        Ok(Self {
-            changes,
-            pending: None,
-        })
-    }
-
-    fn ready(
-        &mut self,
-        cargo: &Cargo<'_>,
-        output: &Path,
-        command: &GameCommand,
-        watch: &catalog::AssetWatch,
-        session: &Session,
-    ) -> Result<Option<Result<(PathBuf, catalog::Assets)>>> {
-        if self.changes.ready()? {
-            self.pending = match self.prepare(cargo, command, watch) {
-                Ok(assets) => Some((assets, None)),
-                Err(error) => {
-                    self.pending = None;
-                    return Ok(Some(Err(error)));
-                }
-            };
-        }
-        if self.changes.settling() {
-            return Ok(None);
-        }
-        let Some((assets, head)) = &mut self.pending else {
-            return Ok(None);
-        };
-        match assets.sheets_published(head) {
-            Ok(false) => Ok(None),
-            // The old game keeps running while the cooker publishes.
-            Ok(true) => Ok(self.pending.take().map(|(assets, _)| {
-                reload(
-                    cargo,
-                    output,
-                    command,
-                    assets,
-                    watch,
-                    session,
-                    &mut self.changes,
-                )
-            })),
-            Err(error) => {
-                self.pending = None;
-                Ok(Some(Err(error)))
-            }
-        }
-    }
-
-    fn prepare(
-        &mut self,
-        cargo: &Cargo<'_>,
-        command: &GameCommand,
-        watch: &catalog::AssetWatch,
-    ) -> Result<catalog::Assets> {
-        // A running tool has to agree with the current game before writing
-        // another catalog, just as a newly dispatched command does.
-        let _admission = watch.admission();
-        let metadata = metadata::matched(cargo.directory, cargo.legacy)?;
-        let resolved = Cargo {
-            game: metadata::package(&metadata, cargo.directory)?,
-            metadata: &metadata,
-            ..cargo.clone()
-        };
-        let assets = cargo.assets.refresh(cargo.directory, command.json);
-        // Keep watching the new inputs even when the catalog was refused.
-        self.changes.retarget(&resolved)?;
-        assets
-    }
-}
-
-fn reload(
-    cargo: &Cargo<'_>,
-    output: &Path,
-    command: &GameCommand,
-    assets: catalog::Assets,
-    watch: &catalog::AssetWatch,
-    session: &Session,
-    changes: &mut changes::Changes,
-) -> Result<(PathBuf, catalog::Assets)> {
-    // Publication of newly added sheets can delay this step. Resolve again
-    // so the rule check and build don't reuse the graph from before that wait.
-    let metadata = {
-        let _admission = watch.admission();
-        metadata::matched(cargo.directory, cargo.legacy)?
-    };
-    let rebuilt = Cargo {
-        game: metadata::package(&metadata, cargo.directory)?,
-        metadata: &metadata,
-        assets: &assets,
-        ..cargo.clone()
-    };
-    // The notes were told when the game started.
-    let digest = crate::rules::check_saved_identities(&rebuilt, output, None)?.digest;
-    // A pin can also change during the isolated rules check. Don't build
-    // or launch a game on a graph different from the one just checked.
-    let current = {
-        let _admission = watch.admission();
-        metadata::matched_locked(cargo.directory, cargo.legacy)?
-    };
-    if current["resolve"] != metadata["resolve"] {
-        return Err(
-            "the game's Cargo resolution changed during its rules check; save again to rebuild"
-                .into(),
-        );
-    }
-    let executable = if command.mode == Mode::Ios {
-        let rebuild_dir = output.join(format!("ios-rebuild-{}", std::process::id()));
-        let (program, _, reported) = ios::build_app(
-            &rebuilt,
-            &digest,
-            &rebuild_dir,
-            development(&rebuilt, command),
-        )?;
-        changes.restarted(&reported)?;
-        program
-    } else {
-        let built = build(
-            &rebuilt,
-            &digest,
-            command.mode,
-            development(&rebuilt, command),
-            session,
-        )?;
-        changes.restarted(&built.reported)?;
-        built.program
-    };
-    Ok((executable, assets))
-}
-
-fn development(cargo: &Cargo<'_>, command: &GameCommand) -> bool {
-    // One of the repository's own examples on a device is a plain build, which nothing here talks to.
-    let example_on_ios = cargo.legacy.is_some() && command.mode == Mode::Ios;
-    !example_on_ios
-        && command.mode != Mode::Shot
-        && !command
-            .game_args
-            .iter()
-            .any(|arg| matches!(arg.as_str(), "--thrum-fixed" | "--thrum-realtime"))
-}
-
-/// The sound mix's module and its page scripts, which a Chrome page loads.
-pub(crate) struct SoundModule {
-    pub(crate) mix: PathBuf,
-    pub(crate) scripts: PathBuf,
-}
-
-/// The sound mix that belongs to a page's engine, when the game's catalog has sound.
-pub(crate) fn sound_module(cargo: &Cargo<'_>, stage: Stage) -> Result<Option<SoundModule>> {
-    if !cargo.assets.has_sound() {
-        return Ok(None);
-    }
-    let folder = cargo.sound_mix(stage)?;
-    Ok(Some(SoundModule {
-        mix: folder.join("mix.wasm"),
-        scripts: folder,
-    }))
-}
-
-/// A game's program as `thrum shot` runs it, built if it has to be.
-pub(crate) fn program(cargo: &Cargo<'_>, output: &Path) -> Result<own::Program> {
-    let digest = crate::rules::check(cargo, output)?;
-    let session = Session::new(output)?;
-    let program = build(cargo, &digest, Mode::Shot, false, &session)?;
-    Ok(own::Program::new(program.program, session))
-}
-
-struct Built {
-    program: PathBuf,
-    units: Vec<String>,
-    reported: Reported,
-}
-
-fn build(
-    cargo: &Cargo<'_>,
-    digest: &str,
-    mode: Mode,
-    dev: bool,
-    session: &Session,
-) -> Result<Built> {
-    game_binary(cargo, digest, mode, dev, false, None, session)
-}
-
-/// The stack of a game's page. Preparing a 3D scene nests more than a page's usual megabyte holds
-/// in a build that is not optimised for size.
-pub(crate) const WEB_STACK: &str = "link-arg=-zstack-size=4194304";
-
-/// In how many parts the compiler makes a saved game's machine code, and keeps those that did not
-/// change for the next save. It makes 256 by itself. Most of them hold the engine's generic code, and
-/// a save copies every one of them twice: that took 0.4 s of the system's time beside 0.2 s of
-/// compiling. With 64 it takes 0.15 s, and the compiling no more (M3 Max, 24 December 2026).
-const PARTS: &str = "-Ccodegen-units=64";
-
-/// Build the game's program into this session, and name what was compiled for it.
-fn game_binary(
-    cargo: &Cargo<'_>,
-    digest: &str,
-    mode: Mode,
-    dev: bool,
-    compact_web: bool,
-    edition: Option<&changes::Edition>,
-    session: &Session,
-) -> Result<Built> {
-    let graph = if mode == Mode::Web {
-        Graph::of(cargo, Stage::Making)?
-    } else {
-        None
-    };
-    let copy = graph.as_ref().map(|graph| graph.cargo(cargo)).transpose()?;
-    let cargo = copy.as_ref().unwrap_or(cargo);
-    let targets: Vec<_> = cargo.game["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|target| has_kind(target, "bin"))
-        .collect();
-    let target = match targets.as_slice() {
-        [one] => *one,
-        _ => targets
-            .into_iter()
-            .find(|target| target["name"] == cargo.game["default_run"])
-            .ok_or("the game must declare one binary or set default-run")?,
-    };
-    let live_web = dev && mode == Mode::Web;
-    let library = if live_web {
-        web::dev_entry::library(cargo, target)
-    } else {
-        None
-    };
-    let name = text(library.unwrap_or(target), "name")?;
-    let mut build = cargo.command(if mode == Mode::Web { "rustc" } else { "build" });
-    cargo.assets.apply(&mut build);
-    build.args([
-        "--locked",
-        "-p",
-        text(cargo.game, "name")?,
-        "--message-format=json",
-    ]);
-    build.env_remove("THRUM_DEV_WEB_LIBRARY");
-    let folder = if mode == Mode::Web { PAGE } else { "debug" };
-    let _turn = Turn::wait(&Path::new(text(cargo.metadata, "target_directory")?).join(folder))?;
-    let _package = if live_web {
-        let output = if library.is_some() {
-            package::Output::WebLibrary
-        } else {
-            package::Output::WebBinary
-        };
-        output.configure(cargo, edition.map(|edition| &edition.inputs), &mut build)?
-    } else {
-        None
-    };
-    let kind = if library.is_some() {
-        // The library and binary can have the same wasm file name. Keep
-        // their artifacts separate, including when a custom main is added.
-        build
-            .args(["--lib", "--crate-type=cdylib"])
-            .env("THRUM_DEV_WEB_LIBRARY", "1");
-        "cdylib"
-    } else {
-        build.args(["--bin", name]);
-        "bin"
-    };
-    // A program whose saves reach it reads its content from the game's folder.
-    let live = live_web || dev && edition.is_some() && mac_reload::is_whole(cargo);
-    if live {
-        crate::rules::warm::dev_inputs(
-            cargo,
-            &mut build,
-            edition.map(|edition| edition.inputs.game.as_str()),
-        );
-    } else if !dev {
-        build.env("THRUM_CHECKED_RULES_DIGEST", digest);
-    } else {
-        build.env_remove("THRUM_CHECKED_RULES_DIGEST");
-    }
-    let page = (mode == Mode::Web).then_some(PAGE);
-    if cargo.use_engine(&mut build, page, Stage::Making)?.is_none() {
-        if dev {
-            build.args(["--features", &source::dev_feature(cargo.game)?]);
-        }
-        if mode == Mode::Serve {
-            build.arg("--no-default-features");
-        }
-    }
-    if copy.is_some() {
-        // Nothing else tells the engine's crates, which are compiled here with the game's.
-        build.env("CARGO_ENCODED_RUSTFLAGS", crate::engine::PAGE_FLAG);
-    }
-    if mode == Mode::Web {
-        build.args(["--target", PAGE]);
-        build.args(["--", "-C", WEB_STACK, crate::engine::PAGE_FLAG]);
-        if dev {
-            // A page puts its stack back after a rule that failed, and counts the rounds of the game's
-            // loops (`web/loops.rs`).
-            build.args(["-C", "link-arg=--export=__stack_pointer"]);
-            build.args(["-C", &format!("link-arg=--export-if-defined={}", web::LOOK)]);
-        }
-        if library.is_some() && compact_web {
-            // This development bundle drops DWARF during binding. Skip
-            // generating it in the edited game and discard dependency
-            // DWARF at link time. Stripping symbols would also remove the
-            // target_features section wasm-bindgen uses to select its ABI.
-            build.args(["-C", "debuginfo=none", "-C", "strip=debuginfo", PARTS]);
-        }
-    }
-    if !live {
-        let content: BTreeMap<_, _> = catalog::files(&cargo.directory.join("assets/content"))?
-            .into_iter()
-            .filter(|path| path.extension().is_some_and(|ext| ext == "ron"))
-            .map(|path| -> Result<_> {
-                let relative = path
-                    .strip_prefix(cargo.directory)?
-                    .to_str()
-                    .ok_or("non-UTF-8 content path")?
-                    .replace(std::path::MAIN_SEPARATOR, "/");
-                Ok((relative, fs::read_to_string(path)?))
-            })
-            .collect::<Result<_>>()?;
-        build.env("THRUM_SDK_CONTENT_JSON", serde_json::to_string(&content)?);
-    }
-    let report = Reported::start();
-    let artifacts = messages(&mut build)?;
-    let sdk = source::resolved_thrum(cargo.metadata, cargo.game)?;
-    if !artifacts.iter().any(|artifact| {
-        artifact["reason"] == "compiler-artifact" && artifact["package_id"] == sdk["id"]
-    }) {
-        // A manifest or lockfile save may have raced Cargo's build.
-        // Never start an executable that did not build with the admitted SDK.
-        metadata::matched_locked(cargo.directory, cargo.legacy)?;
-        return Err(
-            "Cargo did not build the game with the checked SDK; save again to rebuild".into(),
-        );
-    }
-    let artifact = artifacts
-        .iter()
-        .find(|artifact| {
-            artifact["reason"] == "compiler-artifact"
-                && artifact["package_id"] == cargo.game["id"]
-                && artifact["target"]["name"] == name
-                && has_kind(&artifact["target"], kind)
-        })
-        .ok_or("Cargo did not emit the game executable")?;
-    let path = if mode == Mode::Web {
-        artifact["filenames"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .find(|path| Path::new(path).extension().is_some_and(|ext| ext == "wasm"))
-    } else {
-        artifact["executable"].as_str()
-    };
-    let made = path.ok_or("Cargo did not report the game executable's path")?;
-    let own = session.keep(Path::new(made))?;
-    Ok(Built {
-        program: own,
-        units: crate::rules::warm::units(&artifacts),
-        reported: if matches!(mode, Mode::Shot | Mode::Serve) {
-            report
-        } else {
-            report.cargo(cargo, &artifacts)?
-        },
-    })
 }
 
 #[cfg(test)]

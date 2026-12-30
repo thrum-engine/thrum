@@ -397,6 +397,6 @@ fn placed(thing: &Thing) -> Mat4 {
 }
 
 /// The shapes of one model.
-pub(super) fn study(parts: &[crate::mesh::Primitive]) -> Study {
-    solid::study("", &solid::Part::of(parts))
+pub(super) fn study(parts: &[crate::mesh::primitive::Primitive]) -> Study {
+    solid::study("", &crate::mesh::primitive::solid_parts(parts))
 }

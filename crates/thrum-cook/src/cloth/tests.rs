@@ -8,7 +8,6 @@ use thrum_asset::animation::{ClothLevel, ClothLimb, ClothRig};
 use thrum_test_support::Scratch;
 
 use super::{ClothFound, LIMBS, fabric};
-use crate::material::Model;
 
 /// The file of the third-person template's hero, which `person.py` writes: its JSON, and the bytes
 /// that it points into.
@@ -53,7 +52,7 @@ impl File {
         let path = scratch.join("person.glb");
         self.write(&path);
         let bytes = std::fs::read(&path).expect("what was written");
-        let model = Model::read(Path::new(""), &path, &bytes).expect("glTF");
+        let model = crate::material::import::read(Path::new(""), &path, &bytes).expect("glTF");
         assert_eq!(model.cloths, cloths);
         let found = crate::rig::found_cloths(&path, &model).expect("cooks");
         let rig = (!model.clips.is_empty()).then(|| crate::rig::cook(&path, &model));

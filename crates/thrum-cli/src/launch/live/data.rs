@@ -88,15 +88,7 @@ pub(super) fn promote(
     if waiting {
         reply = json!({"waiting_for_tab":true});
     }
-    Ok(Promotion {
-        reply,
-        check_ms,
-        handoff,
-        compile_ms: 0.,
-        checked_by: None,
-        units: Vec::new(),
-        direct: None,
-    })
+    Ok(Promotion::data(reply, check_ms, handoff))
 }
 
 #[cfg(test)]
@@ -129,7 +121,7 @@ mod tests {
             assert_eq!(expected.get("dust").is_some(), count.is_some());
             let mut receipt = Unconfirmed::default();
             let promotion = promote(folder, &plan, &bridge, &mut receipt, Target::Web(&page))?;
-            assert_eq!(promotion.reply["waiting_for_tab"], true);
+            assert!(promotion.waiting_for_tab());
             let held = crate::fs::read(bundle.join("effects.json")).ok();
             let restored = held
                 .as_deref()

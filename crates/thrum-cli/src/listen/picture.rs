@@ -2,7 +2,7 @@
 //! sound that says when it came through and when it was hidden.
 
 use image::{Rgb, RgbImage};
-use thrum_hearing::{Report, Sound, columns};
+use thrum_hearing::{RATE, Report, Sound, columns};
 
 use crate::view::sheet::{length, write};
 
@@ -224,7 +224,7 @@ pub(super) fn draw(name: &str, frames: &[[f32; 2]], report: &Report) -> RgbImage
     let mut page = Page {
         paper: RgbImage::from_pixel(WIDE, lines + rows + 58, PAPER),
         from: report.from,
-        seconds: super::seconds(frames),
+        seconds: seconds(frames),
     };
     let clips = report.limited.as_ref().filter(|own| own.over > 0.0);
     let clips = clips.map_or_else(String::new, |own| {
@@ -270,4 +270,9 @@ pub(super) fn draw(name: &str, frames: &[[f32; 2]], report: &Report) -> RgbImage
 
 fn ink(colour: [f32; 3]) -> Rgb<u8> {
     Rgb(colour.map(|own| u8::try_from(whole(own)).unwrap_or(255)))
+}
+
+/// How long a sound is, in words of the page's axis.
+fn seconds(frames: &[[f32; 2]]) -> f32 {
+    frames.len() as f32 / RATE as f32
 }

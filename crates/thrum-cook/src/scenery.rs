@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use thrum_scenery::{Level, Scenery, Solids};
 
-use crate::material::Model;
 use crate::solid::{self, Study};
-use crate::{CookError, document::guarded, level, mesh, sheet::sdk::model as listed};
+use crate::{CookError, document::guarded, level, mesh};
 
 /// What the rules are told of a game's models and levels.
 #[derive(Debug, Default)]
@@ -87,7 +86,7 @@ fn find(folder: &Path, files: &mut Vec<PathBuf>) -> Result<(), CookError> {
         let path = entry?.path();
         if path.is_dir() {
             find(&path, files)?;
-        } else if listed::is_model(&path) {
+        } else if crate::document::is_model(&path) {
             files.push(path);
         }
     }
@@ -124,14 +123,14 @@ pub(crate) fn one<'k>(
 ) -> Result<File, CookError> {
     let bytes = crate::fs::read(path)?;
     let own = path.strip_prefix(root).unwrap_or(path);
-    let name = level::stem(own);
+    let name = crate::document::stem(own);
     let name = name
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/");
-    let model = Model::read(root, own, &bytes)?;
-    let (document, buffers) = mesh::open(path)?;
+    let model = crate::material::import::read(root, own, &bytes)?;
+    let (document, buffers) = crate::document::load(path)?;
     if let Some(outline) = &model.level {
-        let studies = outline.studies(&document, &buffers, &model, known)?;
+        let studies = level::studies(outline, &document, &buffers, &model, known)?;
         let mut hasher = solid::printer();
         hasher.update(&level::VERSION.to_le_bytes());
         hasher.update(&bytes);
@@ -146,7 +145,7 @@ pub(crate) fn one<'k>(
             level: Some(level),
         });
     }
-    let parts = solid::Part::of(&mesh::everything(&document, &buffers, &model)?);
+    let parts = mesh::primitive::solid_parts(&mesh::everything(&document, &buffers, &model)?);
     let mut hasher = solid::printer();
     solid::print(&mut hasher, &parts);
     let source = solid::printed(&hasher);

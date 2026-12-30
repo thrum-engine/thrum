@@ -1,5 +1,6 @@
+use super::history::History;
 use super::*;
-use crate::mcp::tool_result;
+use crate::mcp::protocol::tool_result;
 
 #[test]
 fn interleave_controls_and_steps_without_shifting_the_read_or_picture() -> Result<()> {
@@ -73,9 +74,8 @@ fn refuse_bad_schedules_before_any_step_or_reload() {
 
 #[test]
 fn a_turn_keeps_its_events_when_the_session_buffer_is_already_full() -> Result<()> {
-    let table = crate::command_table::CommandTable::default_table()?;
     let environment = crate::ProcessEnvironment::default();
-    let mut session = Session::new(&table, std::path::Path::new("."), &environment);
+    let mut session = Session::new(std::path::Path::new("."), &environment);
     let event = |n: usize| json!({"event":"profile","tick":n});
     for n in 0..crate::mcp::MAX_EVENTS {
         session.remember(event(n));

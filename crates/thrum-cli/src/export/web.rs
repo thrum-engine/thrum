@@ -7,8 +7,8 @@ use std::{io::Write as _, path::Path};
 
 use serde_json::{Value, json};
 
-use super::{Plan, licences, store};
-use crate::{Result, args::ExportTarget, bind, engine::PAGE as TARGET, launch, rules::text};
+use super::{licences, plan::Plan, store};
+use crate::{Result, args::ExportTarget, bind, engine::PAGE as TARGET, launch::build, rules::text};
 
 const PAGE: &str = include_str!("../../support/export.html");
 
@@ -22,7 +22,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path, face: &Value) -> Result<Val
     let _turn = plan.turn(ExportTarget::Web)?;
     let wasm = plan.built(&mut build, "bin", Some("wasm"))?;
     bind::page(&wasm, folder, false)?;
-    let sound = launch::sound_module(cargo, plan.stage())?;
+    let sound = build::sound_module(cargo, plan.stage())?;
     if let Some(sound) = &sound {
         let target = folder.join("sound");
         fs::create_dir_all(&target)?;

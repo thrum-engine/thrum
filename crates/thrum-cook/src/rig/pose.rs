@@ -4,10 +4,57 @@ use glam::{Mat4, Quat, Vec3};
 use thrum_asset::ProductBytes;
 use thrum_asset::animation::{Clip, JointTransform, Skeleton, Skin, SkinnedProduct};
 
-use super::{Layout, Local, Rig, borrowed, pose_at, span, tracks_of, unit};
+use super::{
+    Rig, borrowed,
+    motion::{Layout, Local, pose_at, span, unit},
+    tracks_of,
+};
 use crate::CookError;
 use crate::material::Model;
-use crate::pose::{Moment, PosedJoint};
+use serde::Serialize;
+
+/// A moment of a clip, and what sampling the clip does to it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Moment {
+    /// The clip's name in a game.
+    pub clip: String,
+    /// Seconds into the clip.
+    pub time: f32,
+    /// How many seconds the clip lasts.
+    pub length: f32,
+    /// The same moment on the clock of the file, whose first key need not lie at zero.
+    pub time_in_file: f32,
+    /// The samples on both sides of the moment, from 0.
+    pub between: [usize; 2],
+    /// How far the moment lies from the first of them to the second, from 0 to 1.
+    pub along: f32,
+    /// How many samples the clip was cooked into, spread evenly over its length.
+    pub samples: usize,
+    /// How far sampling alone puts the farthest joint, in metres, from where the file's own keys
+    /// would put it if they were cooked at this very moment.
+    pub joints_off: f32,
+    /// The same for the farthest vertex.
+    pub vertices_off: f32,
+}
+
+/// A node that moves or bends something, where it is at the moment.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PosedJoint {
+    /// Its name in the file.
+    pub name: Option<String>,
+    /// Its index among the nodes of the file.
+    pub node: usize,
+    /// The joint that it hangs from, by its place in this list.
+    pub parent: Option<usize>,
+    /// Its place below its parent.
+    pub translation: [f32; 3],
+    /// Its turn below its parent, as a quaternion in XYZW order.
+    pub rotation: [f32; 4],
+    /// Its scale below its parent.
+    pub scale: [f32; 3],
+    /// From its own space to the model's, column after column.
+    pub matrix: [f32; 16],
+}
 
 /// A model's skin at a moment of a clip.
 pub(crate) struct Bent {
@@ -95,12 +142,9 @@ pub(crate) fn in_clip(
     // A joint keeps its scale positive in the skeleton. The file's own mirror goes back on here.
     let locals = layout.bones.iter().enumerate().map(|(index, bone)| {
         let above = worlds.get(bone.parent).copied().unwrap_or(Mat4::IDENTITY);
-        let (scale, turn, at) =
-            (above.inverse() * worlds[index + 1]).to_scale_rotation_translation();
-        Local(
-            at * layout.parity(bone.parent),
-            turn * bone.turn.inverse(),
-            scale * bone.signs,
+        bone.in_file(
+            above.inverse() * worlds[index + 1],
+            layout.parity(bone.parent),
         )
     });
     let as_in_file: Vec<Mat4> = layout

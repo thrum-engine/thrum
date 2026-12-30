@@ -3,7 +3,7 @@ use std::io::Cursor;
 use lewton::{inside_ogg::OggStreamReader, samples::InterleavedSamples};
 use ogg::PacketReader;
 
-use super::{Source, checked_channels};
+use super::pcm::{Source, checked_channels};
 
 pub(super) fn read(bytes: &[u8]) -> Result<Source, String> {
     let frames = complete_stream(bytes)?;

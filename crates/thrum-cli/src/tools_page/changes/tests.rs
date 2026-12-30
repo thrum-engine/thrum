@@ -7,7 +7,7 @@ use thrum_test_support::{Scratch, wait::until};
 
 use crate::{
     fs,
-    tools_page::{Bridge, Browser, Server},
+    tools_page::{Bridge, Server},
 };
 
 const RULES: &str = "#[derive(Settings)]
@@ -34,7 +34,12 @@ impl Table {
         let root = Scratch::new("changes");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/rules.rs"), RULES).unwrap();
-        let server = Server::start(root.path(), true, &Browser::default()).unwrap();
+        let server = Server::start(
+            root.path(),
+            true,
+            &crate::ProcessEnvironment::default().browser,
+        )
+        .unwrap();
         let values = [("feel.jump", 8.0), ("feel.speed", 3.0), ("lumens", 800.0)];
         let values = values
             .map(|(key, value)| (key.to_owned(), json!(value)))

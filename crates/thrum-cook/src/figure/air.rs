@@ -9,8 +9,14 @@ use std::cmp::Ordering;
 use glam::Vec3;
 use thrum_asset::animation::JointTransform;
 
-use super::{Use, Used, globals, raise, step, step::Points, step::Way};
-use crate::locomotion::{Skeleton, SourceActivity};
+use super::{
+    motion::{Used, raise},
+    names::Use,
+    step,
+    step::Points,
+    step::Way,
+};
+use crate::locomotion::{Skeleton, SourceActivity, globals};
 
 /// Feet this near the floor touch it, as a share of the leg's length.
 const TOUCH: f32 = 0.05;

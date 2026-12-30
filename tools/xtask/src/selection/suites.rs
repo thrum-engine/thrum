@@ -294,6 +294,8 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
                 "crates/thrum-cli/support/tools.js",
                 "crates/thrum-cli/src/tools_page.rs",
                 "crates/thrum-cli/src/tools_page/broker.rs",
+                "crates/thrum-cli/src/tools_page/bridge.rs",
+                "crates/thrum-cli/src/tools_page/http.rs",
                 "crates/thrum-cli/src/tools_page/polls.rs",
             ],
             packages: &[],

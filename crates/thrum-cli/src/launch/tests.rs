@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 #[test]
 fn an_example_of_the_repository_reloads_its_saves() {
-    use super::{Cargo, GameCommand, Mode, development, editor, mac_reload, startup_jobs};
+    use super::{Cargo, GameCommand, Mode, build, development, editor, startup_jobs};
     use serde_json::json;
 
     let scratch = thrum_test_support::Scratch::new("example-reload");
@@ -34,7 +34,7 @@ fn an_example_of_the_repository_reloads_its_saves() {
         mode,
         ..GameCommand::default()
     };
-    assert!(mac_reload::is_whole(&example));
+    assert!(build::is_whole(&example));
     for mode in [Mode::Mac, Mode::Offscreen, Mode::Web] {
         let command = command(mode);
         assert!(development(&example, &command) && editor(&example, &command));
@@ -47,7 +47,10 @@ fn an_example_of_the_repository_reloads_its_saves() {
 /// Agents play at the same time as each other and as the player.
 #[test]
 fn an_agents_game_has_slots_of_its_own_unless_it_names_some() {
-    use super::{GameCommand, Mode, SLOTS, Session, slots_of};
+    use super::{
+        GameCommand, Mode, Session,
+        live::open::{SLOTS, slots_of},
+    };
     use serde_json::json;
 
     let scratch = thrum_test_support::Scratch::new("own-slots");

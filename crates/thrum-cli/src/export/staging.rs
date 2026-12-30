@@ -1,10 +1,28 @@
 //! Use the same sibling installation as a scene release. An export also
 //! names a game and target. Remember the products the maker started with.
-use super::RECORD;
 use crate::{Result, fs};
 use fs::output::{self, Products};
 use serde_json::{Value, json};
 use std::path::Path;
+
+/// The record each export leaves beside what it made, which also marks the folder as one that a
+/// later export of the same game may replace.
+const RECORD: &str = ".thrum-export.json";
+
+/// Only the local command result can mention the previous export path.
+/// The portable record was written before publication.
+pub(super) fn note_cleanup(record: &mut Value, why: &std::io::Error) {
+    advise(
+        record,
+        &format!("The new export is installed. Cleanup of the previous export failed. {why}"),
+    );
+}
+
+fn advise(record: &mut Value, message: &str) {
+    let advice = record["advice"].as_str().unwrap_or_default();
+    let separator = if advice.is_empty() { "" } else { "\n" };
+    record["advice"] = Value::String(format!("{advice}{separator}{message}"));
+}
 
 pub(super) struct Staging<'a> {
     stage: output::Staging<'a>,
@@ -85,7 +103,7 @@ impl Installed {
         if self.retain
             && let Some(path) = self.displaced.previous()
         {
-            super::advise(
+            advise(
                 record,
                 &format!(
                     "The previous export includes unverified files. It is intact at {}.",
@@ -93,7 +111,7 @@ impl Installed {
                 ),
             );
         } else if let Some(why) = self.displaced.remove_previous() {
-            super::note_cleanup(record, &why);
+            note_cleanup(record, &why);
         }
     }
 }

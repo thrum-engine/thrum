@@ -34,7 +34,11 @@ use crate::{
 
 use serde_json::Value;
 
-use super::{PARTS, Session, changes::Edition};
+use super::{
+    build::{PARTS, game_binary, is_whole},
+    changes::Edition,
+};
+use crate::own::Session;
 
 pub(super) struct MacParts {
     /// The program to start.
@@ -44,7 +48,7 @@ pub(super) struct MacParts {
     /// The game library the host loads. None is a whole program, which holds its game.
     pub(super) game_dylib: Option<PathBuf>,
     pub(super) units: Vec<String>,
-    pub(super) reported: direct::Reported,
+    pub(super) reported: direct::reported::Reported,
     /// How long the compiler and the linker took, when they ran directly rather than through
     /// Cargo.
     pub(super) direct: Option<[f64; 2]>,
@@ -59,7 +63,7 @@ struct Engine {
     linker: Linker,
     /// The command Cargo gave the compiler for the game library.
     game: direct::Kept,
-    reported: direct::Reported,
+    reported: direct::reported::Reported,
 }
 
 static ENGINE: direct::Memory<Engine> = direct::Memory::new();
@@ -93,17 +97,12 @@ pub(super) fn supported(cargo: &Cargo<'_>) -> bool {
     cfg!(target_os = "macos") && (targets.any(library) || is_whole(cargo))
 }
 
-/// Whether the engine compiles with the game, as with the repository's own examples.
-pub(super) fn is_whole(cargo: &Cargo<'_>) -> bool {
-    cargo.engine_source().is_ok_and(|engine| engine.is_none())
-}
-
 /// One of the repository's own examples as one program, under a name of its own for each save.
 fn whole(cargo: &Cargo<'_>, session: &Session, edition: &Edition) -> Result<MacParts> {
-    let built = super::game_binary(
+    let built = game_binary(
         cargo,
         "",
-        super::Mode::Mac,
+        crate::args::Mode::Mac,
         true,
         false,
         Some(edition),
@@ -203,8 +202,8 @@ fn library_build(cargo: &Cargo<'_>, edition: &Edition) -> Result<LibraryBuild> {
     cargo.use_engine(&mut build, None, Stage::Making)?;
     direct::capture(cargo, &mut build, &target_dir)?;
     let package =
-        super::package::Output::Mac.configure(cargo, Some(&edition.inputs), &mut build)?;
-    crate::rules::warm::dev_inputs(cargo, &mut build, Some(&edition.inputs.game));
+        crate::rules::package::Output::Mac.configure(cargo, Some(&edition.inputs), &mut build)?;
+    crate::rules::package::dev_inputs(cargo, &mut build, Some(&edition.inputs.game));
     Ok(LibraryBuild {
         command: build,
         target_dir,
@@ -230,7 +229,7 @@ fn compile(
     } = library_build(cargo, edition)?;
     // The toolchain query is independent of game compilation. Refresh it on
     // every save, outside the serial path to a loaded library.
-    let report = direct::Reported::start();
+    let report = direct::reported::Reported::start();
     let (artifacts, linker) = std::thread::scope(|scope| -> Result<_> {
         let linker = scope.spawn(|| Linker::of(cargo, set).map_err(|why| why.to_string()));
         let artifacts = messages_or(&mut build, |messages, text| refusal(cargo, messages, text));
@@ -348,7 +347,7 @@ impl Engine {
             .game
             .command(&output, &["-Cdebuginfo=0".as_ref(), PARTS.as_ref()]);
         cargo.assets.apply(&mut compile);
-        crate::rules::warm::dev_inputs(cargo, &mut compile, Some(&edition.inputs.game));
+        crate::rules::package::dev_inputs(cargo, &mut compile, Some(&edition.inputs.game));
         let started = Instant::now();
         let mut entry_compiler = None;
         let alone = self.linker.alone().is_some();

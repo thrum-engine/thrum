@@ -3,12 +3,11 @@
 
 use std::sync::LazyLock;
 
-mod lookup;
-mod search;
+pub(crate) mod answer;
+pub(crate) mod lookup;
+pub(crate) mod search;
 pub(crate) mod words;
 
-pub(crate) use lookup::{Answer, find};
-pub(crate) use search::{Hit, search};
 pub(crate) use words::Search;
 
 include!(concat!(env!("OUT_DIR"), "/book.rs"));

@@ -599,7 +599,7 @@ impl Broker {
             _ => {}
         }
         let Some(id) = message["id"].as_u64() else {
-            self.keep |= super::keep::asks(&message);
+            self.keep |= message["event"] == "keep_moment";
             return;
         };
         let Some(route) = self.routes.get(&id) else {

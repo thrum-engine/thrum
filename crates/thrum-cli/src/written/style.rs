@@ -2,7 +2,67 @@
 
 use serde_json::Value;
 
-use super::{Form, Whole, number_of};
+#[derive(Clone, Debug)]
+pub(super) enum Form {
+    Number {
+        whole: Whole,
+    },
+    /// One that a new call is given, whole or not.
+    Fresh,
+    Flag,
+    /// A variant of an enum, by its name and the words that a player reads.
+    Named {
+        path: String,
+        choices: Vec<[String; 2]>,
+    },
+    /// One channel of `0xf0cf9a`.
+    Hex {
+        channel: usize,
+    },
+    /// One channel as a screen has it, such as those of `Color::srgb`.
+    Curved,
+    /// A colour that has a name, which another one takes the place of.
+    Colour {
+        channel: usize,
+        light: [f64; 3],
+    },
+}
+
+/// What may stand where a number is written without a point.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Whole {
+    /// Any number, because the call that takes it converts it.
+    Any,
+    /// A whole one that this type holds.
+    Of(String),
+}
+
+impl Whole {
+    /// One of the type that the game holds it in, so whatever the game took fits.
+    pub(super) const ITS_OWN: Self = Self::Of(String::new());
+
+    /// One of a type that the source does not name there.
+    pub(super) fn unknown() -> Self {
+        Self::Of("_".into())
+    }
+}
+
+/// The shortest words for a number, as a person would write it.
+pub(super) fn number_of(value: f64) -> String {
+    if value.fract() == 0.0 && value != 0.0 {
+        return format!("{value:.0}");
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a game's numbers fit an f32"
+    )]
+    let short = value as f32;
+    if short == 0.0 {
+        "0".into()
+    } else {
+        short.to_string()
+    }
+}
 
 const SUFFIXES: [&str; 14] = [
     "f32", "f64", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",

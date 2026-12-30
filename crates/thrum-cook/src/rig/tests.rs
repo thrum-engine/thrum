@@ -19,7 +19,7 @@ const STILL: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 fn read(path: &Path) -> Model {
     let bytes = std::fs::read(path).expect("model");
-    Model::read(Path::new(""), path, &bytes).expect("glTF")
+    crate::material::import::read(Path::new(""), path, &bytes).expect("glTF")
 }
 
 fn write(writer: &ModelWriter, root: &Scratch) -> (std::path::PathBuf, Model) {

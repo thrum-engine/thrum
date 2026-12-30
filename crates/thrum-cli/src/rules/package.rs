@@ -2,8 +2,8 @@
 //! A separate local rules package does not contain that declaration. Give
 //! those builds their own Cargo output and invalidate just the package on a
 //! new source revision, including a copy with the original modification time.
-use super::{Cargo, Result, text};
 use crate::fs::{self, Run as _};
+use crate::{Result, engine::Cargo, metadata::text};
 use std::{
     fs::File,
     io::{ErrorKind, Read, Seek, Write},
@@ -114,4 +114,16 @@ pub(super) fn refresh(cargo: &Cargo<'_>, target: &Path, key: [u8; 32], wasm: boo
         marker.write_all(&key)?;
     }
     Ok(marker)
+}
+
+/// The same live program identity feeds its probe, native library and browser.
+pub(crate) fn dev_inputs(cargo: &Cargo<'_>, build: &mut Command, code: Option<&str>) {
+    build
+        .env_remove("THRUM_CHECKED_RULES_DIGEST")
+        .env_remove("THRUM_SDK_CONTENT_JSON")
+        .env_remove("THRUM_DEV_GAME_CODE")
+        .env("THRUM_DEV_GAME_ENTRY", cargo.directory);
+    if let Some(key) = code {
+        build.env("THRUM_DEV_GAME_CODE", key);
+    }
 }

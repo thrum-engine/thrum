@@ -19,8 +19,8 @@ use thrum_link::pulse::{self, Busy, GAME, Kind, Pulse};
 
 use crate::{
     Result,
+    engine::Cargo,
     fs::{self, Run as _},
-    rules::Cargo,
 };
 
 const LOOK: Duration = Duration::from_millis(5);
@@ -66,7 +66,7 @@ pub(crate) fn run(command: &mut Command, cargo: &Cargo<'_>, folder: &Path) -> Re
     let check = check.unwrap_or_default().to_owned();
     let slow = || SLOW.lock().unwrap_or_else(PoisonError::into_inner);
     let saved = if cargo.agent {
-        crate::launch::saved_files(cargo)?
+        crate::launch::changes::saved_files(cargo)?
     } else {
         0
     };

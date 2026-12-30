@@ -67,6 +67,18 @@ fn assert_every_step(selection: &CheckSelection) {
 }
 
 #[test]
+fn check_follows_a_poll_through_the_tools_page_and_its_http_reply() {
+    let reader = "test_tools_poll.mjs";
+    let bridge = "crates/thrum-cli/src/tools_page/bridge.rs";
+    let http = "crates/thrum-cli/src/tools_page/http.rs";
+    let other = "crates/thrum-cli/src/tools_page/voice.rs";
+    for paths in [&[bridge][..], &[http], &[bridge, http], &[other, http]] {
+        assert!(chosen(paths).suites.includes(reader), "{paths:?}");
+    }
+    assert!(!chosen(&[other]).suites.includes(reader));
+}
+
+#[test]
 fn check_runs_the_independent_page_contract_even_when_the_recipe_and_engine_agree() {
     let recipe = "crates/thrum-cli/tests/fixtures/page-features.tsv";
     let engine = "crates/thrum-engine/engine.rs";

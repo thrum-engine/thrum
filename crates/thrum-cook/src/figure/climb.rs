@@ -4,8 +4,13 @@
 use glam::{Quat, Vec3};
 use thrum_asset::animation::JointTransform;
 
-use super::{Motion, Step, Use, Used, globals, parts::arms};
-use crate::locomotion::Skeleton;
+use super::{
+    motion::{Motion, Used},
+    names::Use,
+    parts::arms,
+    step::Step,
+};
+use crate::locomotion::{Skeleton, globals};
 
 /// Its name says nothing else and holds no poses: they are written here.
 static CLIP: Motion<'static> = Motion {

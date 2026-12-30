@@ -1,7 +1,9 @@
 //! Loopback tools page and routing between browser clients and the launched game.
 
+mod bridge;
 mod broker;
 mod changes;
+mod http;
 mod keep;
 mod polls;
 mod voice;
@@ -10,29 +12,28 @@ use keep::Keeper;
 
 use crate::fs::{self, Run as _};
 use std::{
-    ffi::OsString,
     io::{self, BufRead as _, BufReader, Read as _, Write as _},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-use serde_json::{Value, json};
-use thrum_link::pulse::Busy;
 
 use crate::{
     Result,
     dev_link::{Client, Listener},
-    mcp::Stage,
     refusal::Refusal,
+    review::stage::Stage,
 };
-use broker::Broker;
+pub(crate) use bridge::Bridge;
+use bridge::as_lines;
+use http::{reply, reply_bytes};
+use polls::TICK;
 
 const PAGE: &str = include_str!("../support/tools.html");
 const SCRIPT: &str = include_str!("../support/tools.js");
@@ -40,305 +41,10 @@ const POLL: &str = include_str!("../support/tools_poll.mjs");
 const TIME: &str = include_str!("../support/time.js");
 const CHANGES: &str = include_str!("../support/changes.js");
 const STYLE: &str = include_str!("../support/tools.css");
-const TICK: Duration = Duration::from_millis(12);
-/// The longest wait for a page whose rule hangs. It stops the rule after five seconds.
-const STOPPED: Duration = Duration::from_secs(10);
 const MARKER: &str = "target/.thrum-tools";
 const HEALTH: &str = "Thrum tools ready";
 
-/// The owner's opener is interactive. An unattended run has a URL-only route
-/// unless its caller explicitly provides an owned browser driver.
-#[derive(Clone, Default)]
-pub(super) struct Browser {
-    pub(super) program: Option<OsString>,
-    pub(super) unattended: bool,
-    /// Whether it is for an agent's own game, which is not the one that this folder's commands mean
-    /// while a person plays there.
-    pub(super) beside: bool,
-    /// What the tool was started with, for the games that its page starts.
-    pub(super) vars: Arc<[(OsString, OsString)]>,
-}
-
-impl Browser {
-    /// For a game that an agent started: nothing opens by itself, and the games that its page
-    /// starts are built as this one was.
-    pub(super) fn for_agent(&self) -> Self {
-        Self {
-            program: None,
-            unattended: true,
-            beside: true,
-            vars: Arc::clone(&self.vars),
-        }
-    }
-}
-
-#[derive(Clone, Default)]
-pub(super) struct Bridge(Arc<Mutex<Broker>>, Arc<Condvar>);
-
-impl Bridge {
-    pub(super) fn game_page(&self, url: String) {
-        self.0.lock().expect("tools broker").game_page = Some(url);
-    }
-}
-
-impl Bridge {
-    pub(crate) fn watching(&self) {
-        self.0.lock().expect("tools broker").watch = Some(std::collections::BTreeMap::new());
-    }
-
-    // A reader arriving just after the scan needn't wait for another
-    // periodic wake. The watcher still observes both snapshots itself.
-    pub(crate) fn wait_for_scan(&self, period: Duration) {
-        let broker = self.0.lock().expect("tools broker");
-        drop(
-            self.1
-                .wait_timeout_while(broker, period, |broker| {
-                    broker
-                        .watch
-                        .as_ref()
-                        .is_none_or(std::collections::BTreeMap::is_empty)
-                })
-                .expect("tools broker"),
-        );
-    }
-
-    pub(crate) fn waiters(&self) -> std::collections::BTreeMap<String, u64> {
-        self.0
-            .lock()
-            .expect("tools broker")
-            .watch
-            .clone()
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn publish(&self, waiting: std::collections::BTreeMap<String, u64>, result: &Value) {
-        let mut broker = self.0.lock().expect("tools broker");
-        for (client, id) in waiting {
-            broker.receipt(&client, id, result);
-        }
-        self.1.notify_all();
-        // Leave the broker free for inputs, pictures and the final rewind.
-        // A stopped client costs at most one lease after its last poll.
-        while let Some(left) = broker.observation_remaining() {
-            broker = self.1.wait_timeout(broker, left).expect("tools broker").0;
-        }
-    }
-
-    /// Whether somebody watches the game's program, and says with [`Bridge::failed`] what ended it.
-    pub(super) fn watch_program(&self, watched: bool) {
-        self.0.lock().expect("tools broker").watched = watched;
-    }
-
-    /// The game's program closed its link.
-    fn lose(&self) {
-        self.0.lock().expect("tools broker").lose();
-        self.1.notify_all();
-    }
-
-    pub(super) fn give_up(&self) {
-        if self.0.lock().expect("tools broker").give_up() {
-            self.1.notify_all();
-        }
-    }
-
-    pub(super) fn reset(&self) {
-        self.0.lock().expect("tools broker").disconnect();
-        self.1.notify_all();
-    }
-
-    /// A step, read and picture can complete separately. Sleep until a reply
-    /// arrives instead of adding a polling interval to each round trip.
-    pub(super) fn wait_for_reply(&self, client: &str, remaining: Duration) {
-        let broker = self.0.lock().expect("tools broker");
-        drop(
-            self.1
-                .wait_timeout_while(
-                    broker,
-                    remaining.min(Duration::from_millis(100)),
-                    |broker| broker.waiting(client),
-                )
-                .expect("tools broker"),
-        );
-    }
-
-    /// Whether what somebody keeps goes into the files that the game was made from. A copy of them is
-    /// thrown away.
-    pub(super) fn writes_source(&self, writes: bool) {
-        if !writes {
-            self.0.lock().expect("tools broker").changes.game = None;
-        }
-    }
-
-    /// Say in the terminal which changes go with the game, since nobody kept them.
-    pub(super) fn tell_what_is_left(&self) {
-        let left = self.0.lock().expect("tools broker").changes.left();
-        if !left.is_empty() {
-            let left = left.join("\n  ");
-            let _told = writeln!(
-                io::stderr().lock(),
-                "changed by hand, and not in your source:\n  {left}"
-            );
-        }
-    }
-
-    /// The source goes to the compiler, or what went there runs now. An entity says which line made it
-    /// by the code that ran then.
-    pub(super) fn source_built(&self, runs: bool) {
-        let mut broker = self.0.lock().expect("tools broker");
-        let errand = if runs {
-            changes::Errand::Running
-        } else {
-            changes::Errand::Building
-        };
-        broker.changes.errands.push_back(errand);
-        drop(broker);
-        self.1.notify_all();
-    }
-
-    pub(super) fn ready(&self) -> bool {
-        self.0.lock().expect("tools broker").ready()
-    }
-
-    /// Whether a page is there to take a new build. One whose rule hangs comes back when that rule is
-    /// stopped, so this waits for it: a page that is replaced meanwhile would lose its world.
-    pub(super) fn page_ready(&self) -> bool {
-        let start = Instant::now();
-        while self.hanging().is_some() && start.elapsed() < STOPPED {
-            thread::sleep(Duration::from_millis(12));
-        }
-        self.ready()
-    }
-
-    /// Show in the terminal what the game says, besides keeping it for the tools.
-    pub(super) fn show_said(&self) {
-        self.0.lock().expect("tools broker").voice.shows = true;
-    }
-
-    /// Hear a line that the game's program wrote, to its standard output or its standard error.
-    pub(super) fn hear(&self, line: &str, output: bool) {
-        self.0
-            .lock()
-            .expect("tools broker")
-            .voice
-            .line(line, output);
-    }
-
-    /// Tell the maker something, here and for whoever asks later.
-    pub(super) fn notice(&self, notice: String) {
-        self.0.lock().expect("tools broker").voice.notice(notice);
-    }
-
-    /// Once in a while, show what the game said last, although it says nothing more.
-    pub(super) fn show_waiting(&self) {
-        self.0.lock().expect("tools broker").voice.show_waiting();
-    }
-
-    /// The game answers nothing because of this rule since then, or it answers again.
-    pub(super) fn hangs(&self, hang: Option<(Busy, Instant)>) {
-        self.0.lock().expect("tools broker").hangs(hang);
-        self.1.notify_all();
-    }
-
-    /// The rule that hangs now, in the fields of every answer about it.
-    pub(super) fn hanging(&self) -> Option<Value> {
-        self.0.lock().expect("tools broker").hanging()
-    }
-
-    /// The game's program ended because of this fault. Tell it to everybody.
-    pub(super) fn failed(&self, fault: &Value) {
-        let mut broker = self.0.lock().expect("tools broker");
-        broker.fail(fault);
-        broker.fault(&json!({"event": "fault", "result": fault}));
-        self.1.notify_all();
-    }
-
-    /// A page says, while a rule in it runs on, which one it is.
-    pub(super) fn told(&self, line: &[u8]) {
-        let Ok(told) = serde_json::from_slice::<Value>(line) else {
-            return;
-        };
-        if let Some(busy) = Busy::told(&told["result"]["fault"]) {
-            let taking = Duration::from_secs(1);
-            if self.hanging().is_none() {
-                let _shown = writeln!(io::stderr().lock(), "{}", busy.hangs(taking));
-            }
-            self.hangs(
-                Instant::now()
-                    .checked_sub(taking)
-                    .map(|since| (busy, since)),
-            );
-        }
-    }
-
-    pub(super) fn poll(&self, input: &Value) -> Option<std::collections::VecDeque<Value>> {
-        let mut broker = self.0.lock().expect("tools broker");
-        broker.expire_game();
-        let events = broker.poll(input, true);
-        if broker.has_outgoing() {
-            self.1.notify_all();
-        }
-        events
-    }
-
-    pub(super) fn reload_request(&self, mut request: Value, timeout: Duration) -> Result<Value> {
-        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        request["id"] = json!(id);
-        let name = request["request"].as_str().unwrap_or("reload");
-        let initial = self.poll(&json!({
-            "client": "reload",
-            "requests": [request],
-        }));
-        if let Some(events) = initial
-            && let Some(reply) = events.into_iter().find(|event| event["id"] == id)
-        {
-            return Ok(reply);
-        }
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            self.wait_for_reply("reload", deadline.saturating_duration_since(Instant::now()));
-            if let Some(events) = self.poll(&json!({
-                "client": "reload",
-                "requests": [],
-            })) {
-                for event in events {
-                    if event["id"] == id {
-                        return Ok(event);
-                    }
-                    if event["event"] == "disconnected" {
-                        return Err(
-                            format!("the game disconnected before confirming {name}").into()
-                        );
-                    }
-                }
-            }
-        }
-        Err(format!("timed out waiting for the running game to confirm {name}. The active revision is unconfirmed. Check status and the submitted picture before continuing.").into())
-    }
-
-    /// The first exchange of a page that has just started, after the page before it was reloaded.
-    pub(super) fn joined(&self) {
-        self.0.lock().expect("tools broker").joined();
-        self.1.notify_all();
-    }
-
-    pub(super) fn exchange(&self, input: &[u8]) -> String {
-        let mut broker = self.0.lock().expect("tools broker");
-        broker.expire_game();
-        broker.heard();
-        // A page that exchanges has a rule that came back, or was stopped.
-        broker.hangs(None);
-        for message in input.split(|byte| *byte == b'\n') {
-            if let Ok(value) = serde_json::from_slice(message) {
-                broker.deliver(value);
-            }
-        }
-        if !input.is_empty() {
-            self.1.notify_all();
-        }
-        as_lines(broker.outgoing())
-    }
-}
+pub(crate) use crate::process::Browser;
 
 pub(super) struct Server {
     pub(super) address: String,
@@ -407,7 +113,7 @@ impl Server {
             .push(thread::Builder::new().name("tools HTTP".into()).spawn({
                 let bridge = server.bridge.clone();
                 let stop = Arc::clone(&server.stop);
-                let stage = Stage::new(game, &browser.vars);
+                let stage = Stage::default();
                 let keeper = Keeper::new(game, &server.address, browser);
                 move || serve(&http, &local, &bridge, &stop, stage, &keeper)
             })?);
@@ -417,7 +123,7 @@ impl Server {
                 let Bridge(broker, told) = server.bridge.clone();
                 let stop = Arc::clone(&server.stop);
                 move || {
-                    changes::keep_on(&broker, &told, &stop);
+                    changes::keeper::keep_on(&broker, &told, &stop);
                     Ok(())
                 }
             })?);
@@ -629,14 +335,6 @@ fn read_game(
     Ok(())
 }
 
-fn as_lines(lines: impl IntoIterator<Item = String>) -> String {
-    lines.into_iter().fold(String::new(), |mut output, line| {
-        output.push_str(&line);
-        output.push('\n');
-        output
-    })
-}
-
 fn serve(
     http: &TcpListener,
     local: &crate::loopback::Loopback,
@@ -733,7 +431,9 @@ fn respond(
     if (&*method, &*path) == ("POST", "/review/beside") && length <= 1024 {
         let mut payload = vec![0; length];
         reader.read_exact(&mut payload)?;
-        stage.ask(serde_json::from_slice(&payload)?);
+        stage.ask(serde_json::from_slice(&payload)?, |turns| {
+            keeper.play(turns)
+        });
         return reply(&mut socket, "200 OK", "application/json", "{}");
     }
     if (&*method, &*path) == ("POST", "/review/keep") && length <= 1024 {
@@ -745,7 +445,7 @@ fn respond(
     if method == "GET"
         && let Some((mime, body)) = stage
             .get(&path)
-            .or_else(|| crate::review::page::get(stage.game(), &path))
+            .or_else(|| crate::review::page::get(keeper.game(), &path))
     {
         return reply_bytes(&mut socket, "200 OK", mime, &body);
     }
@@ -763,22 +463,12 @@ fn respond(
     reply(&mut socket, "200 OK", mime, body)
 }
 
-fn reply(socket: &mut TcpStream, status: &str, mime: &str, body: &str) -> io::Result<()> {
-    reply_bytes(socket, status, mime, body.as_bytes())
-}
-
-fn reply_bytes(socket: &mut TcpStream, status: &str, mime: &str, body: &[u8]) -> io::Result<()> {
-    write!(
-        socket,
-        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Type: {mime}\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    )?;
-    socket.write_all(body)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ProcessEnvironment;
+    use serde_json::{Value, json};
+    use std::time::Instant;
 
     impl Bridge {
         /// Whether a tool outside this program has asked anything since then.
@@ -807,14 +497,14 @@ mod tests {
 
     #[test]
     fn the_page_of_an_agents_game_builds_with_what_the_tool_was_started_with() {
-        let owner = Browser {
-            program: Some("a browser".into()),
-            unattended: false,
-            beside: false,
-            vars: [("PATH".into(), "/usr/bin".into())].into(),
-        };
-        let agent = owner.for_agent();
-        assert_eq!(agent.vars, owner.vars);
+        let owner = ProcessEnvironment::from_vars([
+            ("THRUM_BROWSER".into(), "a browser".into()),
+            ("PATH".into(), "/usr/bin".into()),
+        ]);
+        let agent = owner.browser.for_agent();
+        let (_, nested) = agent.review();
+        assert_eq!(nested.path, owner.path);
+        assert_eq!(nested.browser.program, owner.browser.program);
         assert!(agent.unattended && agent.program.is_none());
     }
 
@@ -822,7 +512,7 @@ mod tests {
     #[test]
     fn an_agents_game_leaves_the_marker_to_the_game_a_person_plays() {
         let game = std::env::temp_dir().join(format!("thrum-marker-{}", std::process::id()));
-        let person = Browser::default();
+        let person = ProcessEnvironment::default().browser;
         let start = |browser: &Browser| Server::start(&game, false, browser).unwrap();
         let meant = || marked(&game.join(MARKER)).map(|(socket, _)| format!("http://{socket}"));
         fs::create_dir_all(&game).unwrap();
@@ -852,8 +542,15 @@ mod tests {
         assert_eq!(bridge.exchange(&[]), "");
         thread::scope(|scope| {
             let mut game = BufReader::new(stream);
-            let worker = scope
-                .spawn(|| native_session(&mut client, &bridge, "", &stop, &Browser::default()));
+            let worker = scope.spawn(|| {
+                native_session(
+                    &mut client,
+                    &bridge,
+                    "",
+                    &stop,
+                    &ProcessEnvironment::default().browser,
+                )
+            });
             let poll = |requests: Value| {
                 bridge
                     .poll(&json!({"client":"mcp", "requests":requests}))

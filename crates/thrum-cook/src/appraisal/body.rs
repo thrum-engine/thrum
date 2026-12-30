@@ -5,7 +5,11 @@ use thrum_asset::animation::JointTransform;
 
 use super::{BodyPart, Facing, Plays, Seen, axis};
 use crate::{
-    figure::{above, named, report::row, words},
+    figure::{
+        joints::{above, named},
+        report::row,
+        words,
+    },
     locomotion::{Skeleton, at_rest, globals},
     rig::Posed,
 };

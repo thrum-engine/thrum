@@ -2,7 +2,7 @@ use std::io::Read;
 
 use hound::{SampleFormat, WavReader};
 
-use super::{Source, checked_channels};
+use super::pcm::{Source, checked_channels};
 
 pub(super) fn read(bytes: &[u8]) -> Result<Source, String> {
     let (header, mut chunks) = bytes

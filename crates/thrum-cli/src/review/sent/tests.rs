@@ -8,7 +8,7 @@ use thrum_test_support::Scratch;
 use super::{pack, unpack};
 use crate::{
     edition, fs,
-    mcp::retain::{Kept, RetainedContext, TurnStart, keep},
+    mcp::experiment::retain::{Kept, RetainedContext, TurnStart, keep},
 };
 
 #[derive(Resource, Default)]

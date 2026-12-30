@@ -10,14 +10,17 @@
 //! holds for an image nobody can read too: the cooker settles which maps exist before it writes
 //! the geometry that names them.
 
+use crate::document::beside;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use thrum_asset::{AlphaMode, ContentHash, ModelMaterial, ModelMaterials, Sampling, Wrap};
 
 use crate::CookError;
 use crate::texture::{self, TextureMips};
+
+pub(crate) mod import;
 
 /// Version of the recipes that turn an image into a map: the BLAKE3 digest of the pinned products
 /// `cooker_identity_golden_model_maps` cooks.
@@ -303,9 +306,9 @@ pub(crate) struct Model {
     /// What the file asks for that Thrum leaves out or draws another way, one sentence each.
     pub(crate) notes: Vec<String>,
     /// What it can play, in file order.
-    pub(crate) clips: Vec<crate::rig::ClipName>,
+    pub(crate) clips: Vec<crate::rig::motion::ClipName>,
     /// Those of `notes` that say why something of its clips is left out.
-    pub(crate) clip_notes: Vec<crate::rig::ClipNote>,
+    pub(crate) clip_notes: Vec<crate::rig::motion::ClipNote>,
     /// What its `.figure.ron` says, when it has one.
     pub(crate) figure: Option<crate::figure::file::FigureFile>,
     /// The files that it borrows clips from.
@@ -313,7 +316,7 @@ pub(crate) struct Model {
     /// The names of its meshes that are cloth, each once.
     pub(crate) cloths: Vec<String>,
     /// What stands where, for a file that is a level.
-    pub(crate) level: Option<std::sync::Arc<crate::level::Outline>>,
+    pub(crate) level: Option<std::sync::Arc<crate::level::outline::Outline>>,
     /// Names of maps left out because an image is missing or cannot be read.
     left_out: Vec<String>,
     materials: Vec<ModelMaterial>,
@@ -322,68 +325,6 @@ pub(crate) struct Model {
 }
 
 impl Model {
-    /// Read the model in `bytes`, which came from `path` under the source root `root`.
-    pub(crate) fn read(root: &Path, path: &Path, bytes: &[u8]) -> Result<Self, CookError> {
-        let (mut document, notes) = crate::document::parse(bytes)?;
-        let directory = path.parent().unwrap_or(Path::new(""));
-        let unknown = notes.iter().map(|why| crate::rig::ClipNote {
-            clip: None,
-            why: why.clone(),
-        });
-        let mut model = Self {
-            clip_notes: unknown.collect(),
-            notes,
-            ..Self::default()
-        };
-        for buffer in document.buffers() {
-            if let gltf::buffer::Source::Uri(uri) = buffer.source()
-                && !uri.starts_with("data:")
-            {
-                model.buffers.push(beside(directory, uri).ok_or_else(|| {
-                    CookError::Source(format!("glTF buffer outside the source tree: {uri}"))
-                })?);
-            }
-        }
-        // A binary glTF is a 12-byte header, the JSON chunk and the binary chunk, each behind an
-        // 8-byte header of its own that starts with its length.
-        let json = bytes.get(12..16).and_then(|word| word.try_into().ok());
-        let mut reader = Reader {
-            document: &document,
-            blob: json.map_or(0, |json| 28 + u64::from(u32::from_le_bytes(json))),
-            directory,
-            base: root.join(directory),
-            level: crate::level::is_level(path),
-            model: &mut model,
-        };
-        reader.scene();
-        reader.extensions();
-        if !crate::face::is_source(path) {
-            model.notes.extend(crate::rig::resting_shapes(&document));
-        }
-        if crate::level::is_level(path) {
-            let blob = document.blob.take();
-            let buffers = crate::document::buffers(&document, blob, &root.join(path));
-            let buffers = buffers.map_err(|source| CookError::MeshImport { path: None, source })?;
-            let name = crate::level::stem(path);
-            let name = name
-                .to_string_lossy()
-                .replace(std::path::MAIN_SEPARATOR, "/");
-            let level = crate::level::read(&name, &document, &buffers, &model)?;
-            model.notes.extend(level.notes.iter().cloned());
-            model.level = Some(std::sync::Arc::new(level));
-        } else if !crate::face::is_source(path) {
-            let mut left_out = Vec::new();
-            model.clips = crate::rig::clips(&document, &mut left_out);
-            model
-                .notes
-                .extend(left_out.iter().map(|note| note.why.clone()));
-            model.clip_notes.extend(left_out);
-            crate::rig::borrowed::borrow(root, path, &document, &mut model)?;
-            model.cloths = crate::rig::cloths(&document, &model.clips);
-        }
-        Ok(model)
-    }
-
     /// Every file it is read from besides its own, once each.
     pub(crate) fn files(&self) -> Vec<&PathBuf> {
         let images = self.maps.iter().flat_map(Map::files);
@@ -914,41 +855,6 @@ fn sampling(texture: &gltf::Texture<'_>) -> Sampling {
         }),
         hard_texels: sampler.mag_filter() == Some(MagFilter::Nearest),
     }
-}
-
-/// The file a glTF URI names from `directory`, relative to the source root, or `None` when it
-/// leaves the root.
-pub(crate) fn beside(directory: &Path, uri: &str) -> Option<PathBuf> {
-    let mut path = directory.to_path_buf();
-    for component in Path::new(&decoded(uri)).components() {
-        match component {
-            Component::Normal(name) => path.push(name),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !path.pop() {
-                    return None;
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    Some(path)
-}
-
-/// `uri` with its `%xx` escapes decoded; a malformed escape stays as written.
-fn decoded(uri: &str) -> String {
-    let bytes = uri.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let code = (bytes[at] == b'%')
-            .then(|| uri.get(at + 1..at + 3))
-            .flatten()
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        out.push(code.unwrap_or(bytes[at]));
-        at += if code.is_some() { 3 } else { 1 };
-    }
-    String::from_utf8(out).unwrap_or_else(|_| uri.to_owned())
 }
 
 #[expect(

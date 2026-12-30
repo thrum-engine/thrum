@@ -18,15 +18,16 @@ use thrum_cook::{
 };
 
 use crate::{
-    ProcessEnvironment, Result,
-    args::{self, Action},
-    command_table::{CliContext, CliEntry, CommandTable, FORMAT, Flag},
+    Result,
+    args::{GameCommand, Mode, take_format},
+    command_table::{CliContext, CliEntry, FORMAT, Flag},
     fs,
     refusal::Refusal,
     stages,
 };
 
 mod kept;
+pub(crate) use kept::Here;
 mod panels;
 pub(crate) mod sheet;
 pub(crate) mod words;
@@ -70,16 +71,16 @@ struct Asked {
     model: String,
     picture: Option<String>,
     /// The target of `thrum run` that shows it.
-    window: Option<&'static str>,
+    window: Option<Mode>,
 }
 
 fn asked(words: &[String]) -> std::result::Result<Asked, String> {
     let (mut files, mut window) = (Vec::new(), None);
-    for word in args::take_format(words.to_vec())? {
+    for word in take_format(words.to_vec())? {
         let target = match &*word {
-            "--window" => "--mac",
-            "--web" => "--web",
-            "--offscreen" => "--offscreen",
+            "--window" => Mode::Mac,
+            "--web" => Mode::Web,
+            "--offscreen" => Mode::Offscreen,
             flag if flag.starts_with('-') => return Err(format!("unexpected argument {flag}")),
             _ => {
                 files.push(word);
@@ -129,7 +130,7 @@ fn run(context: &mut CliContext<'_>, words: &[String]) -> ExitCode {
             Err(error) => context.refuse(error.as_ref()),
         };
     }
-    let shown = match &asked.window {
+    let shown = match asked.window {
         Some(target) => stage(context, &asked.model, target).map(|()| None),
         None => picture(here(context), &asked.model, asked.picture.as_deref()).map(Some),
     };
@@ -183,14 +184,6 @@ fn here<'a>(context: &CliContext<'a>) -> Here<'a> {
         environment: context.environment,
         json: context.json,
     }
-}
-
-/// Where a command runs, and with what.
-#[derive(Clone, Copy)]
-pub(crate) struct Here<'a> {
-    pub(crate) directory: &'a Path,
-    pub(crate) environment: &'a ProcessEnvironment,
-    pub(crate) json: bool,
 }
 
 /// A sheet that was drawn, with what was found.
@@ -280,21 +273,19 @@ fn of_its_own(directory: &Path, name: &str) -> PathBuf {
 const LOOKS: Duration = Duration::from_millis(150);
 
 /// Show the model in a window until that is closed, and follow its file.
-fn stage(context: &mut CliContext<'_>, file: &str, target: &str) -> Result<()> {
+fn stage(context: &mut CliContext<'_>, file: &str, target: Mode) -> Result<()> {
     let path = context.directory.join(file);
     let own = appraise(&path)?;
     can_be_drawn(&own)?;
     let model = kept::Model::new(&own);
     let name = model.name();
     let (folder, _held) = model.stage(&here(context), &own, &panels::stage(&name, &own)?)?;
-    let run = ["run", target].map(str::to_owned);
-    let Action::Game(command) = args::parse(&CommandTable::default_table()?, run, false)? else {
-        return Err("thrum run cannot show it".into());
-    };
+    let mut command = GameCommand::default();
+    command.select_target(target);
     let closed = AtomicBool::new(false);
     thread::scope(|scope| {
         let (folder, closed) = (&folder, &closed);
-        scope.spawn(move || follow(model, own, (folder, target == "--web"), closed));
+        scope.spawn(move || follow(model, own, (folder, target == Mode::Web), closed));
         let played = crate::dispatch(folder, &command, None, context.environment, context.stdout);
         closed.store(true, Ordering::Relaxed);
         played

@@ -2,11 +2,11 @@
 
 pub(crate) mod capture;
 pub(crate) mod chrome;
-mod commands;
+pub(crate) mod commands;
 pub(crate) mod page;
 pub(crate) mod replay;
+mod requests;
 mod sent;
+pub(crate) mod stage;
+pub(crate) mod takes;
 pub(crate) mod watch;
-
-pub(crate) use commands::{entries, named_take, summary};
-pub(crate) use replay::local_settings;

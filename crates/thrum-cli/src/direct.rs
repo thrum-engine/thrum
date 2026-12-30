@@ -23,8 +23,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Result,
+    engine::Cargo,
     engine::{self, Set},
-    rules::Cargo,
     source,
 };
 
@@ -297,10 +297,9 @@ impl Answer {
 pub(crate) struct Inputs(String, bool);
 
 mod files;
-mod reported;
+pub(crate) mod reported;
 mod resolution;
 pub(crate) use files::Sources;
-pub(crate) use reported::Reported;
 
 impl Inputs {
     /// `fixed` is what the caller knows must not change. To it this adds this tool, the compiler,
@@ -370,7 +369,7 @@ pub(crate) fn needs_cargo(cargo: &Cargo<'_>) -> bool {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|target| crate::rules::has_kind(target, "custom-build"))
+            .any(|target| crate::metadata::has_kind(target, "custom-build"))
 }
 
 /// What a caller kept from its last Cargo build, for as long as this process runs. A process

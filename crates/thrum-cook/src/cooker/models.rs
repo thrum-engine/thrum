@@ -7,10 +7,11 @@ use std::sync::Arc;
 use thrum_asset::{ContentHash, ProductKind, Profile};
 
 use super::identity::action_key;
-use super::{Cooker, Job, ModelJob, ModelPart, Round};
+use super::job::{Job, ModelJob, ModelPart};
 use crate::CookError;
 use crate::document::guarded;
 use crate::material::{Map, Model};
+use crate::texture::Quality;
 
 /// The name of the model whose rig or map is published as `name`.
 pub(super) fn plain_name(name: &str) -> String {
@@ -19,7 +20,7 @@ pub(super) fn plain_name(name: &str) -> String {
 
 /// The geometry in a level outline was read from the external buffers,
 /// even on a later pass which can reuse every cooked mesh.
-pub(super) struct CachedModel {
+struct CachedModel {
     source: ContentHash,
     inputs: Vec<(PathBuf, ContentHash)>,
     model: Arc<Model>,
@@ -35,11 +36,22 @@ impl CachedModel {
     }
 }
 
-impl Cooker {
+/// Verified imports retained between sweeps, one per source.
+#[derive(Default)]
+pub(super) struct Cache {
+    entries: HashMap<PathBuf, CachedModel>,
+}
+
+impl Cache {
+    pub(super) fn retain(&mut self, files: &BTreeMap<PathBuf, ContentHash>) {
+        self.entries.retain(|path, _| files.contains_key(path));
+    }
+
     /// The model at `path`, whose bytes have `hash`, without the maps whose images are missing.
     /// Its buffers are added to `inputs`.
-    pub(super) fn model(
+    pub(super) fn read(
         &mut self,
+        root: &Path,
         path: &Path,
         hash: ContentHash,
         files: &BTreeMap<PathBuf, ContentHash>,
@@ -51,7 +63,6 @@ impl Cooker {
         let told = crate::figure::file::path(path);
         if let Some(hash) = files.get(&told) {
             read.extend_from_slice(hash.as_bytes());
-            let root = &self.config.source;
             for motion in crate::figure::file::motions(root, std::iter::once(&*told)) {
                 let hash = files.get(&motion).map(ContentHash::as_bytes);
                 read.extend_from_slice(hash.unwrap_or(&[0; 32]));
@@ -59,18 +70,19 @@ impl Cooker {
         }
         let source = ContentHash::of(&read);
         let cached = if let Some(cached) = self
-            .models
+            .entries
             .get(path)
             .filter(|entry| entry.matches(source, files))
         {
             cached
         } else {
-            let root = &self.config.source;
             let bytes = crate::fs::read(root.join(path))?;
             if ContentHash::of(&bytes) != hash {
                 return Err(CookError::SourceChanged);
             }
-            let model = Arc::new(guarded(|| Model::read(root, path, &bytes))?);
+            let model = Arc::new(guarded(|| {
+                crate::material::import::read(root, path, &bytes)
+            })?);
             let mut used = Vec::with_capacity(model.buffers.len());
             for buffer in &model.buffers {
                 let hash = files.get(buffer).ok_or_else(|| {
@@ -85,7 +97,7 @@ impl Cooker {
                 }
                 used.push((buffer.clone(), *hash));
             }
-            self.models.insert(
+            self.entries.insert(
                 path.to_path_buf(),
                 CachedModel {
                     source,
@@ -93,7 +105,7 @@ impl Cooker {
                     model,
                 },
             );
-            self.models.get(path).expect("model just installed")
+            self.entries.get(path).expect("model just installed")
         };
         inputs.extend_from_slice(&cached.inputs);
         let model = Arc::clone(&cached.model);
@@ -110,102 +122,16 @@ impl Cooker {
             Some(format!("its image {} is missing", file.display()))
         })))
     }
+}
 
-    /// Fit each `geometry` job to the maps `round` settled, so that no published model names a map
-    /// its publication lacks: one that would keep every other model from drawing too.
-    ///
-    /// A map that failed keeps its last good product and stays a failure. One that never had a
-    /// product is left out of the model and becomes a note. When the next sweep may mend it, the
-    /// model waits for that instead.
-    pub(super) fn settle_maps(&self, geometry: Vec<Job>, round: &mut Round) -> Vec<Job> {
-        // Every product of a head shares its model, and its maps are named after the skin.
-        let mut settled = HashMap::<PathBuf, Result<Arc<Model>, String>>::new();
-        for job in &geometry {
-            let Some(ModelJob {
-                model,
-                part: ModelPart::Geometry | ModelPart::Piece(_),
-            }) = &job.model
-            else {
-                continue;
-            };
-            if !matches!(job.kind, ProductKind::Mesh | ProductKind::Skin) {
-                continue;
-            }
-            let owner = job.owner();
-            let lost = self.lost_maps(owner, model, round);
-            if lost.is_empty() {
-                continue;
-            }
-            let waits = lost
-                .iter()
-                .find(|(name, _)| round.unsettled.contains(&format!("{owner}{name}")));
-            let outcome = if let Some((name, reason)) = waits {
-                Err(format!("its map {name} is not ready: {reason}"))
-            } else {
-                round.failed.retain(|(name, _)| {
-                    !name
-                        .strip_prefix(owner)
-                        .is_some_and(|map| lost.contains_key(map))
-                });
-                Ok(Arc::new(model.without(|map| lost.get(&map.name).cloned())))
-            };
-            settled.insert(job.source.clone(), outcome);
-        }
-        geometry
-            .into_iter()
-            .filter_map(|mut job| match settled.get(&job.source) {
-                None => Some(job),
-                Some(Ok(model)) => {
-                    job.key = model.geometry_key(job.key);
-                    if let Some(job) = &mut job.model {
-                        job.model = Arc::clone(model);
-                    }
-                    Some(job)
-                }
-                Some(Err(reason)) => {
-                    round.failed.push((job.name, reason.clone()));
-                    None
-                }
-            })
-            .collect()
-    }
+/// The source and output formats selected for this model.
+pub(super) struct Plan<'a> {
+    pub(super) source: &'a Path,
+    pub(super) profiles: &'a [Profile],
+    pub(super) quality: Quality,
+}
 
-    /// The maps of the model published as `name` that this cycle will publish for no profile,
-    /// each with the reason.
-    fn lost_maps(&self, name: &str, model: &Model, round: &Round) -> BTreeMap<String, String> {
-        let mut lost = BTreeMap::new();
-        for map in &model.maps {
-            let mut refusal = None;
-            let published = self.config.profiles.iter().any(|&profile| {
-                let binding = (format!("{name}{}", map.name), profile);
-                refusal = refusal.or(round.refused.get(&binding));
-                round.products.contains_key(&binding)
-                    || self.published.contains_key(&binding)
-                        && !round.refused.contains_key(&binding)
-            });
-            if published {
-                continue;
-            }
-            let failure = round
-                .failed
-                .iter()
-                .find(|(failed, _)| failed.strip_prefix(name) == Some(&map.name))
-                .map(|(_, reason)| reason);
-            let reason = failure.or(refusal).map_or("", String::as_str);
-            let files: Vec<_> = map.files().map(|file| file.display().to_string()).collect();
-            let image = if files.is_empty() {
-                "its image".to_owned()
-            } else {
-                format!("its image {}", files.join(" or "))
-            };
-            lost.insert(
-                map.name.clone(),
-                format!("{image} cannot be used: {reason}"),
-            );
-        }
-        lost
-    }
-
+impl Plan<'_> {
     /// One texture job for each map and profile of the model published as `name`.
     pub(super) fn plan_maps(
         &self,
@@ -225,12 +151,12 @@ impl Cooker {
                 map.files()
                     .filter_map(|file| Some((file.clone(), *files.get(file)?))),
             );
-            for &profile in &self.config.profiles {
+            for &profile in self.profiles {
                 // The encoded image decides the product, whichever model holds it.
                 let key = action_key(
                     ProductKind::Texture,
                     profile,
-                    self.config.quality,
+                    self.quality,
                     map.role.linear(),
                     &[(PathBuf::from("model map"), identity)],
                 );
@@ -239,7 +165,7 @@ impl Cooker {
                     kind: ProductKind::Texture,
                     profile,
                     key,
-                    source: self.config.source.join(path),
+                    source: self.source.join(path),
                     inputs: inputs.clone(),
                     model: Some(ModelJob {
                         model: Arc::clone(model),
@@ -266,7 +192,7 @@ impl Cooker {
             let key = action_key(
                 ProductKind::Mesh,
                 Profile::Portable,
-                self.config.quality,
+                self.quality,
                 false,
                 &[(PathBuf::from("level model"), piece.print)],
             );
@@ -275,7 +201,7 @@ impl Cooker {
                 kind: ProductKind::Mesh,
                 profile: Profile::Portable,
                 key: model.geometry_key(key),
-                source: self.config.source.join(path),
+                source: self.source.join(path),
                 inputs: inputs.to_vec(),
                 model: Some(ModelJob {
                     model: Arc::clone(model),
@@ -333,7 +259,7 @@ impl Cooker {
                 ModelPart::Cloth(index),
             )
         }));
-        let quality = self.config.quality;
+        let quality = self.quality;
         let mut family = Vec::with_capacity(3 + model.clips.len());
         for (suffix, kind, part) in parts {
             let mut inputs = inputs.to_vec();
@@ -357,7 +283,7 @@ impl Cooker {
                 kind,
                 profile: Profile::Portable,
                 key: model.geometry_key(key),
-                source: self.config.source.join(path),
+                source: self.source.join(path),
                 inputs,
                 model: Some(ModelJob {
                     model: Arc::clone(model),

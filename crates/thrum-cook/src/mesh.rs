@@ -10,23 +10,22 @@
 //! product, one for each submesh ([`crate::material`]), with their texture coordinates when they use
 //! another set than `TEXCOORD_0`, which textures a caller names always keep.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat4, Vec3};
 use thrum_asset::ModelMaterials;
 use thrum_asset::layout::{
     MESH_MAGIC, MeshMeta, Meshlet, MeshletBounds, Submesh, VertexAttributes, mesh_tag,
 };
 
+pub(crate) mod primitive;
+
 use crate::CookError;
-use crate::inspect::{
-    Bounds3, InspectError, MaterialSummary, MeshInspection, MissingInput, from_the_top,
-    game_assets, shared_folder,
-};
 use crate::material::Model;
 use crate::solid::Role;
 use crate::weld::{Became, Run};
 use crate::write::ContainerWriter;
+use primitive::{Matrix, Part, Primitive, Vertex};
 
 /// Meshlet vertex limit; 64 suits mesh-shader hardware and compute-expanded portable culling.
 pub(crate) const MESHLET_VERTICES: usize = 64;
@@ -34,140 +33,6 @@ pub(crate) const MESHLET_VERTICES: usize = 64;
 pub(crate) const MESHLET_TRIANGLES: usize = 124;
 pub(crate) const CONE_WEIGHT: f32 = 0.25;
 const OVERDRAW_THRESHOLD: f32 = 1.05;
-
-#[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct Vertex {
-    pub(crate) position: [f32; 3],
-    pub(crate) normal: [f32; 3],
-    /// The first set, for the textures a caller names.
-    uv: [f32; 2],
-    /// The set the primitive's own material asks for.
-    pub(crate) material_uv: [f32; 2],
-}
-
-/// One triangle primitive as the file has it, with every attribute the cook needs.
-pub(crate) struct Part {
-    pub(crate) positions: Vec<[f32; 3]>,
-    pub(crate) normals: Vec<[f32; 3]>,
-    /// The first set, for the textures a caller names.
-    pub(crate) uvs: Vec<[f32; 2]>,
-    /// The set its own material asks for.
-    pub(crate) material_uvs: Vec<[f32; 2]>,
-    pub(crate) indices: Vec<u32>,
-    /// Table index of the material it wears.
-    pub(crate) material: u32,
-}
-
-impl Part {
-    /// Read a primitive, or `None` when it has no triangle. Corners short of one are left out.
-    pub(crate) fn read(
-        primitive: &gltf::Primitive<'_>,
-        buffers: &[gltf::buffer::Data],
-        model: &Model,
-    ) -> Result<Option<Self>, CookError> {
-        let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(|data| &data.0[..]));
-        let Some(positions) = reader.read_positions() else {
-            return Ok(None);
-        };
-        let positions: Vec<[f32; 3]> = positions.collect();
-        let mut indices: Vec<u32> = match reader.read_indices() {
-            Some(indices) => indices.into_u32().collect(),
-            None => (0..u32::try_from(positions.len()).unwrap_or(u32::MAX)).collect(),
-        };
-        indices.truncate(indices.len() / 3 * 3);
-        if indices.is_empty() {
-            return Ok(None);
-        }
-        if indices
-            .iter()
-            .any(|&index| index as usize >= positions.len())
-        {
-            return Err(CookError::Source("glTF index out of range".into()));
-        }
-        let mut normals: Vec<[f32; 3]> = match reader.read_normals() {
-            Some(normals) => normals.collect(),
-            None => smooth_normals(&positions, &indices),
-        };
-        normals.resize(positions.len(), [0.0, 1.0, 0.0]);
-        let (material, uv_set) = model.slot(&primitive.material());
-        let read_uvs = |set| {
-            let mut uvs: Vec<[f32; 2]> = reader
-                .read_tex_coords(set)
-                .map_or_else(Vec::new, |uv| uv.into_f32().collect());
-            uvs.resize(positions.len(), [0.0; 2]);
-            uvs
-        };
-        let uvs = read_uvs(0);
-        let material_uvs = if uv_set == 0 {
-            uvs.clone()
-        } else {
-            read_uvs(uv_set)
-        };
-        Ok(Some(Self {
-            positions,
-            normals,
-            uvs,
-            material_uvs,
-            indices,
-            material,
-        }))
-    }
-}
-
-impl Part {
-    /// Its triangles where `place` puts each vertex, for an object with this part in what is drawn,
-    /// this node and these axes.
-    fn placed<'m>(
-        self,
-        place: impl Fn(usize) -> &'m Matrix,
-        primitive: &gltf::Primitive<'_>,
-        (role, node, axes): (Role, usize, Mat4),
-    ) -> Primitive {
-        let mut indices = self.indices;
-        for triangle in indices.as_chunks_mut::<3>().0 {
-            if determinant(place(triangle[0] as usize)) < 0.0 {
-                // glTF: a negative determinant makes the primitive's front faces clockwise.
-                triangle.swap(1, 2);
-            }
-        }
-        let vertices = (0..self.positions.len())
-            .map(|index| Vertex {
-                position: transform_point(place(index), self.positions[index]),
-                normal: transform_normal(place(index), self.normals[index]),
-                uv: self.uvs[index],
-                material_uv: self.material_uvs[index],
-            })
-            .collect();
-        Primitive {
-            vertices,
-            indices,
-            material: self.material,
-            node,
-            index: primitive.index(),
-            own_normals: primitive.get(&gltf::Semantic::Normals).is_some(),
-            role,
-            axes,
-        }
-    }
-}
-
-/// One triangle primitive in the scene's frame, and the table index of the material it wears.
-pub(crate) struct Primitive {
-    pub(crate) vertices: Vec<Vertex>,
-    pub(crate) indices: Vec<u32>,
-    pub(crate) material: u32,
-    /// The node that draws it.
-    pub(crate) node: usize,
-    /// Its index in the node's mesh.
-    pub(crate) index: usize,
-    /// Whether the file has its normals, which are worked out from the triangles otherwise.
-    pub(crate) own_normals: bool,
-    /// Its object's part in what is drawn and what is solid.
-    pub(crate) role: Role,
-    /// Its object's own axes.
-    pub(crate) axes: Mat4,
-}
 
 /// Every triangle primitive that the default scene draws, as the model stands at rest. What is there
 /// only to be solid is left out.
@@ -229,7 +94,7 @@ pub(crate) fn cook_told(
     path: &Path,
     model: &Model,
 ) -> Result<(Vec<u8>, Became<Vertex>), CookError> {
-    let (document, buffers) = open(path)?;
+    let (document, buffers) = crate::document::load(path)?;
     let primitives = primitives(&document, &buffers, model)?;
     if primitives.is_empty() {
         return Err(CookError::Source(format!(
@@ -240,9 +105,20 @@ pub(crate) fn cook_told(
     build(primitives, model)
 }
 
+/// One part of a model, as its file names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartName {
+    /// The node that places it.
+    pub node: Option<String>,
+    /// The mesh that it is a piece of.
+    pub mesh: Option<String>,
+    /// The material it wears.
+    pub material: Option<String>,
+}
+
 /// The names of a model's parts, in the order a cook writes them.
-pub(crate) fn names(path: &Path) -> Result<Vec<crate::PartName>, CookError> {
-    fn walk(node: &gltf::Node<'_>, out: &mut Vec<crate::PartName>) {
+pub(crate) fn names(path: &Path) -> Result<Vec<PartName>, CookError> {
+    fn walk(node: &gltf::Node<'_>, out: &mut Vec<PartName>) {
         let owned = |name: Option<&str>| name.map(str::to_owned);
         let (role, _) = crate::solid::role(node);
         if role == Role::Out {
@@ -251,15 +127,11 @@ pub(crate) fn names(path: &Path) -> Result<Vec<crate::PartName>, CookError> {
         if let Some(mesh) = node.mesh()
             && role.drawn()
         {
-            out.extend(
-                mesh.primitives()
-                    .filter(is_part)
-                    .map(|part| crate::PartName {
-                        node: owned(node.name()),
-                        mesh: owned(mesh.name()),
-                        material: owned(part.material().name()),
-                    }),
-            );
+            out.extend(mesh.primitives().filter(is_part).map(|part| PartName {
+                node: owned(node.name()),
+                mesh: owned(mesh.name()),
+                material: owned(part.material().name()),
+            }));
         }
         for child in node.children() {
             walk(&child, out);
@@ -296,7 +168,7 @@ pub(crate) struct Measure {
 }
 
 pub(crate) fn measure(path: &Path, model: &Model) -> Result<Measure, CookError> {
-    let (document, buffers) = open(path)?;
+    let (document, buffers) = crate::document::load(path)?;
     let primitives = primitives(&document, &buffers, model)?;
     let corners = primitives.iter().flat_map(|part| {
         part.indices
@@ -328,209 +200,6 @@ pub(crate) fn measure(path: &Path, model: &Model) -> Result<Measure, CookError> 
     })
 }
 
-/// A glTF file and its buffers.
-pub(crate) fn open(path: &Path) -> Result<(gltf::Gltf, Vec<gltf::buffer::Data>), CookError> {
-    let import = |source: gltf::Error| CookError::MeshImport {
-        path: Some(path.into()),
-        source,
-    };
-    let document = crate::document::open(path)?;
-    let buffers =
-        crate::document::buffers(&document, document.blob.clone(), path).map_err(import)?;
-    Ok((document, buffers))
-}
-
-/// A model that was opened to be reported on, where it lies.
-pub(crate) struct Read {
-    pub(crate) path: PathBuf,
-    /// The folder it is read from, as a game's `assets` is.
-    pub(crate) root: PathBuf,
-    pub(crate) document: gltf::Gltf,
-    pub(crate) buffers: Vec<gltf::buffer::Data>,
-    pub(crate) model: Model,
-    /// The pictures that it names and that are not there.
-    pub(crate) pictures_missing: Vec<MissingInput>,
-}
-
-/// Open the model at `path` without writing any files.
-pub(crate) fn read(path: &Path) -> Result<Read, InspectError> {
-    let path = from_the_top(path).map_err(|source| InspectError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let invalid = |reason: String| InspectError::InvalidSource {
-        path: path.clone(),
-        reason,
-    };
-    let document = crate::document::open(&path).map_err(|error| invalid(error.to_string()))?;
-
-    let folder = path.parent().unwrap_or(Path::new(""));
-    let missing = |kind: &str, uris: Vec<&str>| {
-        let mut missing = Vec::new();
-        for uri in uris.into_iter().filter(|uri| !uri.starts_with("data:")) {
-            // One that lies outside the source tree is there, and is told when the model is read.
-            let beside = crate::material::beside(folder, uri);
-            let entry = MissingInput {
-                kind: kind.into(),
-                path: uri.to_owned(),
-            };
-            if beside.is_some_and(|file| !file.is_file()) && !missing.contains(&entry) {
-                missing.push(entry);
-            }
-        }
-        missing
-    };
-    let buffers = document
-        .buffers()
-        .filter_map(|buffer| match buffer.source() {
-            gltf::buffer::Source::Uri(uri) => Some(uri),
-            gltf::buffer::Source::Bin => None,
-        });
-    let mut buffers_missing = missing("buffer", buffers.collect());
-    let pictures = document.images().filter_map(|image| match image.source() {
-        gltf::image::Source::Uri { uri, .. } => Some(uri),
-        gltf::image::Source::View { .. } => None,
-    });
-    let pictures_missing = missing("texture", pictures.collect());
-    if !buffers_missing.is_empty() {
-        buffers_missing.extend(pictures_missing);
-        return Err(InspectError::MissingInputs {
-            path,
-            missing: buffers_missing,
-        });
-    }
-
-    let buffers = crate::document::buffers(&document, document.blob.clone(), &path)
-        .map_err(|error| invalid(error.to_string()))?;
-    let bytes = crate::fs::read(&path).map_err(|error| invalid(error.to_string()))?;
-    // A game reads what lies in its `assets`. Outside one, whatever the model names is read.
-    let game = game_assets(&path);
-    let within = game.unwrap_or(Path::new(""));
-    let model = Model::read(within, path.strip_prefix(within).unwrap_or(&path), &bytes)
-        .map_err(|error| invalid(error.to_string()))?;
-    let root = game.map_or_else(|| shared_folder(&path, &model.files()), Path::to_owned);
-    Ok(Read {
-        path,
-        root,
-        document,
-        buffers,
-        model,
-        pictures_missing,
-    })
-}
-
-/// Inspect a glTF or GLB static model without writing any files.
-pub(crate) fn inspect(path: &Path) -> Result<MeshInspection, InspectError> {
-    let Read {
-        path,
-        root,
-        document,
-        buffers,
-        model,
-        pictures_missing,
-    } = read(path)?;
-    if !pictures_missing.is_empty() {
-        return Err(InspectError::MissingInputs {
-            path,
-            missing: pictures_missing,
-        });
-    }
-    let invalid = |reason: String| InspectError::InvalidSource {
-        path: path.clone(),
-        reason,
-    };
-
-    let scene = document
-        .default_scene()
-        .or_else(|| document.scenes().next());
-    let mut node_count = 0usize;
-    let mut mesh_count = 0usize;
-    for node in scene.iter().flat_map(gltf::Scene::nodes) {
-        count_nodes(&node, &mut node_count, &mut mesh_count);
-    }
-    let primitives =
-        primitives(&document, &buffers, &model).map_err(|error| invalid(error.to_string()))?;
-
-    if primitives.is_empty() {
-        return Err(invalid(crate::level::no_mesh(&model)));
-    }
-
-    let primitive_count = primitives.len();
-    let vertex_count: usize = primitives.iter().map(|part| part.vertices.len()).sum();
-    let triangle_count: usize = primitives.iter().map(|part| part.indices.len() / 3).sum();
-    let bounds = Bounds3::from_points(
-        primitives
-            .iter()
-            .flat_map(|part| part.vertices.iter().map(|v| v.position)),
-    )
-    .ok_or_else(|| invalid("mesh has no vertices".into()))?;
-
-    let materials: Vec<MaterialSummary> = document
-        .materials()
-        .enumerate()
-        .map(|(index, material)| {
-            let name = material
-                .name()
-                .map_or_else(|| format!("material_{index}"), ToOwned::to_owned);
-            let mut textures = Vec::new();
-            let mut record_texture = |texture: gltf::Texture<'_>| {
-                let label = match texture.source().source() {
-                    gltf::image::Source::Uri { uri, .. } => uri.to_owned(),
-                    gltf::image::Source::View { .. } => "embedded".to_owned(),
-                };
-                if !textures.contains(&label) {
-                    textures.push(label);
-                }
-            };
-            let pbr = material.pbr_metallic_roughness();
-            if let Some(info) = pbr.base_color_texture() {
-                record_texture(info.texture());
-            }
-            if let Some(info) = pbr.metallic_roughness_texture() {
-                record_texture(info.texture());
-            }
-            if let Some(info) = material.normal_texture() {
-                record_texture(info.texture());
-            }
-            if let Some(info) = material.occlusion_texture() {
-                record_texture(info.texture());
-            }
-            if let Some(info) = material.emissive_texture() {
-                record_texture(info.texture());
-            }
-            MaterialSummary {
-                index,
-                name,
-                textures,
-            }
-        })
-        .collect();
-
-    Ok(MeshInspection {
-        node_count,
-        mesh_count,
-        primitive_count,
-        vertex_count,
-        triangle_count,
-        bounds,
-        material_count: materials.len(),
-        materials,
-        notes: model.notes,
-        model: crate::appraise(&root, &path).map_err(|error| invalid(error.to_string()))?,
-    })
-}
-
-fn count_nodes(node: &gltf::Node<'_>, nodes: &mut usize, meshes: &mut usize) {
-    *nodes += 1;
-    if node.mesh().is_some() {
-        *meshes += 1;
-    }
-    for child in node.children() {
-        count_nodes(&child, nodes, meshes);
-    }
-}
-
-type Matrix = [[f32; 4]; 4];
 const IDENTITY: Matrix = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -542,45 +211,6 @@ fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|column| {
         std::array::from_fn(|row| (0..4).map(|k| a[k][row] * b[column][k]).sum())
     })
-}
-
-fn transform_point(m: &Matrix, p: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|row| m[0][row] * p[0] + m[1][row] * p[1] + m[2][row] * p[2] + m[3][row])
-}
-
-/// Determinant of the upper 3×3: negative when the transform mirrors.
-fn determinant(m: &Matrix) -> f32 {
-    let c = |r: usize, k: usize| m[k][r];
-    c(0, 0) * (c(1, 1) * c(2, 2) - c(1, 2) * c(2, 1))
-        - c(0, 1) * (c(1, 0) * c(2, 2) - c(1, 2) * c(2, 0))
-        + c(0, 2) * (c(1, 0) * c(2, 1) - c(1, 1) * c(2, 0))
-}
-
-fn transform_normal(m: &Matrix, n: [f32; 3]) -> [f32; 3] {
-    let by = normal_matrix(Mat3::from_mat4(Mat4::from_cols_array_2d(m)));
-    normalize((by * Vec3::from(n)).to_array())
-}
-
-/// What turns normals while `m` moves their surface: the inverse-transpose times the
-/// determinant's size. The sign is kept out, since a mirroring transform would otherwise turn
-/// every normal inward. The scale is left to a later normalization.
-pub(crate) fn normal_matrix(m: Mat3) -> Mat3 {
-    let side = if m.determinant() < 0.0 { -1.0 } else { 1.0 };
-    let cofactor = Mat3::from_cols(
-        m.y_axis.cross(m.z_axis),
-        m.z_axis.cross(m.x_axis),
-        m.x_axis.cross(m.y_axis),
-    );
-    cofactor * side
-}
-
-fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if length > 1e-20 {
-        v.map(|x| x / length)
-    } else {
-        [0.0, 1.0, 0.0]
-    }
 }
 
 fn gather(
@@ -618,26 +248,6 @@ fn gather(
         gather(document, &child, world, buffers, model, out)?;
     }
     Ok(())
-}
-
-pub(crate) fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
-    let mut normals = vec![[0.0_f32; 3]; positions.len()];
-    for triangle in indices.as_chunks::<3>().0 {
-        let [a, b, c] = [0, 1, 2].map(|corner| positions[triangle[corner] as usize]);
-        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let face = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        for &corner in triangle {
-            for axis in 0..3 {
-                normals[corner as usize][axis] += face[axis];
-            }
-        }
-    }
-    normals.into_iter().map(normalize).collect()
 }
 
 /// Octahedral unit-vector encoding (Cigolle et al. 2014) into signed normalized 16-bit.
@@ -826,8 +436,8 @@ mod tests {
     #[test]
     fn mesh_imports_keep_the_original_parser_and_file_errors() {
         use std::error::Error;
-        let parse =
-            Model::read(Path::new(""), Path::new("a.gltf"), b"{").expect_err("invalid glTF");
+        let parse = crate::material::import::read(Path::new(""), Path::new("a.gltf"), b"{")
+            .expect_err("invalid glTF");
         assert!(matches!(
             parse,
             crate::CookError::MeshImport { path: None, .. }
@@ -868,7 +478,7 @@ mod tests {
     fn a_models_part_names_stand_in_the_order_of_its_cooked_parts() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../thrum-game/tests/fixtures/sprite_looks/looks/post.gltf");
-        let model = Model::read(
+        let model = crate::material::import::read(
             Path::new(""),
             &path,
             &std::fs::read(&path).expect("the post"),

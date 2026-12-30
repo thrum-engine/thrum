@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::{Use, step::Slide};
-use crate::material::Model;
 use crate::rig::Gaits;
 use crate::{CookError, document::guarded};
 
@@ -53,7 +52,8 @@ pub struct FigureClip {
 pub fn sdk_figure(root: &Path, path: &Path) -> Result<FigureReport, CookError> {
     let bytes = crate::fs::read(path)?;
     guarded(|| {
-        let model = Model::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
+        let model =
+            crate::material::import::read(root, path.strip_prefix(root).unwrap_or(path), &bytes)?;
         let seconds = crate::mesh::measure(path, &model)?.seconds;
         let gaits = crate::rig::gaits(path, &model)?;
         let lacks = || {

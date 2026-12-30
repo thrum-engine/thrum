@@ -14,7 +14,7 @@ use thrum_playtest::{
     protocol::{FailureKind, Offered, Play, Record, Settings, Trial},
 };
 
-use super::{build, watch::Watched};
+use super::build;
 use crate::{
     ProcessEnvironment, Result,
     args::{GameCommand, Mode},
@@ -164,13 +164,6 @@ pub(super) struct Ready<'a> {
     pub(super) scenario: String,
     /// What to call each variant. Its settings are `offered`'s at the same place.
     pub(super) names: Vec<String>,
-}
-
-/// What a playtest answers with: the scenarios there are, or what one of them found.
-pub(super) enum Found {
-    Scenarios(Offered),
-    Played(Box<Report>, Duration),
-    Watched(Watched),
 }
 
 /// Build the game's worker and settle what is asked of it. `told` hears what is being waited for.

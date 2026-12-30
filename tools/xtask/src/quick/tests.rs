@@ -40,6 +40,8 @@ fn quick_selects_guard_suites_for_launcher_and_parser_inputs() {
         ("crates/thrum-cli/support/tools.js", &[poll]),
         ("crates/thrum-cli/src/tools_page.rs", &[poll]),
         ("crates/thrum-cli/src/tools_page/broker.rs", &[poll]),
+        ("crates/thrum-cli/src/tools_page/bridge.rs", &[poll]),
+        ("crates/thrum-cli/src/tools_page/http.rs", &[poll]),
         ("crates/thrum-cli/src/tools_page/polls.rs", &[poll]),
         ("crates/thrum-cli/support/tools.css", &[]),
         ("crates/thrum-app/web/interface-input.js", &[interface]),

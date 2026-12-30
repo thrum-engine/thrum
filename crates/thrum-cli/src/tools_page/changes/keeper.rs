@@ -13,33 +13,13 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Change, Kept, Reading, TOLD, What, who};
+use super::{Change, Errand, Kept, Reading, TOLD, What, who};
 use crate::{
     catalog, fs,
     refusal::{Refusal, document},
     tools_page::broker::Broker,
     written::{Sources, Spot, Thing},
 };
-
-/// Something to look up in the source, or to write there.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Errand {
-    /// What the source says of a value that has just been changed.
-    Note(u64),
-    List {
-        client: String,
-        id: u64,
-    },
-    Keep {
-        client: String,
-        id: u64,
-        change: u64,
-    },
-    /// The source as it is now goes to the compiler.
-    Building,
-    /// What went to the compiler last is what runs.
-    Running,
-}
 
 #[derive(PartialEq, Eq)]
 struct WriteStamp {

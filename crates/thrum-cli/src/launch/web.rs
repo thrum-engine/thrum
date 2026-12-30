@@ -1,5 +1,6 @@
 use crate::fs;
 use std::{
+    collections::BTreeMap,
     fmt::Write as _,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
@@ -14,28 +15,37 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Edits, Session};
+use super::{
+    build::{self, Built, SoundModule},
+    edits::Edits,
+};
+use crate::own::Session;
 use crate::{
     Result,
     args::{GameCommand, Page},
-    catalog::AssetWatch,
+    catalog::promotion::AssetWatch,
     engine::Stage,
     rules::Cargo,
     tools_page,
 };
 
-mod candidate;
+pub(super) mod candidate;
 pub(super) mod dev_entry;
 mod inputs;
-mod loops;
-pub(super) use loops::LOOK;
+pub(super) mod loops;
 
 const PAGE: &str = include_str!("../../support/play.html");
 const ENTRY_LIMIT: usize = 512 * 1024;
 const DEV_LIMIT: usize = 64 * 1024 * 1024;
 
+struct Pending {
+    number: u64,
+    root: PathBuf,
+    result: Option<Value>,
+}
+
 struct Edition {
-    pending: Option<candidate::Pending>,
+    pending: Option<Pending>,
     outcome: Option<Value>,
     generation: u64,
     root: PathBuf,
@@ -44,14 +54,56 @@ struct Edition {
     resume: Option<String>,
     handoff: Option<String>,
     latest: Option<String>,
-    sound: Option<Arc<super::SoundModule>>,
+    sound: Option<Arc<SoundModule>>,
+}
+
+impl Edition {
+    fn generation_message(&self) -> String {
+        self.pending.as_ref().map_or_else(
+            || self.generation.to_string(),
+            |pending| format!("check-{}", pending.number),
+        )
+    }
+    fn report(&mut self, validation: bool, generation: Option<u64>, value: Value) {
+        if validation {
+            if let Some(pending) = self.pending.as_mut()
+                && generation == Some(pending.number)
+            {
+                pending.result = Some(value);
+            }
+        } else if generation == Some(self.generation) {
+            self.outcome = Some(value);
+        }
+    }
+    fn serve_candidate(&self, path: &str) -> io::Result<Option<(&'static str, Vec<u8>)>> {
+        let Some(pending) = self.pending.as_ref() else {
+            return Ok(None);
+        };
+        let Some(file) = path.strip_prefix("/__thrum/candidate") else {
+            return Ok(None);
+        };
+        let mime = match file {
+            "/" => {
+                return Ok(Some((
+                    "text/html",
+                    include_bytes!("../../support/validate.html").to_vec(),
+                )));
+            }
+            "/game.js" => "text/javascript",
+            "/game_bg.wasm" => "application/wasm",
+            "/pass.json" | "/content.json" => "application/json",
+            snippet if bindgen_snippet(snippet) => "text/javascript",
+            _ => return Ok(None),
+        };
+        Ok(Some((mime, fs::read(pending.root.join(&file[1..]))?)))
+    }
 }
 
 pub(super) fn serve(
     cargo: &Cargo<'_>,
     options: &GameCommand,
     output: &Path,
-    wasm: &super::Built,
+    wasm: &Built,
     watch: &AssetWatch,
     tools: Option<&tools_page::Browser>,
 ) -> Result<()> {
@@ -221,7 +273,7 @@ fn initial(
     if let Some([width, height]) = options.trace_size {
         write!(scene, r#" style="width:{width}px;height:{height}px""#)?;
     }
-    let sound = super::sound_module(cargo, Stage::Making)?.map(Arc::new);
+    let sound = build::sound_module(cargo, Stage::Making)?.map(Arc::new);
     let page = GamePage {
         origin,
         sound: sound.is_some(),
@@ -324,6 +376,59 @@ pub(super) struct Server {
     edition: Arc<Mutex<Edition>>,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<io::Result<()>>>,
+}
+
+impl Server {
+    pub(in crate::launch) fn serving(&self, number: u64) -> bool {
+        self.edition.lock().expect("game server edition").generation == number
+    }
+
+    pub(in crate::launch) fn stopped(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(thread::JoinHandle::is_finished)
+    }
+
+    pub(in crate::launch) fn refresh_content(
+        &self,
+        base: &Path,
+        notify: impl FnOnce() -> Result<Value>,
+    ) -> Result<Value> {
+        let (root, previous) = {
+            let edition = self.edition.lock().expect("game server edition");
+            let previous = fs::read(edition.root.join(inputs::CONTENT))?;
+            inputs::write_content(base, &edition.root)?;
+            (edition.root.clone(), previous)
+        };
+        match notify() {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
+                // A tab opened after the refusal must still get the last
+                // accepted content. Avoid holding the edition during a request.
+                let _guard = self.edition.lock().expect("game server edition");
+                fs::write(root.join(inputs::CONTENT), previous)?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(in crate::launch) fn store_shaders(&self, hooks: &BTreeMap<String, String>) -> Result<()> {
+        let edition = self.edition.lock().expect("game server edition");
+        fs::write(
+            edition.root.join(inputs::SHADERS),
+            serde_json::to_vec(hooks)?,
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::launch) fn store_effects(&self, effects: &BTreeMap<String, Value>) -> Result<()> {
+        let edition = self.edition.lock().expect("game server edition");
+        fs::write(
+            edition.root.join(inputs::EFFECTS),
+            serde_json::to_vec(effects)?,
+        )?;
+        Ok(())
+    }
 }
 
 impl Server {
@@ -481,7 +586,7 @@ fn respond(
         );
     }
     if let (Some("GET"), Some(input)) = (method, input) {
-        let bytes = input.read(edition)?;
+        let bytes = input.read(&edition.lock().expect("game server edition").root)?;
         return response(reader.get_mut(), "200 OK", "application/json", &bytes);
     }
     if method == Some("POST") && matches!(path, "/__thrum/validated" | "/__thrum/outcome") {
