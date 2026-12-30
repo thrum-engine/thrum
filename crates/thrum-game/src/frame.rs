@@ -1190,13 +1190,52 @@ impl ViewerScreen {
         world: &'a PublishedContext,
         index: &'a thrum_core::sim::PublicationIndex,
     ) -> standing::Standing<'a> {
-        self.places_from(
+        Self::on_page(
+            world,
+            index,
+            #[cfg(feature = "multiplayer")]
+            &self.prediction,
+            &self.places,
+        )
+    }
+
+    fn on_page<'a>(
+        world: &'a PublishedContext,
+        index: &'a thrum_core::sim::PublicationIndex,
+        #[cfg(feature = "multiplayer")]
+        prediction: &'a crate::game::multiplayer::prediction::Presentation,
+        places: &'a standing::Kept,
+    ) -> standing::Standing<'a> {
+        standing::Standing::new(
             standing::Placement {
                 hierarchy: &world.hierarchy,
                 environment: &world.environment,
                 pause: world.pause.as_ref(),
             },
             standing::Source::Page(index),
+            #[cfg(feature = "multiplayer")]
+            prediction,
+            places,
+        )
+    }
+
+    #[cfg(not(thrum_flat))]
+    pub(crate) fn for_figures<'a>(
+        &'a mut self,
+        world: &'a PublishedContext,
+        index: &'a thrum_core::sim::PublicationIndex,
+    ) -> crate::game::figures::FigureFrame<'a> {
+        self.figures.frame(
+            Self::on_page(
+                world,
+                index,
+                #[cfg(feature = "multiplayer")]
+                &self.prediction,
+                &self.places,
+            ),
+            self.looks.get_mut(),
+            &mut self.diagnostics,
+            self.view3d,
         )
     }
 

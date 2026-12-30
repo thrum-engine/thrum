@@ -2,8 +2,6 @@
 //! elsewhere. Presentation holds the only endpoints a frame can read.
 
 use super::Presentation;
-#[cfg(not(thrum_flat))]
-use crate::frame::standing::Standing;
 use crate::game::screen::recipe::FrameRecipe;
 mod camera;
 #[cfg(not(thrum_flat))]
@@ -38,34 +36,59 @@ impl<'a> FrameDriver<'a> {
     pub(crate) fn collect_sound_warnings(&mut self, warnings: &'a mut Vec<String>) {
         self.sound_warnings = Some(warnings);
     }
-
-    #[cfg(any(test, not(thrum_flat)))]
-    pub(crate) fn select(&mut self, viewer: usize) {
-        assert!(viewer < self.presentation.viewers().len());
-        self.viewer = viewer;
-    }
 }
 
 #[cfg(not(thrum_flat))]
 impl FrameDriver<'_> {
-    pub(crate) fn screen(&self) -> &crate::frame::ViewerScreen {
-        &self.presentation.viewers()[self.viewer]
+    /// Each viewer takes the same published inputs into its own animation history.
+    pub(crate) fn sample_all_figures(&mut self) {
+        let rate = self.definition.program().rate();
+        for screen in &mut self.presentation.viewers {
+            Self::note_figures(screen, &mut self.presentation.published, rate, self.hosted);
+        }
     }
-    pub(crate) fn screen_mut(&mut self) -> &mut crate::frame::ViewerScreen {
-        &mut self.presentation.viewers_mut()[self.viewer]
+
+    fn note_figures(
+        screen: &mut crate::frame::ViewerScreen,
+        pair: &mut super::PublishedPair,
+        rate: u32,
+        hosted: bool,
+    ) {
+        let current = &pair.current;
+        let Some(inputs) =
+            screen
+                .figures
+                .begin_sample(&current.page, &current.context.bodies, || {
+                    pair.cast.gather(current)
+                })
+        else {
+            return;
+        };
+        screen.for_figures(&current.context, &pair.slots).sample(
+            &inputs,
+            &current.context.bodies,
+            rate,
+            hosted,
+        );
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn asset_cache(&self) -> &thrum_animation::AssetCache {
-        self.presentation.asset_cache()
-    }
-    pub(crate) fn hosted(&self) -> bool {
-        self.hosted
-    }
-    pub(crate) fn rate(&self) -> u32 {
-        self.definition.program().rate()
-    }
-    pub(crate) fn published(&self) -> &super::PublishedPair {
-        self.presentation.published()
+
+    fn draw_figures(&mut self, alpha: f32, dt: f32, viewport: Option<[f32; 2]>) {
+        let pair = &mut self.presentation.published;
+        let screen = &mut self.presentation.viewers[self.viewer];
+        // An entire world can arrive without a local tick.
+        Self::note_figures(screen, pair, self.definition.program().rate(), self.hosted);
+        if screen.figures.has_no_host() {
+            return;
+        }
+        screen.for_figures(&pair.current.context, &pair.slots).draw(
+            alpha,
+            dt,
+            viewport,
+            #[cfg(not(target_arch = "wasm32"))]
+            &self.presentation.products,
+            #[cfg(not(target_arch = "wasm32"))]
+            self.hosted,
+        );
     }
 }
 
@@ -107,20 +130,6 @@ impl FrameDriver<'_> {
 }
 
 impl FrameDriver<'_> {
-    #[cfg(not(thrum_flat))]
-    pub(crate) fn placed(&self) -> Standing<'_> {
-        self.presentation.viewers()[self.viewer].standing(
-            &self.presentation.published().current().context,
-            self.presentation.published().slots(),
-        )
-    }
-
-    #[cfg(not(thrum_flat))]
-    pub(crate) fn figure_inputs(&mut self) -> std::sync::Arc<super::cast::FigureInputs> {
-        let pair = &mut self.presentation.published;
-        pair.cast.gather(&pair.current)
-    }
-
     pub(crate) fn render(
         &mut self,
         dt: f32,
@@ -305,7 +314,7 @@ impl FrameDriver<'_> {
         }
         // Before anything that is drawn in a hand or beside one.
         #[cfg(not(thrum_flat))]
-        self.draw_figures(&page, alpha, tick.dt().float(), effective_viewport);
+        self.draw_figures(alpha, tick.dt().float(), effective_viewport);
         let max_particles = self.definition.views()[frame_scene].max_particles();
         #[cfg(not(thrum_flat))]
         self.settle_drawn3d([alpha, dt], effective_viewport, max_particles);
@@ -766,5 +775,22 @@ impl FrameDriver<'_> {
                 };
                 driver.render(dt, sample_alpha, area, world_is_theirs && viewer == 0)
             })
+    }
+}
+
+#[cfg(test)]
+mod inspection {
+    impl super::FrameDriver<'_> {
+        pub(crate) fn select(&mut self, viewer: usize) {
+            assert!(viewer < self.presentation.viewers().len());
+            self.viewer = viewer;
+        }
+        #[cfg(not(thrum_flat))]
+        pub(crate) fn figure_inputs(
+            &mut self,
+        ) -> std::sync::Arc<crate::presentation::FigureInputs> {
+            let pair = &mut self.presentation.published;
+            pair.cast.gather(&pair.current)
+        }
     }
 }

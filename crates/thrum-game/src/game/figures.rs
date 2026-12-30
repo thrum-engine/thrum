@@ -30,6 +30,16 @@ mod lately;
 mod stage;
 mod tread;
 
+/// A figure can use its viewer's poses and published positions. It cannot
+/// select another viewer, replace an endpoint or operate the display.
+pub(crate) struct FigureFrame<'a> {
+    standing: crate::frame::standing::Standing<'a>,
+    figures: &'a mut Figures,
+    looks: &'a mut crate::frame::look::Looks,
+    diagnostics: &'a mut Vec<String>,
+    view: Option<crate::frame::camera3d::View>,
+}
+
 /// The figures of one screen.
 #[derive(Default)]
 pub(crate) struct Figures {
@@ -43,6 +53,22 @@ pub(crate) struct Figures {
 }
 
 impl Figures {
+    pub(crate) fn frame<'a>(
+        &'a mut self,
+        standing: crate::frame::standing::Standing<'a>,
+        looks: &'a mut crate::frame::look::Looks,
+        diagnostics: &'a mut Vec<String>,
+        view: Option<crate::frame::camera3d::View>,
+    ) -> FigureFrame<'a> {
+        FigureFrame {
+            standing,
+            figures: self,
+            looks,
+            diagnostics,
+            view,
+        }
+    }
+
     fn ensure_host(&mut self) {
         if self.host.is_none() {
             self.host = self.make.map(|make| (make.0)());
@@ -202,7 +228,7 @@ impl Figures {
 pub(super) struct Bodies(Option<Box<dyn host::Host>>);
 
 impl Figures {
-    pub(super) fn has_no_host(&self) -> bool {
+    pub(crate) fn has_no_host(&self) -> bool {
         self.host.is_none()
     }
     #[cfg(any(feature = "dev", debug_assertions))]

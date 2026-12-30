@@ -58,12 +58,7 @@ impl TestGame {
         {
             return;
         }
-        let viewers = self.screens.active().viewers().len();
-        let mut driver = self.driver();
-        for viewer in 0..viewers {
-            driver.select(viewer);
-            driver.sample_figures();
-        }
+        self.driver().sample_all_figures();
     }
 }
 

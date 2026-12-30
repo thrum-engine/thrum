@@ -13,6 +13,8 @@ use crate::{
 use std::sync::Arc;
 #[cfg(not(thrum_flat))]
 mod cast;
+#[cfg(not(thrum_flat))]
+pub(crate) use cast::FigureInputs;
 pub(crate) mod driver;
 mod leaving;
 
