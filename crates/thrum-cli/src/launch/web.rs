@@ -51,13 +51,14 @@ pub(super) fn serve(
     cargo: &Cargo<'_>,
     options: &GameCommand,
     output: &Path,
-    wasm: &Path,
+    wasm: &super::Built,
     watch: &AssetWatch,
     tools: Option<&tools_page::Browser>,
 ) -> Result<()> {
     let session = Session::new(output)?;
-    let (tools, server, page) = initial(cargo, options, &session, wasm, watch, tools, false)?;
-    let mut edits = Edits::new(cargo)?;
+    let (tools, server, page) =
+        initial(cargo, options, &session, &wasm.program, watch, tools, false)?;
+    let mut edits = Edits::new(cargo, &wasm.reported)?;
     let mut generation = 1;
     loop {
         if server

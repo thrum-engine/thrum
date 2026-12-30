@@ -84,6 +84,18 @@ impl Live {
         self.changes.verify(&self.accepted, changes::Check::Startup)
     }
 
+    pub(super) fn verify_build(
+        &self,
+        report: &crate::direct::Reported,
+    ) -> Result<Option<changes::Discovery>> {
+        self.changes
+            .built(&self.accepted, changes::Check::Startup, report)
+    }
+
+    pub(super) fn started(&mut self, found: Option<changes::Discovery>) {
+        self.changes.installed(&mut self.accepted, found);
+    }
+
     /// A program that was started again has the shaders of its build. Give it those saved since.
     fn give_again(&mut self, host: &mut AgentGame) -> Result<()> {
         // Whatever was saved, a rule that hangs would keep it out.
@@ -139,7 +151,7 @@ impl Live {
             engine: self.engine.clone(),
         };
         let save::Prepared {
-            next,
+            mut next,
             plan,
             held,
             assets,
@@ -160,7 +172,7 @@ impl Live {
         self.attempted = generation;
         let art = generation > self.drawn;
         let cook_ms = elapsed(cook);
-        let promotion = if plan.code {
+        let (promotion, discovery) = if plan.code {
             self.generation += 1;
             host.tools.bridge.source_built(false);
             let promotion = match promote_code(host, &cargo, self, &next) {
@@ -193,7 +205,7 @@ impl Live {
                 // The game goes on with what it had, and so does a replay beside it.
                 crate::fs::write(self.base.join(catalog::SCENERY), held)?;
             }
-            promoted?
+            (promoted?, None)
         };
         let status = if promotion.reply["waiting_for_tab"] == true {
             Value::Null
@@ -222,6 +234,7 @@ impl Live {
             self.assets = assets;
         }
         self.drawn = generation;
+        self.changes.installed(&mut next, discovery);
         self.accepted = next;
         host.unconfirmed.confirmed();
         Ok(reply)
@@ -235,7 +248,7 @@ fn promote_code(
     cargo: &Cargo<'_>,
     live: &Live,
     edition: &changes::Edition,
-) -> Result<Promotion> {
+) -> Result<(Promotion, Option<changes::Discovery>)> {
     let command = &live.command;
     let number = live.generation;
     if let Some(server) = &host.web {
@@ -248,7 +261,9 @@ fn promote_code(
                 edition,
             )
         })?;
-        live.changes.verify(edition, changes::Check::Candidate)?;
+        let discovery =
+            live.changes
+                .built(edition, changes::Check::Candidate, &built.built.reported)?;
         let handoff = Instant::now();
         let outcome = server.promote(&host.tools.bridge, cargo, &built.built, &built.pass);
         // Hidden validation can refuse the bundle before a switch. Once it
@@ -259,17 +274,17 @@ fn promote_code(
         let reply = outcome?;
         super::web::tell_prints(cargo, &host.tools.bridge)?;
         built.accepted(cargo)?;
-        return Ok(Promotion::compiled(
-            &built,
-            handoff,
-            reply,
-            built.built.units.clone(),
+        return Ok((
+            Promotion::compiled(&built, handoff, reply, built.built.units.clone()),
+            discovery,
         ));
     }
     let built = warm::build(cargo, &live.output, || {
         mac_reload::build_parts(cargo, &host.session, number, edition)
     })?;
-    live.changes.verify(edition, changes::Check::Candidate)?;
+    let discovery =
+        live.changes
+            .built(edition, changes::Check::Candidate, &built.built.reported)?;
     let handoff = Instant::now();
     let library = host
         .native
@@ -345,7 +360,7 @@ fn promote_code(
     let mut result = Promotion::compiled(&built, handoff, reply, built.built.units.clone());
     result.direct = built.built.direct;
     host.native = Some(built.built);
-    Ok(result)
+    Ok((result, discovery))
 }
 
 struct Promotion {

@@ -297,8 +297,10 @@ impl Answer {
 pub(crate) struct Inputs(String, bool);
 
 mod files;
+mod reported;
 mod resolution;
 pub(crate) use files::Sources;
+pub(crate) use reported::Reported;
 
 impl Inputs {
     /// `fixed` is what the caller knows must not change. To it this adds this tool, the compiler,

@@ -44,6 +44,7 @@ pub(super) struct MacParts {
     /// The game library the host loads. None is a whole program, which holds its game.
     pub(super) game_dylib: Option<PathBuf>,
     pub(super) units: Vec<String>,
+    pub(super) reported: direct::Reported,
     /// How long the compiler and the linker took, when they ran directly rather than through
     /// Cargo.
     pub(super) direct: Option<[f64; 2]>,
@@ -58,6 +59,7 @@ struct Engine {
     linker: Linker,
     /// The command Cargo gave the compiler for the game library.
     game: direct::Kept,
+    reported: direct::Reported,
 }
 
 static ENGINE: direct::Memory<Engine> = direct::Memory::new();
@@ -98,7 +100,7 @@ pub(super) fn is_whole(cargo: &Cargo<'_>) -> bool {
 
 /// One of the repository's own examples as one program, under a name of its own for each save.
 fn whole(cargo: &Cargo<'_>, session: &Session, edition: &Edition) -> Result<MacParts> {
-    let (program, units) = super::game_binary(
+    let built = super::game_binary(
         cargo,
         "",
         super::Mode::Mac,
@@ -108,10 +110,11 @@ fn whole(cargo: &Cargo<'_>, session: &Session, edition: &Edition) -> Result<MacP
         session,
     )?;
     Ok(MacParts {
-        host: program,
+        host: built.program,
         engine: None,
         game_dylib: None,
-        units,
+        reported: built.reported,
+        units: built.units,
         direct: None,
     })
 }
@@ -227,6 +230,7 @@ fn compile(
     } = library_build(cargo, edition)?;
     // The toolchain query is independent of game compilation. Refresh it on
     // every save, outside the serial path to a loaded library.
+    let report = direct::Reported::start();
     let (artifacts, linker) = std::thread::scope(|scope| -> Result<_> {
         let linker = scope.spawn(|| Linker::of(cargo, set).map_err(|why| why.to_string()));
         let artifacts = messages_or(&mut build, |messages, text| refusal(cargo, messages, text));
@@ -238,6 +242,7 @@ fn compile(
     crate::editor::learn(cargo, Some(set), &artifacts);
     let mut linker = linker;
     let units = crate::rules::warm::units(&artifacts);
+    let reported = report.cargo(cargo, &artifacts)?;
     let mut game_rlib: Option<PathBuf> = None;
     let mut game_command = None;
     for artifact in &artifacts {
@@ -281,6 +286,7 @@ fn compile(
             library: lib_name,
             linker,
             game,
+            reported: reported.clone(),
         };
         let entry = session.0.join("entry.o");
         let ready =
@@ -289,7 +295,7 @@ fn compile(
         ENGINE.keep(
             &target_dir,
             inputs,
-            (!direct::needs_cargo(cargo)).then_some(engine),
+            (reported.complete() && !direct::needs_cargo(cargo)).then_some(engine),
         );
         library
     } else {
@@ -300,6 +306,7 @@ fn compile(
         engine: Some(shared),
         game_dylib: Some(game_dylib),
         units,
+        reported,
         direct: None,
     })
 }
@@ -345,7 +352,7 @@ impl Engine {
         let started = Instant::now();
         let mut entry_compiler = None;
         let alone = self.linker.alone().is_some();
-        let answer = direct::run(&mut compile, |file| {
+        let answer = self.reported.recompile(&self.game, &mut compile, |file| {
             // The entry needs only the library's signatures, so it compiles beside the rest.
             if alone && file.extension().is_some_and(|ext| ext == "rmeta") {
                 entry_compiler = Some(self.entry(file, &entry)?);
@@ -353,7 +360,7 @@ impl Engine {
             Ok(())
         });
         let entry_compiled = entry_compiler.map(Child::wait_with_output);
-        let answer = answer?;
+        let (answer, report) = answer?;
         if answer.refused() {
             return Err(refusal(cargo, &answer.messages, answer.rendered()));
         }
@@ -361,6 +368,9 @@ impl Engine {
             .filter_map(|file| Some(file.ok()?.path()))
             .find(|path| path.extension().is_some_and(|ext| ext == "rlib"));
         let Some(library) = library.filter(|_| answer.success) else {
+            return Ok(None);
+        };
+        let Some(reported) = report else {
             return Ok(None);
         };
         let compiled = started.elapsed();
@@ -374,6 +384,7 @@ impl Engine {
             engine: Some(self.linker.live.clone()),
             game_dylib: Some(game_dylib),
             units: vec![self.library.clone()],
+            reported,
             direct: Some([compiled, link].map(|time| time.as_secs_f64() * 1000.0)),
         }))
     }

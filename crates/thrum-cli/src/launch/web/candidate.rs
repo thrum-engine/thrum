@@ -20,6 +20,7 @@ use std::{
 
 pub(in crate::launch) struct Bundle {
     pub(in crate::launch) units: Vec<String>,
+    pub(in crate::launch) reported: crate::direct::Reported,
     number: u64,
     root: PathBuf,
 }
@@ -48,12 +49,12 @@ impl Server {
         compact: bool,
         edition: &changes::Edition,
     ) -> Result<Bundle> {
-        let (wasm, units) =
-            game_binary(cargo, "", Mode::Web, true, compact, Some(edition), session)?;
+        let built = game_binary(cargo, "", Mode::Web, true, compact, Some(edition), session)?;
         let root = session.0.join(number.to_string());
-        bind(cargo, &wasm, &root, compact, true)?;
+        bind(cargo, &built.program, &root, compact, true)?;
         Ok(Bundle {
-            units,
+            units: built.units,
+            reported: built.reported,
             number,
             root,
         })

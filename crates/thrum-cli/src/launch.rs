@@ -23,6 +23,7 @@ use crate::{
     Result,
     args::{GameCommand, Mode, Page},
     catalog,
+    direct::Reported,
     engine::{PAGE, Stage},
     metadata,
     one_graph::Graph,
@@ -72,7 +73,7 @@ pub(crate) fn run(
     let session = Session::new(output)?;
     if command.mode == Mode::Serve {
         let executable = build(cargo, digest, Mode::Serve, false, &session)?;
-        let mut launch = Command::new(executable);
+        let mut launch = Command::new(executable.program);
         launch
             .current_dir(cargo.directory)
             .args([
@@ -116,7 +117,11 @@ pub(crate) fn run(
             .iter()
             .any(|arg| matches!(arg.as_str(), "--thrum-fixed" | "--thrum-realtime"))
         || listens;
-    let mut executable = build(cargo, digest, command.mode, dev, &session)?;
+    let Built {
+        program: mut executable,
+        reported,
+        ..
+    } = build(cargo, digest, command.mode, dev, &session)?;
     if single_run {
         let _watch = if command.mode == Mode::Shot
             || listens
@@ -143,7 +148,7 @@ pub(crate) fn run(
         .then(|| tools_page::Server::start(cargo.directory, false, browser))
         .transpose()?;
     let link = tools.as_ref().and_then(|server| server.link.as_ref());
-    let mut edits = Edits::new(cargo)?;
+    let mut edits = Edits::new(cargo, &reported)?;
     let mut child = Running(
         native(
             cargo,
@@ -340,11 +345,10 @@ fn launch_game(
     let is_web = command.mode == Mode::Web;
     // Keep the same edition from compilation through admission. Data
     // saves can remain pending when the first link comes up.
-    let live = editor
+    let mut live = editor
         .then(|| live::Live::new(cargo, command, output))
         .transpose()?;
-    let edition = live.as_ref().map(|live| &live.accepted);
-    let executable = || {
+    let executable = |edition: Option<&changes::Edition>| {
         if is_web
             && let Some(edition) = edition
             && cargo.launch_jobs.is_some()
@@ -359,7 +363,6 @@ fn launch_game(
                     Some(edition),
                     &session,
                 )
-                .map(|(path, _)| path)
             });
         }
         let crate::rules::Checked {
@@ -387,17 +390,22 @@ fn launch_game(
             edition,
             &session,
         )
-        .map(|(path, _)| path)
     };
     let watch = cargo.assets.watch(cargo.directory, cargo.legacy, is_web)?;
     let mut native_parts = None;
     let (tools, web, child, program) = if is_web {
-        let executable = executable()?;
-        if let Some(live) = &live {
-            live.verify_start()?;
+        let executable = executable(live.as_ref().map(|live| &live.accepted))?;
+        if let Some(live) = &mut live {
+            live.started(live.verify_build(&executable.reported)?);
         }
-        let (tools, server) =
-            web::development(cargo, command, &session, &executable, &watch, browser)?;
+        let (tools, server) = web::development(
+            cargo,
+            command,
+            &session,
+            &executable.program,
+            &watch,
+            browser,
+        )?;
         crate::get::the_rest(cargo, crate::get::Wanted::Web)?;
         let child = (command.mcp && command.page == Page::Launcher)
             .then(|| chrome(&session, &server.address))
@@ -418,17 +426,18 @@ fn launch_game(
                 .game_args
                 .windows(2)
                 .any(|pair| pair[0] == "--thrum-crew-side" && pair[1] == "first");
-        let mut command = if let Some(live) = &live {
+        let mut command = if let Some(live) = &mut live {
             // Validate the actual library before opening a device, as on
             // an engine restart. This avoids compiling and linking a second
             // copy of the game just to run its startup checks.
-            let start = || {
+            let mut found = None;
+            let mut start = || {
                 crate::rules::warm::start(
                     cargo,
                     output,
                     || mac_reload::build_parts(cargo, &session, 1, &live.accepted),
                     |parts, pass| {
-                        live.verify_start()?;
+                        found = live.verify_build(&parts.reported)?;
                         stages::time("check_start_ms", || {
                             mac_reload::preflight(cargo, &session, parts, pass)
                         })
@@ -439,13 +448,20 @@ fn launch_game(
                 Err(why) if mac_reload::link_again(&*why) => start()?,
                 result => result?,
             };
+            live.started(found);
             let entry = (entry.as_path(), None);
             let command =
                 native_two_part(cargo.directory, cargo.assets, command, &parts, entry, link)?;
             native_parts = Some(parts);
             command
         } else {
-            native(cargo, command, &executable()?, Some((&entry, None)), link)?
+            native(
+                cargo,
+                command,
+                &executable(None)?.program,
+                Some((&entry, None)),
+                link,
+            )?
         };
         // A recording begins with its own world, so its game cannot go on in another program.
         let goes_on = live.is_some();
@@ -678,9 +694,11 @@ struct Edits {
 }
 
 impl Edits {
-    fn new(cargo: &Cargo<'_>) -> Result<Self> {
+    fn new(cargo: &Cargo<'_>, reported: &Reported) -> Result<Self> {
+        let mut changes = changes::Changes::new(cargo)?;
+        changes.restarted(reported)?;
         Ok(Self {
-            changes: changes::Changes::new(cargo)?,
+            changes,
             pending: None,
         })
     }
@@ -711,10 +729,17 @@ impl Edits {
         match assets.sheets_published(head) {
             Ok(false) => Ok(None),
             // The old game keeps running while the cooker publishes.
-            Ok(true) => Ok(self
-                .pending
-                .take()
-                .map(|(assets, _)| reload(cargo, output, command, assets, watch, session))),
+            Ok(true) => Ok(self.pending.take().map(|(assets, _)| {
+                reload(
+                    cargo,
+                    output,
+                    command,
+                    assets,
+                    watch,
+                    session,
+                    &mut self.changes,
+                )
+            })),
             Err(error) => {
                 self.pending = None;
                 Ok(Some(Err(error)))
@@ -751,6 +776,7 @@ fn reload(
     assets: catalog::Assets,
     watch: &catalog::AssetWatch,
     session: &Session,
+    changes: &mut changes::Changes,
 ) -> Result<(PathBuf, catalog::Assets)> {
     // Publication of newly added sheets can delay this step. Resolve again
     // so the rule check and build don't reuse the graph from before that wait.
@@ -780,21 +806,24 @@ fn reload(
     }
     let executable = if command.mode == Mode::Ios {
         let rebuild_dir = output.join(format!("ios-rebuild-{}", std::process::id()));
-        ios::build_app(
+        let (program, _, reported) = ios::build_app(
             &rebuilt,
             &digest,
             &rebuild_dir,
             development(&rebuilt, command),
-        )?
-        .0
+        )?;
+        changes.restarted(&reported)?;
+        program
     } else {
-        build(
+        let built = build(
             &rebuilt,
             &digest,
             command.mode,
             development(&rebuilt, command),
             session,
-        )?
+        )?;
+        changes.restarted(&built.reported)?;
+        built.program
     };
     Ok((executable, assets))
 }
@@ -833,7 +862,13 @@ pub(crate) fn program(cargo: &Cargo<'_>, output: &Path) -> Result<own::Program> 
     let digest = crate::rules::check(cargo, output)?;
     let session = Session::new(output)?;
     let program = build(cargo, &digest, Mode::Shot, false, &session)?;
-    Ok(own::Program::new(program, session))
+    Ok(own::Program::new(program.program, session))
+}
+
+struct Built {
+    program: PathBuf,
+    units: Vec<String>,
+    reported: Reported,
 }
 
 fn build(
@@ -842,8 +877,8 @@ fn build(
     mode: Mode,
     dev: bool,
     session: &Session,
-) -> Result<PathBuf> {
-    Ok(game_binary(cargo, digest, mode, dev, false, None, session)?.0)
+) -> Result<Built> {
+    game_binary(cargo, digest, mode, dev, false, None, session)
 }
 
 /// The stack of a game's page. Preparing a 3D scene nests more than a page's usual megabyte holds
@@ -865,7 +900,7 @@ fn game_binary(
     compact_web: bool,
     edition: Option<&changes::Edition>,
     session: &Session,
-) -> Result<(PathBuf, Vec<String>)> {
+) -> Result<Built> {
     let graph = if mode == Mode::Web {
         Graph::of(cargo, Stage::Making)?
     } else {
@@ -983,6 +1018,7 @@ fn game_binary(
             .collect::<Result<_>>()?;
         build.env("THRUM_SDK_CONTENT_JSON", serde_json::to_string(&content)?);
     }
+    let report = Reported::start();
     let artifacts = messages(&mut build)?;
     let sdk = source::resolved_thrum(cargo.metadata, cargo.game)?;
     if !artifacts.iter().any(|artifact| {
@@ -1016,7 +1052,15 @@ fn game_binary(
     };
     let made = path.ok_or("Cargo did not report the game executable's path")?;
     let own = session.keep(Path::new(made))?;
-    Ok((own, crate::rules::warm::units(&artifacts)))
+    Ok(Built {
+        program: own,
+        units: crate::rules::warm::units(&artifacts),
+        reported: if matches!(mode, Mode::Shot | Mode::Serve) {
+            report
+        } else {
+            report.cargo(cargo, &artifacts)?
+        },
+    })
 }
 
 #[cfg(test)]

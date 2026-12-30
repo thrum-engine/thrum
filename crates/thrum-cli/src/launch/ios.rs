@@ -20,7 +20,7 @@ use crate::{
     source, targets, tools_page,
 };
 
-use super::{Edits, Session};
+use super::{Edits, Reported, Session};
 
 const MIN_IOS: &str = "18.0";
 
@@ -57,7 +57,7 @@ pub(super) fn build_app(
     digest: &str,
     work: &Path,
     dev: bool,
-) -> Result<(PathBuf, String)> {
+) -> Result<(PathBuf, String, Reported)> {
     let target = cargo.game["targets"]
         .as_array()
         .into_iter()
@@ -68,10 +68,11 @@ pub(super) fn build_app(
     let pkg_name = text(cargo.game, "name")?;
 
     let _turn = turn(cargo, &IosBuild::RUN)?;
-    let (rlib, links) = build_ios_rlib(cargo, pkg_name, digest, dev, &IosBuild::RUN)?;
+    let (rlib, links, reported) = build_ios_rlib(cargo, pkg_name, digest, dev, &IosBuild::RUN)?;
     fs::create_dir_all(work)?;
     let staticlib = link_ios_staticlib(cargo, &lib_name, &rlib, &links, work, &IosBuild::RUN)?;
-    package_ios_app(pkg_name, &staticlib, work)
+    let (app, id) = package_ios_app(pkg_name, &staticlib, work)?;
+    Ok((app, id, reported))
 }
 
 /// One iPhone build of the game's library: the simulator's for `thrum run --ios`, and each slice of
@@ -109,7 +110,7 @@ pub(crate) fn export_staticlib(
         .ok_or("the game must declare a library target (src/lib.rs with pub fn game() -> Game) to export for the iPhone")?;
     let lib_name = text(target, "name")?.replace('-', "_");
     let _turn = turn(cargo, build)?;
-    let (rlib, links) = build_ios_rlib(cargo, text(cargo.game, "name")?, digest, false, build)?;
+    let (rlib, links, _) = build_ios_rlib(cargo, text(cargo.game, "name")?, digest, false, build)?;
     fs::create_dir_all(work)?;
     link_ios_staticlib(cargo, &lib_name, &rlib, &links, work, build)
 }
@@ -146,7 +147,7 @@ fn build_ios_rlib(
     digest: &str,
     dev: bool,
     variant: &IosBuild<'_>,
-) -> Result<(PathBuf, std::collections::BTreeSet<String>)> {
+) -> Result<(PathBuf, std::collections::BTreeSet<String>, Reported)> {
     let mut build = cargo.command("build");
     if let Some(remaps) = variant.export {
         cargo.assets.apply_export(&mut build);
@@ -197,6 +198,7 @@ fn build_ios_rlib(
         .collect::<Result<_>>()?;
     build.env("THRUM_SDK_CONTENT_JSON", serde_json::to_string(&content)?);
 
+    let report = Reported::start();
     let artifacts = messages(&mut build)?;
     let mut links = std::collections::BTreeSet::new();
     links.extend(set.iter().flat_map(Set::searches));
@@ -236,7 +238,12 @@ fn build_ios_rlib(
         }
     }
     let rlib = rlib.ok_or("Cargo did not emit an .rlib for the iOS simulator build")?;
-    Ok((rlib, links))
+    let reported = if variant.export.is_none() {
+        report.cargo(cargo, &artifacts)?
+    } else {
+        report
+    };
+    Ok((rlib, links, reported))
 }
 
 fn link_ios_staticlib(
@@ -528,7 +535,7 @@ pub(super) fn run(
 ) -> Result<()> {
     let session = Session::new(output)?;
     let build_dir = session.0.join("ios-0");
-    let (app, bundle_id) = build_app(cargo, digest, &build_dir, dev)?;
+    let (app, bundle_id, reported) = build_app(cargo, digest, &build_dir, dev)?;
     let watch = cargo.assets.watch(cargo.directory, cargo.legacy, false)?;
     let tools = dev
         .then(|| tools_page::Server::start(cargo.directory, false, browser))
@@ -551,7 +558,7 @@ pub(super) fn run(
         out.flush()?;
     }
 
-    let mut edits = Edits::new(cargo)?;
+    let mut edits = Edits::new(cargo, &reported)?;
     let mut generation: u64 = 0;
     loop {
         if let Some(edition) = edits.ready(cargo, output, command, &watch, &session)? {

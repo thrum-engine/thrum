@@ -1,7 +1,7 @@
 use crate::fs;
 use std::{
-    cell::RefCell,
-    collections::BTreeMap,
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -13,6 +13,9 @@ use crate::{
     rules::{self, Cargo},
 };
 use serde_json::Value;
+
+mod reported;
+pub(super) use reported::Discovery;
 
 const QUIET: Duration = Duration::from_millis(60);
 
@@ -71,7 +74,11 @@ pub(super) struct Changes {
     tried: Files,
     pending: Option<(Files, Instant)>,
     models: RefCell<Models>,
-    external: std::collections::BTreeSet<PathBuf>,
+    external: BTreeSet<PathBuf>,
+    // Files that only the compiler could name, as of the last built program.
+    expanded: reported::Expanded,
+    // A first observation cannot consume an edit that raced the compiler.
+    retry: Cell<bool>,
 }
 
 impl Changes {
@@ -83,8 +90,10 @@ impl Changes {
         let external = Sources::new(cargo, true)?.files();
         Ok(Self {
             base: base.to_owned(),
-            tried: snapshot(base, &workspace, rules.as_ref(), &models, &external)?,
+            tried: snapshot(base, &workspace, rules.as_ref(), &models, external.iter())?,
             external,
+            expanded: BTreeMap::new(),
+            retry: Cell::new(false),
             models,
             workspace,
             rules,
@@ -104,7 +113,7 @@ impl Changes {
                 &workspace,
                 rules.as_ref(),
                 &self.models,
-                &external,
+                external.iter().chain(self.expanded.keys()),
             )?;
             for (file, stamp) in &mut tried {
                 if let Some(previous) = self.tried.get(file) {
@@ -142,9 +151,9 @@ impl Changes {
             &self.workspace,
             self.rules.as_ref(),
             &self.models,
-            &self.external,
+            self.external.iter().chain(self.expanded.keys()),
         )?;
-        if current == self.tried {
+        if current == self.tried && !self.retry.get() {
             self.pending = None;
             return Ok(false);
         }
@@ -155,6 +164,7 @@ impl Changes {
             // renames. A short quiet period keeps multi-file saves together.
             if since.elapsed() >= QUIET {
                 self.pending = None;
+                self.retry.set(false);
                 self.tried = current;
                 return Ok(true);
             }
@@ -184,12 +194,12 @@ fn local_rules(cargo: &Cargo<'_>) -> Result<Option<(PathBuf, PathBuf)>> {
     Ok(Some((manifest, source.to_owned())))
 }
 
-fn snapshot(
+fn snapshot<'a>(
     base: &Path,
     workspace: &Path,
     rules: Option<&(PathBuf, PathBuf)>,
     models: &RefCell<Models>,
-    external: &std::collections::BTreeSet<PathBuf>,
+    external: impl Iterator<Item = &'a PathBuf>,
 ) -> Result<Files> {
     let mut models = models.borrow_mut();
     let mut source = catalog::files(&base.join("src"))?;
@@ -211,7 +221,7 @@ fn snapshot(
         .into_iter()
         .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
         .chain(manifests)
-        .chain(external.iter().cloned())
+        .chain(external.cloned())
     {
         match fs::metadata(&path) {
             Ok(meta) => {
@@ -355,6 +365,7 @@ impl Edition {
 impl Changes {
     pub(super) fn read(&mut self, keep_records: bool) -> Result<Edition> {
         let (files, edition) = self.sample(keep_records)?;
+        self.retry.set(false);
         self.tried = files;
         self.pending = None;
         Ok(edition)
@@ -386,14 +397,19 @@ impl Changes {
     }
 
     fn sample(&self, keep_records: bool) -> Result<(Files, Edition)> {
-        use sha2::{Digest, Sha256};
         let files = snapshot(
             &self.base,
             &self.workspace,
             self.rules.as_ref(),
             &self.models,
-            &self.external,
+            self.external.iter().chain(self.expanded.keys()),
         )?;
+        let edition = self.edition(&files, keep_records)?;
+        Ok((files, edition))
+    }
+
+    fn edition(&self, files: &Files, keep_records: bool) -> Result<Edition> {
+        use sha2::{Digest, Sha256};
         let root = self.base.join("assets/content");
         let (source, catalog) = (self.base.join("src"), self.base.join("src/art.rs"));
         let mut fixed = Sha256::new();
@@ -406,7 +422,7 @@ impl Changes {
         let (mut code, mut content, mut shaders, mut effects) =
             (Sha256::new(), Sha256::new(), Sha256::new(), Sha256::new());
         let mut world = Sha256::new();
-        for (path, readers) in &files {
+        for (path, readers) in files {
             let name = path.as_os_str().as_encoded_bytes();
             let live = match readers.asset {
                 Some(Asset::Content(_)) => Some(&mut content),
@@ -473,22 +489,19 @@ impl Changes {
             }
         }
         let code = code.finalize();
-        Ok((
-            files,
-            Edition {
-                records,
-                code: code.into(),
-                fixed: fixed.finalize().into(),
-                inputs: rules::package::Inputs {
-                    game: format!("{code:x}-{:016x}", writes.finish()),
-                    rules: package.map(|hash| hash.finalize().into()),
-                },
-                content: content.finalize().into(),
-                world: world.finalize().into(),
-                shaders: shaders.finalize().into(),
-                effects: effects.finalize().into(),
+        Ok(Edition {
+            records,
+            code: code.into(),
+            fixed: fixed.finalize().into(),
+            inputs: rules::package::Inputs {
+                game: format!("{code:x}-{:016x}", writes.finish()),
+                rules: package.map(|hash| hash.finalize().into()),
             },
-        ))
+            content: content.finalize().into(),
+            world: world.finalize().into(),
+            shaders: shaders.finalize().into(),
+            effects: effects.finalize().into(),
+        })
     }
 }
 
@@ -682,3 +695,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod generated;
