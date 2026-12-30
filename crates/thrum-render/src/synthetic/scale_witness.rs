@@ -5,10 +5,7 @@ impl PreparedSynthetic {
     /// The exact view uniform region consumed by the pending forward draw.
     #[doc(hidden)]
     pub fn scale_view_witness(&self, target: &OffscreenTarget) -> (&wgpu::Buffer, u64) {
-        (
-            &self.view_buffer,
-            u64::from(self.view_stride) * (target.frame_revision & 1),
-        )
+        self.view_uniform.active(target.frame_revision)
     }
 }
 

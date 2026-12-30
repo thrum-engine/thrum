@@ -11,7 +11,6 @@ use crate::{
     graph::CompiledPass,
     pick::{PickPass, PickView, Thing},
 };
-use wgpu::util::DeviceExt;
 
 impl PreparedSynthetic {
     /// Whether the next picture has a mark, and whether it has an outline.
@@ -27,15 +26,7 @@ impl PreparedSynthetic {
         let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
         record.audience = u32::from(self.view_id.audience());
         record.view_proj = view.view_proj_columns();
-        let mut bytes = vec![0_u8; self.view_stride as usize + size_of_val(&record)];
-        for at in [0, self.view_stride as usize] {
-            bytes[at..at + size_of_val(&record)].copy_from_slice(bytemuck::bytes_of(&record));
-        }
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("steady view"),
-            contents: &bytes,
-            usage: wgpu::BufferUsages::UNIFORM,
-        })
+        self.view_uniform.steady(device, &record)
     }
 }
 
@@ -105,7 +96,10 @@ impl SceneContext<'_> {
                 side,
                 CameraDraw::Forward,
             )?;
-            let offset = self.prepared.view_stride * (self.target.frame_revision & 1) as u32;
+            let offset = self
+                .prepared
+                .view_uniform
+                .offset(self.target.frame_revision);
             self.prepared
                 .draw_rows(&mut picked, (group, offset), &|slot| rows.contains(&slot))?;
         }

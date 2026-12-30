@@ -13,9 +13,9 @@ use super::{
     NativeWitness, PackedInstances, PreparedSynthetic, REACTIVE_FORMAT, RayStructureSelection,
     RenderError, RetainedRayMeshes, SCENE_FORMAT, SYNTHETIC_REVISION, SdrToneStage, ShadowPrepared,
     ShadowSelection, StarPrepared, SunShadowMethod, SurfaceParts, SyntheticScene, TextureClasses,
-    TransformHistory, VIEW_BYTES, VIEW_SLOTS, abi, admit_meshes, camera_culling, cluster,
-    draw_witness_usage, forward, history_gpu, mesh_arena, mesh_rows, native_witness,
-    pack_frame_lighting, packed_light_direction, raytrace, taau, temporal, upload::storage_buffer,
+    TransformHistory, abi, admit_meshes, camera_culling, cluster, forward, history_gpu, mesh_arena,
+    mesh_rows, native_witness, pack_frame_lighting, packed_light_direction, raytrace, taau,
+    temporal, upload::storage_buffer,
 };
 use crate::abi::AbiError;
 use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
@@ -465,30 +465,12 @@ impl PreparedSynthetic {
             tables,
             instance_count,
         );
-        let view_alignment = limits.min_uniform_buffer_offset_alignment.max(1);
-        let view_stride = u32::try_from(VIEW_BYTES)
-            .expect("view record fits u32")
-            .checked_add(view_alignment - 1)
-            .map(|bytes| bytes / view_alignment * view_alignment)
-            .filter(|stride| *stride <= u32::MAX / VIEW_SLOTS)
-            .ok_or(RenderError::ViewBufferCapacity)?;
-        let view_capacity = u64::from(view_stride) * u64::from(VIEW_SLOTS);
-        if view_capacity > limits.max_buffer_size {
-            return Err(RenderError::ViewBufferCapacity);
-        }
-        let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("synthetic ABI2 view"),
-            size: view_capacity,
-            usage: wgpu::BufferUsages::UNIFORM
-                | wgpu::BufferUsages::COPY_DST
-                | draw_witness_usage(),
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(
-            &view_buffer,
-            0,
+        let view_uniform = super::view_uniform::ViewUniform::new(
+            device,
+            queue,
+            limits,
             &scene.view.pack_view(&scene.view, exposure),
-        );
+        )?;
         let view_entries = forward::view_entries(
             meshes.is_some(),
             camera_mode,
@@ -1351,8 +1333,7 @@ impl PreparedSynthetic {
             interface_inputs: None,
             view_layout,
             view_entries,
-            view_buffer,
-            view_stride,
+            view_uniform,
             view_sample: scene.view,
             jitter_phase: 0,
             pending_view: None,

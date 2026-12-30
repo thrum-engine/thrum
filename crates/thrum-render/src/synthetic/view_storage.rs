@@ -43,16 +43,10 @@ impl PreparedSynthetic {
         }
         let device = self.capabilities.device();
         let queue = &self.queue;
-        let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("per-camera ABI2 view"),
-            size: self.view_buffer.size(),
-            usage: self.view_buffer.usage(),
-            mapped_at_creation: false,
-        });
         let exposure = f32::from_bits(self.exposure_bits);
         let mut record = scene.view.view_record(&scene.view, exposure);
         record.audience = u32::from(id.audience());
-        queue.write_buffer(&view_buffer, 0, bytemuck::bytes_of(&record));
+        let view_uniform = self.view_uniform.for_camera(device, queue, &record);
         let history = self.history.for_camera(
             device,
             queue,
@@ -132,7 +126,7 @@ impl PreparedSynthetic {
             world_owner: Arc::clone(&self.world_owner),
             view_id: id,
             owner: Arc::new(()),
-            view_buffer,
+            view_uniform,
             view_sample: scene.view,
             jitter_phase: 0,
             pending_view: None,
@@ -182,7 +176,7 @@ impl PreparedSynthetic {
         }
         swap(&mut self.view_id, &mut next.view_id);
         swap(&mut self.owner, &mut next.owner);
-        swap(&mut self.view_buffer, &mut next.view_buffer);
+        swap(&mut self.view_uniform, &mut next.view_uniform);
         swap(&mut self.view_sample, &mut next.view_sample);
         swap(&mut self.jitter_phase, &mut next.jitter_phase);
         swap(&mut self.pending_view, &mut next.pending_view);

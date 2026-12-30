@@ -79,23 +79,20 @@ impl PreparedSynthetic {
         let shift =
             Mat4::from_translation(Vec3::new(middle[0] - clip[0], middle[1] - clip[1], 0.0));
         let shifted = (shift * Mat4::from_cols_array_2d(&whole)).to_cols_array_2d();
-        let offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
+        let offset = self.view_uniform.offset(target.frame_revision);
         let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
         record.audience = u32::from(self.view_id.audience());
         if drawn != target.extent() {
             record.mip_bias = (drawn[0] as f32 / target.extent()[0] as f32).log2() - 1.0;
         }
         let shaken = Shaken {
-            buffer: self.view_buffer.clone(),
+            buffer: self.view_uniform.buffer().clone(),
             offset: u64::from(offset),
             record,
         };
         record.view_proj = shifted;
-        queue.write_buffer(
-            &self.view_buffer,
-            u64::from(offset),
-            bytemuck::bytes_of(&record),
-        );
+        self.view_uniform
+            .write(queue, target.frame_revision, &record);
         let mut frame = self.contribution_frame(drawn);
         frame.view_proj = shifted;
         let look = Look {
@@ -145,7 +142,7 @@ impl PreparedSynthetic {
             None
         };
         let entries = bindings::entries(
-            view.unwrap_or(&self.view_buffer),
+            view.unwrap_or(self.view_uniform.buffer()),
             &target.aux_buffer,
             visible,
             self.shadow.as_ref().map(bindings::Sun::from),

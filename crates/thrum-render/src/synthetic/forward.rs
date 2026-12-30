@@ -214,7 +214,7 @@ impl PreparedSynthetic {
         target: &OffscreenTarget,
         group: &wgpu::BindGroup,
     ) {
-        let offset = self.view_stride * u32::from(target.frame_revision & 1 != 0);
+        let offset = self.view_uniform.offset(target.frame_revision);
         let bound = if self.bucket_route.is_some() { 2 } else { 1 };
         pass.set_bind_group(0, group, &[offset, 0][..bound]);
     }

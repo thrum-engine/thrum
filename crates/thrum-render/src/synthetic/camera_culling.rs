@@ -233,7 +233,7 @@ impl PreparedSynthetic {
         draw: CameraDraw,
     ) -> Result<(), RenderError> {
         if let Some(route) = &self.bucket_route {
-            let view_offset = self.view_stride * u32::from(revision & 1 != 0);
+            let view_offset = self.view_uniform.offset(revision);
             let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
             let orthographic = matches!(view.projection(), super::Projection::OrthographicFixture);
             return route.draw(
@@ -391,8 +391,10 @@ impl SceneContext<'_> {
             .visibility
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
-        let view_offset =
-            self.prepared.view_stride * u32::from(self.target.frame_revision & 1 != 0);
+        let view_offset = self
+            .prepared
+            .view_uniform
+            .offset(self.target.frame_revision);
         let encoded = prepared.encode_phase(
             self.encoder,
             target,

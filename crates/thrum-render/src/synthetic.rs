@@ -14,7 +14,6 @@ use crate::capabilities::{DeviceContext, RayStructureSelection};
 pub use crate::capabilities::{
     HitRadianceSelection, LampShadowMethod, ShadowSelection, SunShadowMethod,
 };
-use crate::device::draws::draw_witness_usage;
 use crate::features::effect::declaration::EffectGraph;
 use crate::features::effect::state::EffectTime;
 use crate::features::entry::FeatureEntry;
@@ -128,6 +127,7 @@ pub mod translucent;
 mod upload;
 mod view;
 mod view_storage;
+mod view_uniform;
 pub use crate::render_config::display::MetalFxProbe;
 pub use crate::render_config::display::{DisplayOverlay, Reconstruction, SdrToneMap};
 pub(crate) use crate::resources::native::NativeFrame;
@@ -167,14 +167,12 @@ pub use upload::InstanceUploadReport;
 use upload::{InstanceUpload, PackedInstances};
 pub use view::SyntheticView;
 pub(crate) use view::ViewDiscontinuity;
-use view::{AUX_BYTES, Projection};
+use view::{AUX_BYTES, Projection, VIEW_BYTES};
 
 use crate::error::RenderError;
 pub use crate::render_config::{DEPTH_FORMAT, OUTPUT_FORMAT, SYNTHETIC_REVISION};
 use crate::render_config::{MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT};
 
-const VIEW_BYTES: usize = view::VIEW_BYTES;
-const VIEW_SLOTS: u32 = 2;
 pub use mesh::{MeshVertex as SyntheticVertex, SyntheticMesh};
 pub use mesh_selection::{SyntheticMeshChoice, SyntheticMeshes};
 
@@ -293,8 +291,7 @@ pub struct PreparedSynthetic {
     pub(crate) interface_inputs: Option<crate::sprite::interface::SpriteInputs>,
     view_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     view_entries: Vec<wgpu::BindGroupLayoutEntry>,
-    view_buffer: wgpu::Buffer,
-    view_stride: u32,
+    view_uniform: view_uniform::ViewUniform,
     view_sample: SyntheticView,
     jitter_phase: u32,
     pending_view: Option<SyntheticView>,
@@ -619,7 +616,7 @@ pub struct ViewStorage {
     world_owner: Arc<()>,
     view_id: crate::history::RenderViewId,
     owner: Arc<()>,
-    view_buffer: wgpu::Buffer,
+    view_uniform: view_uniform::ViewUniform,
     view_sample: SyntheticView,
     jitter_phase: u32,
     pending_view: Option<SyntheticView>,
@@ -1221,17 +1218,12 @@ impl PreparedSynthetic {
             .prepare_sample(queue, presentation_alpha, view.history_reset());
         self.update_auxiliary_history(queue, target, &view, drawn, output, &light_data);
         let next_revision = self.frame_revision.wrapping_add(1);
-        let view_offset = self.view_stride * u32::from(next_revision & 1 != 0);
         let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
         record.audience = u32::from(self.view_id.audience());
         if drawn != output {
             record.mip_bias = (drawn[0] as f32 / output[0] as f32).log2() - 1.0;
         }
-        queue.write_buffer(
-            &self.view_buffer,
-            u64::from(view_offset),
-            bytemuck::bytes_of(&record),
-        );
+        self.view_uniform.write(queue, next_revision, &record);
         queue.write_buffer(&target.aux_buffer, 0, &view.pack_aux(drawn[0], drawn[1]));
         target.draw_stars =
             self.stars
@@ -1844,8 +1836,8 @@ impl PreparedSynthetic {
         &'a self,
         target: &'a OffscreenTarget,
     ) -> Vec<(&'a wgpu::Buffer, u64, u64)> {
-        let view_offset = u64::from(self.view_stride) * (target.frame_revision & 1);
-        let mut buffers = vec![(&self.view_buffer, view_offset, VIEW_BYTES as u64)];
+        let (view, view_offset) = self.view_uniform.active(target.frame_revision);
+        let mut buffers = vec![(view, view_offset, VIEW_BYTES as u64)];
         let mut add = |buffer: &'a wgpu::Buffer| buffers.push((buffer, 0, buffer.size()));
         add(self.instance_upload.buffer());
         if let Some(visibility) = &target.visibility {

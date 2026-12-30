@@ -240,7 +240,7 @@ impl PreparedSynthetic {
             view_layout: &self.view_layout,
             view_entries: &self.view_entries,
             mesh_view_uniform: wgpu::BufferBinding {
-                buffer: &self.view_buffer,
+                buffer: self.view_uniform.buffer(),
                 offset: 0,
                 size: wgpu::BufferSize::new(super::VIEW_BYTES as u64),
             },
@@ -357,7 +357,7 @@ impl PreparedSynthetic {
                 .as_ref()
                 .map_or_else(Default::default, super::lamp_shadows::LampShadows::reached),
             render_extent,
-            view_uniform_offset: self.view_stride * u32::from(self.frame_revision & 1 != 0),
+            view_uniform_offset: self.view_uniform.offset(self.frame_revision),
             camera: view.camera_position(),
             generation: self.key.device_generation,
             history_reset: view.history_reset(),

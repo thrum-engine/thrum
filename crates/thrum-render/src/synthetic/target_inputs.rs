@@ -171,7 +171,7 @@ impl PreparedSynthetic {
             display: self.display.clone(),
             interface_inputs: self.interface_inputs.clone(),
             view_layout: (*self.view_layout).clone(),
-            view_buffer: self.view_buffer.clone(),
+            view_buffer: self.view_uniform.buffer().clone(),
             view_sample: self.view_sample,
             pending_view: self.pending_view,
             frame_revision: self.frame_revision,

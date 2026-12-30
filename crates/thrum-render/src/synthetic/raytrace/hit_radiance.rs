@@ -257,7 +257,7 @@ impl TracedReflectionView {
                 frame.timings.as_deref_mut(),
             )?
             .ok_or(RenderError::GraphPassMismatch)?;
-        let offset = prepared.view_stride * u32::from(target.frame_revision & 1 != 0);
+        let offset = prepared.view_uniform.offset(target.frame_revision);
         let offsets = [offset, 0];
         let count = 1 + usize::from(prepared.bucket_route.is_some());
         pass.set_pipeline(&self.pipeline);

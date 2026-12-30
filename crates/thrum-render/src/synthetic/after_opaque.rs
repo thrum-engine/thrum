@@ -415,8 +415,10 @@ impl SceneContext<'_> {
         if colour == &self.graph_ids.scene {
             self.target.set_drawn_viewport(&mut pass);
         }
-        let view_offset =
-            self.prepared.view_stride * u32::from(self.target.frame_revision & 1 != 0);
+        let view_offset = self
+            .prepared
+            .view_uniform
+            .offset(self.target.frame_revision);
         let offsets = [view_offset, 0];
         let count = if self.prepared.bucket_route.is_some() {
             2
@@ -449,7 +451,10 @@ impl SceneContext<'_> {
             let mut pass = compiled
                 .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
                 .ok_or(RenderError::GraphPassMismatch)?;
-            let offset = self.prepared.view_stride * u32::from(self.target.frame_revision & 1 != 0);
+            let offset = self
+                .prepared
+                .view_uniform
+                .offset(self.target.frame_revision);
             let offsets = [offset, 0];
             let count = if self.prepared.bucket_route.is_some() {
                 2
