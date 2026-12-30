@@ -1,5 +1,6 @@
 use super::*;
 use crate::error::{FrameGpuError, RenderError};
+use crate::synthetic::CaptureSource;
 
 fn retire(host: &mut Host) {
     // Each poll gets what is left of the one deadline, as before the conversion.
@@ -27,7 +28,7 @@ fn retire(host: &mut Host) {
     );
 }
 
-fn verify(host: &mut Host, extent: [u32; 2]) {
+pub(super) fn verify(host: &mut Host, extent: [u32; 2]) {
     let encoded = host
         .advance(Duration::ZERO)
         .expect("advance")
@@ -319,6 +320,25 @@ fn detached_device_refits_scene_and_presenter_and_refreshes_current_camera() {
     });
 }
 
+fn verify_capture(host: &mut Host, session: u64, source: CaptureSource, depth: bool) {
+    for slot in &host.active.slots {
+        assert_eq!(slot.target.capture_source(), source);
+        assert_eq!(slot.target.copies_depth(), depth);
+    }
+    let extent = host.active.render_extent;
+    verify(host, extent);
+    assert_eq!(host.submitted_capture_omissions(), 0);
+    let image = thrum_test_support::wait::until("restored capture", Duration::from_secs(5), || {
+        drop(host.poll_completed().expect("poll restored target"));
+        host.try_submitted_image().expect("image")
+    });
+    assert_eq!(image.session, session);
+    assert_eq!(image.extent, extent);
+    assert_eq!(image.pixel_source, source);
+    assert_eq!(image.depth.is_some(), depth);
+    host.recycle_submitted_image(image);
+}
+
 #[test]
 fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
     use crate::runtime::staging::SceneBudget;
@@ -383,6 +403,9 @@ fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
         assert!(live.has_free_slot());
         assert_eq!(live.memory(), before);
         verify(&mut live, extent);
+        live.enable_depth_capture(91)
+            .expect("scene light and depth");
+        let tap = live.captures.owner().expect("capture enabled");
         {
             use std::task::{Context, Waker};
             let mut candidate = std::pin::pin!(live.reassemble::<FrameError>(
@@ -398,7 +421,10 @@ fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
             );
         }
         assert!(Arc::ptr_eq(&owner, &live.visual_owner));
-        verify(&mut live, extent);
+        assert!(live.captures.admits(Some(&tap)));
+        verify_capture(&mut live, 91, CaptureSource::SceneLinear, true);
+        // Ending a session leaves its targets installed until the next request.
+        live.disable_submitted_capture();
         let failure = live
             .reassemble::<FrameError>(
                 budget,
@@ -419,7 +445,15 @@ fn a_tight_scene_refusal_restores_parked_slots_and_the_old_scene_draws() {
             matches!(failure, Err(FrameError::Gpu { .. })),
             "{failure:?}"
         );
-        verify(&mut live, extent);
+        assert_eq!(live.submitted_capture_usage(), None);
+        let target = &live.active.slots[0].target;
+        assert_eq!(target.capture_source(), CaptureSource::SceneLinear);
+        assert!(target.copies_depth());
+        // The user can change stages before drawing the first resumed picture.
+        live.enable_submitted_capture(92).expect("switch to SDR");
+        assert!(!live.captures.admits(Some(&tap)));
+        verify_capture(&mut live, 92, CaptureSource::Sdr, false);
+        live.disable_submitted_capture();
         let last = live.last_submission();
         live.reassemble::<FrameError>(
             budget,

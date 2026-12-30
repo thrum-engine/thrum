@@ -567,6 +567,12 @@ mod replacement {
         Some((world, place, old))
     }
 
+    fn verify_return_to_one_player(world: &mut Host) {
+        let extent = world.active.render_extent;
+        world.source_mut().players = 1;
+        super::super::extent::verify(world, extent);
+    }
+
     #[test]
     fn unchanged_passes_still_require_the_new_features_camera_bindings() {
         pollster::block_on(async {
@@ -595,6 +601,9 @@ mod replacement {
                 1,
                 "a stable camera is retained"
             );
+            place.put(Some(Box::new(Eye::new(19))));
+            world.reprepare_scene_contribution().expect("same graph");
+            verify_return_to_one_player(&mut world);
         });
     }
 
@@ -639,12 +648,13 @@ mod replacement {
         pollster::block_on(async {
             let Some((mut world, place, _)) = mounted(
                 "failed_replacement_retires_detached_work_before_the_owner_disappears",
-                1,
+                2,
             )
             .await
             else {
                 return;
             };
+            world.prepare_grid().expect("two players");
             let previous = world
                 .extent_prepare_inputs([96, 48])
                 .expect("inputs")
@@ -660,6 +670,7 @@ mod replacement {
                 !world.admits_extent(&previous),
                 "detached work lost its owner"
             );
+            verify_return_to_one_player(&mut world);
         });
     }
 }

@@ -2,6 +2,7 @@
 //! shell's submission permission, timing sequence, outstanding captures and world
 //! until the caller can transfer the game in one infallible step.
 
+use super::device::ParkedLayout;
 use super::{DevicePrepareInputs, FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource};
 use crate::{
     capabilities::DeviceContext,
@@ -97,7 +98,7 @@ pub struct SceneDevice<'a> {
 /// layout whose targets were actually released, even if the request changed.
 struct ParkedTargets {
     inputs: DevicePrepareInputs,
-    players: Option<u8>,
+    layout: ParkedLayout,
 }
 
 struct Transition<'a, W: FrameWorld, V: SceneSource<W::Page>> {
@@ -108,7 +109,7 @@ struct Transition<'a, W: FrameWorld, V: SceneSource<W::Page>> {
 impl<W: FrameWorld, V: SceneSource<W::Page>> Transition<'_, W, V> {
     fn restore(&mut self) -> Result<(), FrameError> {
         if let Some(parked) = &self.parked {
-            parked.inputs.restore_targets(self.world, parked.players)?;
+            parked.inputs.restore_targets(self.world, parked.layout)?;
             self.parked = None;
         }
         Ok(())
@@ -266,9 +267,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 }
                 let parked = ParkedTargets {
                     inputs: self.device_prepare_inputs()?,
-                    players: self.panes.as_ref().map(|grid| {
-                        u8::try_from(grid.others.len() + 1).expect("at most four player views")
-                    }),
+                    layout: self.parked_layout()?,
                 };
                 self.active.slots.clear();
                 self.active.retired_slots.clear();

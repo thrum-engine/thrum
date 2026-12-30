@@ -259,12 +259,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 
     pub(super) fn discard_split(&mut self) {
+        self.discard_parked_views();
+        self.active.pane = None;
+    }
+
+    /// A feature change retires parked cameras even when the primary
+    /// keeps its slots. Keep their viewport until the slots change too.
+    pub(super) fn discard_parked_views(&mut self) {
         if let Some(scene) = self.prepared.three_d_mut() {
             scene.retire_clusters();
         }
         self.panes = None;
         self.monitors = None;
-        self.active.pane = None;
     }
 
     /// The first sampled eye has already run picture callbacks for all
@@ -379,7 +385,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Build a known layout without asking the source to begin another picture.
     pub(super) fn fit_grid(&mut self, count: u8) -> Result<(), FrameError> {
         let window = self.active.render_extent;
-        if self.panes.as_ref().map_or(count == 1, |grid| {
+        let single = count == 1 && self.active.pane.is_none();
+        if self.panes.as_ref().map_or(single, |grid| {
             grid.window == window && grid.others.len() + 1 == usize::from(count)
         }) {
             return Ok(());

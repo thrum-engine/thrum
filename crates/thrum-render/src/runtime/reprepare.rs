@@ -35,7 +35,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         // target formats stay the same. Invalidate its detached work before
         // mutation and bind each parked camera to the new member on next use.
         if self.panes.is_some() || self.monitors.is_some() {
-            self.discard_split();
+            self.discard_parked_views();
         }
         if let Some(contribution) = &mut self.contribution {
             self.receiver.stage(

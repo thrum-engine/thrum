@@ -2,32 +2,42 @@
 //! frame, timing and capture state only after the candidate has been accepted.
 
 use super::{
-    DevicePrepareInputs, FrameError, FrameWorld, PreparedDevice, PreparedRenderer, RenderWorld,
-    SceneSource,
+    CaptureSource, DevicePrepareInputs, FrameError, FrameWorld, PreparedDevice, PreparedRenderer,
+    RenderWorld, SceneSource,
 };
 use crate::runtime_host::{device::DeviceOwner, prepare, targets};
 use std::sync::Arc;
+
+/// A split records its assembled window in SDR. A whole frame can instead
+/// have a different readback stage and a depth plane, even between taps.
+#[derive(Clone, Copy)]
+pub(super) enum ParkedLayout {
+    Split(u8),
+    Whole {
+        source: CaptureSource,
+        copy_depth: bool,
+    },
+}
 
 impl DevicePrepareInputs {
     pub(super) fn restore_targets<W: FrameWorld, V: SceneSource<W::Page>>(
         &self,
         host: &mut RenderWorld<W, V>,
-        players: Option<u8>,
+        layout: ParkedLayout,
     ) -> Result<(), FrameError> {
         if !self.can_restore(host.device_owner(), host.active.render_extent) {
             return Err(FrameError::InvalidState("stale parked scene"));
         }
-        if let Some(count) = players {
-            host.fit_grid(count)?;
-        } else {
-            let mut slots = targets::prepare_slots(
-                &host.prepared,
-                &host.queue,
-                host.active.render_extent,
-                host.destination(),
-            )?;
-            targets::bind_presenter(&host.prepared, &mut slots, host.presenter.as_ref())?;
-            host.active.slots = slots;
+        match layout {
+            ParkedLayout::Split(count) => host.fit_grid(count)?,
+            ParkedLayout::Whole { source, copy_depth } => {
+                let mut slots = targets::TargetPreparation::new(&host.prepared)
+                    .with_depth_copy(copy_depth)
+                    .shown_on(host.destination())
+                    .prepare_slots(&host.queue, host.active.render_extent, source, None, None)?;
+                targets::bind_presenter(&host.prepared, &mut slots, host.presenter.as_ref())?;
+                host.active.slots = slots;
+            }
         }
         host.reset_replacement_history();
         Ok(())
@@ -35,6 +45,22 @@ impl DevicePrepareInputs {
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
+    pub(super) fn parked_layout(&self) -> Result<ParkedLayout, FrameError> {
+        if let Some(grid) = &self.panes {
+            let count = u8::try_from(grid.others.len() + 1).expect("at most four player views");
+            return Ok(ParkedLayout::Split(count));
+        }
+        let slot = self
+            .active
+            .slots
+            .first()
+            .ok_or(FrameError::InvalidState("no installed frame target"))?;
+        Ok(ParkedLayout::Whole {
+            source: slot.target.capture_source(),
+            copy_depth: slot.target.copies_depth(),
+        })
+    }
+
     fn device_owner(&self) -> DeviceOwner<'_> {
         DeviceOwner {
             device: &self.device,
