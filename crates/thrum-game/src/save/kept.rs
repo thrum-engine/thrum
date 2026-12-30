@@ -668,6 +668,61 @@ mod tests {
     }
 
     #[test]
+    fn record_ids_still_fit_the_original_kept_budget() -> Result {
+        use crate::__derive::Declaration;
+        #[derive(Content)]
+        struct Region;
+        #[derive(Component)]
+        struct Routes([Option<Id<Region>>; 24]);
+        #[derive(Component)]
+        struct Journey(Option<[Id<Region>; 238]>);
+        #[derive(Save)]
+        #[save(max_kib = 1)]
+        struct Packs(Kept<Routes>);
+        #[derive(Save)]
+        #[save(max_kib = 1)]
+        struct Itinerary(Kept<Journey>);
+        static PACK: Declaration = Declaration::new(
+            "pack",
+            module_path!(),
+            "PACK",
+            Prefab::<()>::__requirement(),
+        );
+        fn packs<T: Copy>(count: u32, value: T) -> Kept<T> {
+            Kept {
+                names: vec!["pack".to_owned()],
+                rows: (0..count)
+                    .map(|key| KeptRow {
+                        name: 0,
+                        key,
+                        parent: None,
+                        disabled: false,
+                        position: None,
+                        value,
+                    })
+                    .collect(),
+                error: None,
+            }
+        }
+        crate::__library_load_scope(|| {
+            PACK.__register();
+            let short = Packs(packs(4, Routes([None; 24])));
+            let long = Itinerary(packs(1, Journey(None)));
+            let other = Slot::new("other");
+            let game = Game::new("Routes")
+                .prefab(Prefab::<()>::__declared(&PACK), ())
+                .scene(|_: &mut Scene| {})
+                .test_setup()
+                .with_save(Slot::AUTO, short.clone())
+                .with_save(other, long.clone())
+                .start()?;
+            assert_eq!(game.slot::<Packs>(Slot::AUTO), Loaded::Ready(short));
+            assert_eq!(game.slot::<Itinerary>(other), Loaded::Ready(long));
+            Ok(())
+        })
+    }
+
+    #[test]
     fn compact_captures_must_fit_the_readers_allocation_budget() -> Result {
         let payload = crate::save::SlotBytes::encode(&compact())?;
         assert_eq!(payload.0.len() - crate::save::HEADER_BYTES, 896);

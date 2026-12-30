@@ -366,7 +366,7 @@ pub trait SceneType: Data {
     }
 }
 
-type VisitId<'a> = dyn FnMut(std::any::TypeId, u128, Option<&str>) + 'a;
+type VisitId<'a> = dyn FnMut(std::any::TypeId, u128) + 'a;
 
 /// Canonical writer passed to a game-data derive.
 /// ```
@@ -406,14 +406,9 @@ impl<'a, 'storage> DataWriter<'a, 'storage> {
         }
     }
 
-    pub(crate) fn content_id<'s>(
-        &mut self,
-        kind: std::any::TypeId,
-        key: u128,
-        fixture: impl FnOnce() -> Option<&'s str>,
-    ) {
+    pub(crate) fn content_id(&mut self, kind: std::any::TypeId, key: u128) {
         if let Some(visit) = &mut self.content_ids {
-            visit(kind, key, fixture());
+            visit(kind, key);
         }
     }
 }

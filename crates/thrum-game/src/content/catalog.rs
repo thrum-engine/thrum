@@ -156,20 +156,16 @@ impl Catalog {
         &self,
         kind: TypeId,
         key: u128,
-        fixture: Option<&str>,
         source: impl FnOnce() -> String,
     ) -> Result {
         if self.has_record(kind, key) {
             return Ok(());
         }
-        if let Some(name) = fixture {
-            return self.check_id(kind, name, &source());
-        }
         Err(Error::refused(
             "T0602",
             source(),
-            format!("record ID {key:032x} does not name an existing record"),
-            "Use the name of an existing RON record or add that record.",
+            unknown_key(key, self.lookup(kind)),
+            "Check the RON record name or pass a matching fixture to with_content.",
         ))
     }
 
@@ -179,9 +175,9 @@ impl Catalog {
         source: impl Fn() -> String,
     ) -> Result {
         let mut result = Ok(());
-        value.visit_content_ids(&mut |kind, key, fixture| {
+        value.visit_content_ids(&mut |kind, key| {
             if result.is_ok() {
-                result = self.check_key(kind, key, fixture, &source);
+                result = self.check_key(kind, key, &source);
             }
         });
         result
@@ -204,6 +200,34 @@ impl Catalog {
         self.spellings = BTreeMap::new();
         Ok(Arc::new(self))
     }
+}
+
+// A test fixture supplies a key without the source spelling that RON has.
+// On a refusal, recognize a missing letter in a short, local record name.
+// Otherwise show an example from the right table, without claiming a match.
+fn unknown_key(key: u128, table: Option<&dyn Table>) -> String {
+    let mut reason = format!("record ID {key:032x} does not name an existing record");
+    let Some(table) = table else {
+        return reason;
+    };
+    let mut example = None;
+    let mut shorter = String::new();
+    for name in table.names().take(32).filter(|name| name.len() <= 32) {
+        example.get_or_insert(name);
+        for (start, letter) in name.char_indices() {
+            shorter.clear();
+            shorter.push_str(&name[..start]);
+            shorter.push_str(&name[start + letter.len_utf8()..]);
+            if schema_id(&shorter, &[]) == key {
+                return missing("record", &shorter, Some(name));
+            }
+        }
+    }
+    if let Some(name) = example {
+        use std::fmt::Write;
+        write!(&mut reason, ". One available name is {name:?}").expect("writing to a string");
+    }
+    reason
 }
 
 pub(crate) fn nearest<'a>(name: &str, choices: impl Iterator<Item = &'a str>) -> Option<&'a str> {

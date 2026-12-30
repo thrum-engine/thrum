@@ -364,7 +364,7 @@ impl<T: ContentType> ContentField for Id<T> {
         Ok(id)
     }
     fn references(&self, check: &mut FieldCheck<'_>) -> Result {
-        check.id(TypeId::of::<T>(), self.key, self.fixture_name())
+        check.id(TypeId::of::<T>(), self.key)
     }
 }
 

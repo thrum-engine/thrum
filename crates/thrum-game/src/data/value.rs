@@ -55,7 +55,7 @@ pub(crate) trait Value: Any + Send + Sync {
     ) -> std::result::Result<ValueRef, thrum_core::profile::StateDecodeError>;
     fn copy_to(&self, target: &mut dyn Value);
     fn encode_value(&self, digest: &mut Digest<'_>);
-    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128, Option<&str>));
+    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128));
     fn equals(&self, other: &dyn Value) -> bool;
     fn update_players(&mut self, players: crate::Players<'_>, new_tick: bool);
 }
@@ -165,7 +165,7 @@ impl<T: Data> Value for T {
     fn encode_value(&self, digest: &mut Digest<'_>) {
         self.write(&mut DataWriter::new(digest));
     }
-    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128, Option<&str>)) {
+    fn visit_content_ids(&self, visit: &mut dyn FnMut(TypeId, u128)) {
         self.write(&mut DataWriter::visiting_content_ids(
             &mut Digest::default(),
             visit,

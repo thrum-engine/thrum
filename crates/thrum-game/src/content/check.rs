@@ -155,14 +155,14 @@ impl<'a> FieldCheck<'a> {
         Ok(())
     }
 
-    pub(super) fn id(&self, kind: TypeId, key: u128, fixture: Option<&str>) -> Result {
+    pub(super) fn id(&self, kind: TypeId, key: u128) -> Result {
         let Stage::Validate(catalog) = &self.stage else {
             return Ok(());
         };
         if let Some(name) = catalog.spellings.get(&(kind, key)) {
             catalog.check_id(kind, name, &self.location())
         } else {
-            catalog.check_key(kind, key, fixture, || self.location())
+            catalog.check_key(kind, key, || self.location())
         }
     }
 }

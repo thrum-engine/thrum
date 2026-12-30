@@ -94,26 +94,16 @@ impl FieldCheck<'_> {
 /// let _id = test_id::<Enemy>("bat");
 /// ```
 pub struct Id<T> {
+    // The full ID counts towards a kept row's heap budget even if the field
+    // is absent. Keep spelling hints in the catalog, outside the ID.
     key: u128,
-    hint: [u8; 16],
     marker: PhantomData<fn() -> T>,
 }
 
 impl<T> Id<T> {
-    fn fixture_name(&self) -> Option<&str> {
-        if self.hint == [0; 16] {
-            return None;
-        }
-        let name = std::str::from_utf8(&self.hint)
-            .ok()?
-            .trim_end_matches(char::from(0));
-        (schema_id(name, &[]) == self.key).then_some(name)
-    }
-
     const fn new(name: &str) -> Self {
         Self {
             key: schema_id(name, &[]),
-            hint: [0; 16],
             marker: PhantomData,
         }
     }
@@ -165,7 +155,7 @@ impl<T: ContentType> Data for Id<T> {
         self == other
     }
     fn write(&self, out: &mut DataWriter<'_, '_>) {
-        out.content_id(TypeId::of::<T>(), self.key, || self.fixture_name());
+        out.content_id(TypeId::of::<T>(), self.key);
         self.key.write(out);
     }
 
@@ -182,7 +172,6 @@ impl<T: ContentType> Data for Id<T> {
         let key = u128::dev_decode(value, content)?;
         Ok(Self {
             key,
-            hint: [0; 16],
             marker: PhantomData,
         })
     }
@@ -192,7 +181,6 @@ impl<T: ContentType> Data for Id<T> {
         input.record(TypeId::of::<T>(), key)?;
         Ok(Self {
             key,
-            hint: [0; 16],
             marker: PhantomData,
         })
     }
@@ -207,13 +195,7 @@ impl<T: ContentType> Data for Id<T> {
 /// assert_eq!(test_id::<Enemy>("bat"), test_id::<Enemy>("bat"));
 /// ```
 pub fn test_id<T: ContentType>(name: &str) -> Id<T> {
-    let mut id = Id::new(name);
-    // Keep a short fixture spelling beside the test value for diagnostics.
-    // The full key remains authoritative for names of every length.
-    if let Some(target) = id.hint.get_mut(..name.len()) {
-        target.copy_from_slice(name.as_bytes());
-    }
-    id
+    Id::new(name)
 }
 
 pub use crate::ids::content::IdDeclaration;
@@ -881,6 +863,45 @@ validators!((), (A), (A, B), (A, B, C), (A, B, C, D));
 #[cfg(test)]
 mod tests {
     use super::{Source, unlisted};
+
+    #[test]
+    fn missing_fixture_guidance_uses_only_the_right_table() {
+        use crate::{Content, Game, Id, Resource, Scene, test_id};
+        #[derive(Content)]
+        struct Mammal;
+        #[derive(Resource)]
+        struct Selection(Id<Bird>);
+
+        let refusal = |name: &str, earlier: usize| {
+            let mut setup = Game::new("Fixture names")
+                .resource(Selection(test_id(name)))
+                .scene(|_: &mut Scene| {})
+                .test_setup()
+                .with_content("bat", Mammal)
+                .with_content("wíng", Bird);
+            for index in 0..earlier {
+                setup = setup.with_content(format!("bird{index:02}"), Bird);
+            }
+            let error = setup.start().err().expect("unresolved bird fixture");
+            assert_eq!(error.code(), "T0602");
+            error.to_string()
+        };
+
+        let missing = refusal("wng", 0);
+        assert!(missing.contains("unknown record \"wng\""));
+        assert!(missing.contains("nearest name is \"wíng\""));
+
+        let wrong_kind = refusal("bt", 0);
+        assert!(wrong_kind.contains("Selection"));
+        assert!(wrong_kind.contains("record ID"));
+        assert!(wrong_kind.contains("\"wíng\""));
+        assert!(!wrong_kind.contains("\"bat\""));
+
+        let later = refusal("wng", 32);
+        assert!(later.contains("record ID"));
+        assert!(later.contains("\"bird00\""));
+        assert!(later.contains("with_content"));
+    }
 
     #[test]
     fn catalog_values_keep_their_recorded_names() {

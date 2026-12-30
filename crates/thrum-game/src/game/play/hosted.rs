@@ -470,7 +470,7 @@ impl World {
         let mut scene_references = Vec::new();
         let content = &game.definition.program().content;
         let scene_type = state.stage.scene_value.as_ref().map(|value| {
-            value.0.visit_content_ids(&mut |kind, key, _| {
+            value.0.visit_content_ids(&mut |kind, key| {
                 if let Some(name) = content.reference_name(kind, key) {
                     scene_references.push(name);
                 }
