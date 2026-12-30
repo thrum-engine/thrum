@@ -20,14 +20,23 @@ use crate::{
 pub(crate) struct Layout(Vec<MapLayout>);
 
 impl TryFrom<Vec<MapLayout>> for Layout {
-    type Error = &'static str;
+    type Error = crate::Error;
 
     fn try_from(maps: Vec<MapLayout>) -> Result<Self, Self::Error> {
         let layout = Self(maps);
-        layout
-            .fits()
-            .then_some(layout)
-            .ok_or("the recorded actions do not fit an input frame")
+        if !layout.fits() {
+            return Err(crate::Error::invalid(
+                "recording",
+                "the recorded actions do not fit an input frame",
+            ));
+        }
+        super::check_action_names(layout.0.iter().map(|map| {
+            (
+                std::borrow::Cow::Borrowed(map.name.as_str()),
+                map.fields.iter().map(|field| field.name.as_str()),
+            )
+        }))?;
+        Ok(layout)
     }
 }
 
@@ -806,6 +815,55 @@ mod tests {
         let carry = Carry::between(&old, &retyped).expect("a layout that fits");
         assert_eq!(carry.gone(&sample, &before).count(), 3);
         assert!(Carry::between(&layout(&[("huge", axis, 99)]), &new).is_none());
+    }
+
+    #[test]
+    fn one_recorded_map_cannot_alias_two_live_types() -> crate::Result {
+        use crate::{Actions, input::frame::Map};
+
+        let first = {
+            #[derive(Actions)]
+            struct Pair {
+                #[bind(Key::F)]
+                fire: Button,
+            }
+            Map::of::<Pair>()
+        };
+        let second = {
+            #[derive(Actions)]
+            struct Pair {
+                #[bind(Key::I)]
+                fire: Button,
+            }
+            Map::of::<Pair>()
+        };
+        assert_ne!(first.kind(), second.kind());
+        assert_eq!(first.name, second.name);
+        let shared = Maps::layout([first, first].into_iter())?;
+        assert_eq!(shared.read_by_rules().count(), 1);
+        let Err(error) = Maps::layout([first, second].into_iter()) else {
+            panic!("a carried press for the second map would reach the first");
+        };
+        assert!(error.to_string().contains("Pair"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_recorded_control_has_one_position_in_its_frame() {
+        let fields = [("jump", Button::SCHEMA_ID, 3, 0)];
+        let mut pair = Layout::default();
+        pair.add("game::left::Steer", &fields, &[]);
+        pair.add("game::right::Steer", &fields, &[]);
+        let read = |recorded: &Layout| {
+            serde_json::from_slice::<Layout>(&serde_json::to_vec(recorded).unwrap())
+        };
+        read(&pair).unwrap();
+        pair.0[1].name = pair.0[0].name.clone();
+        let repeated = read(&pair).unwrap_err();
+        assert!(repeated.to_string().contains("left::Steer"), "{repeated}");
+        let actions = [("jump", Button::SCHEMA_ID, 3); 2];
+        let repeated = read(&layout(&actions)).unwrap_err();
+        assert!(repeated.to_string().contains("jump"), "{repeated}");
     }
 
     #[test]

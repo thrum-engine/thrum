@@ -70,6 +70,36 @@ impl Map {
     }
 }
 
+/// A live control is keyed by its Rust type. A recording, remap or carried
+/// turn can address it only by the published map and field names.
+fn check_action_names<'a, Fields>(
+    maps: impl Iterator<Item = (std::borrow::Cow<'a, str>, Fields)>,
+) -> Result
+where
+    Fields: Iterator<Item = &'a str>,
+{
+    let mut names = std::collections::BTreeSet::new();
+    for (name, fields) in maps {
+        if names.contains(&name) {
+            return Err(Error::invalid(
+                name,
+                "two action maps record with this name. Give them distinct names.",
+            ));
+        }
+        let mut actions = std::collections::BTreeSet::new();
+        for field in fields {
+            if !actions.insert(field) {
+                return Err(Error::invalid(
+                    name,
+                    format!("the action {field} occurs twice in this map"),
+                ));
+            }
+        }
+        names.insert(name);
+    }
+    Ok(())
+}
+
 /// The same type-erased maps hold sampled and admitted input. Values stay in typed arrays.
 #[derive(Default)]
 pub(crate) struct Maps {
@@ -253,6 +283,12 @@ impl Maps {
                 unique.push(map);
             }
         }
+        check_action_names(unique.iter().map(|map| {
+            (
+                crate::names::presented(map.name),
+                map.slots.iter().map(|field| field.0),
+            )
+        }))?;
         unique.sort_unstable_by_key(|map| crate::names::presented(map.name));
         let bits = unique
             .iter()
