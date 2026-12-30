@@ -57,18 +57,28 @@ fn wait_setting(text: Option<&str>) -> Result<Duration, String> {
     })
 }
 
+fn open(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true).append(true).create(true).open(path)
+}
+
 /// Waits up to `wait` for the lock at `path`. `None` when it was not granted in that time.
 fn lock(path: &Path, wait: Duration, with: With) -> Result<Option<File>, Box<dyn Error>> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let open = |path: &Path| {
-        let mut options = File::options();
-        options.read(true).append(true).create(true).open(path)
-    };
     // Whoever is next holds a second lock while it waits. A run that gives the GPU back and asks
     // again at once, as the long tests do between two entries, then comes after it.
     let next = open(&path.with_extension("next"))?;
+    wait_in_turn(path, wait, with, &next)
+}
+
+fn wait_in_turn(
+    path: &Path,
+    wait: Duration,
+    with: With,
+    next: &File,
+) -> Result<Option<File>, Box<dyn Error>> {
     // Those that measure share this from when they ask for their turn until they end, and those that
     // wait to draw share the other. By them the two take turns.
     let quiet = open(&path.with_extension("quiet"))?;
@@ -77,16 +87,25 @@ fn lock(path: &Path, wait: Duration, with: With) -> Result<Option<File>, Box<dyn
         drawing.lock_shared()?;
     }
     let mut file = open(path)?;
-    let granted = || {
+    // A child starting on another thread can keep a copy of the handle until exec.
+    // Give up our place explicitly on a yield, timeout or grant.
+    let mut at_front = false;
+    let mut granted = || {
         if matches!(with, With::Others) {
             if !is_free(quiet.try_lock())? {
-                next.unlock()?;
+                if at_front {
+                    next.unlock()?;
+                    at_front = false;
+                }
                 return Ok(false);
             }
             quiet.unlock()?;
         }
+        if !at_front {
+            at_front = is_free(next.try_lock())?;
+        }
         Ok::<_, io::Error>(
-            is_free(next.try_lock())?
+            at_front
                 && is_free(match with {
                     With::Nobody => file.try_lock(),
                     With::Others => file.try_lock_shared(),
@@ -97,6 +116,9 @@ fn lock(path: &Path, wait: Duration, with: With) -> Result<Option<File>, Box<dyn
     let mut told = false;
     while !granted()? {
         if started.elapsed() >= wait {
+            if at_front {
+                next.unlock()?;
+            }
             return Ok(None);
         }
         if !told {
@@ -120,6 +142,7 @@ fn lock(path: &Path, wait: Duration, with: With) -> Result<Option<File>, Box<dyn
         std::process::id(),
         env::current_dir()?.display()
     )?;
+    next.unlock()?;
     Ok(Some(file))
 }
 
@@ -267,6 +290,29 @@ mod tests {
         next.try_lock().expect("it is not in the way of the next");
         drop((quiet, next));
         assert!(lock(&path, SOON, With::Others).unwrap().is_some());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_copy_of_the_turn_file_does_not_keep_the_next_draw_waiting() {
+        let folder = env::temp_dir().join(format!("thrum-gpu-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("gpu.lock");
+        let attempt = |with| {
+            let next = open(&path.with_extension("next")).unwrap();
+            let child = next.try_clone().unwrap();
+            let result = wait_in_turn(&path, Duration::ZERO, with, &next).unwrap();
+            (result, child)
+        };
+        let (draw, first_child) = attempt(With::Others);
+        let drawing = draw.unwrap();
+        // Another draw can join. A measurement must still wait for the device.
+        assert!(lock(&path, Duration::ZERO, With::Others).unwrap().is_some());
+        let (measurement, second_child) = attempt(With::Nobody);
+        assert!(measurement.is_none());
+        // The timed-out measurement has also finished with its place in line.
+        assert!(lock(&path, Duration::ZERO, With::Others).unwrap().is_some());
+        drop((drawing, first_child, second_child));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
