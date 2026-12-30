@@ -1,7 +1,7 @@
 //! Free-stream skins follow the releases accepted by the flow solve.
 //! The oldest visible release either ends in air or has just landed.
 mod impact;
-use super::Vertex;
+use super::vertex::Vertex;
 use glam::Vec3;
 pub use impact::JetImpact;
 mod section;

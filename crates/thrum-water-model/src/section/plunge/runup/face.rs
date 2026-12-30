@@ -1,7 +1,7 @@
 //! Spread a compressive jump over a rolling face. The finite volume
 //! solution still advances on its fine grid. Its last cycle supplies
 //! the height, velocity and release seen by all consumers.
-use super::G;
+use crate::GRAVITY as G;
 
 type Sample = [f32; 4];
 

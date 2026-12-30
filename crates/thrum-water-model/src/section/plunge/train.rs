@@ -2,7 +2,8 @@
 //! after Rienecker & Fenton. Scaling by depth and gravity keeps the small
 //! dense solve independent of units. There is no mean transport through
 //! the tank. The imposed free-surface variance is the spectral component's.
-use super::{G, Node};
+use super::mesh::Node;
+use crate::GRAVITY as G;
 use std::f64::consts::PI;
 
 const HARMONICS: usize = 16;

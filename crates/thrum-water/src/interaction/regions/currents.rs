@@ -1,4 +1,6 @@
 use super::cell::{Cell, DRY, Wet};
+use super::work::Budget;
+use crate::interaction::grid::SIDE;
 use bytemuck::{Pod, Zeroable};
 use glam::DVec2;
 
@@ -101,9 +103,8 @@ impl Carriage {
         cells: &[Cell],
         wet: &[Option<Wet>],
         count: usize,
-        budget: &mut super::Budget,
+        budget: &mut Budget,
     ) {
-        use super::SIDE;
         let mut ranges = vec![Range::default(); count];
         for (i, (cell, sample)) in cells.iter().zip(wet).enumerate() {
             if i.is_multiple_of(SIDE) {

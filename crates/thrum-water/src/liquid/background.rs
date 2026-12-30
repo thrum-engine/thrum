@@ -1,6 +1,8 @@
 //! Capture colour and depth from the immediately preceding scene layer.
 //! Keep the opaque-only route free of an extra pass and image.
-use super::{AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, EffectCadence, SceneSurface};
+use thrum_render::contribution::{
+    AfterOpaqueImages, AfterOpaqueKind, AfterOpaquePass, EffectCadence, SceneSurface,
+};
 
 pub(super) fn capture() -> AfterOpaquePass {
     AfterOpaquePass {

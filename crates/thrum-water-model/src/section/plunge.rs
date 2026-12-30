@@ -14,7 +14,7 @@ mod step;
 mod train;
 use crate::{Bed, GRAVITY as G, WaterError};
 use impact::Contact;
-use mesh::{Node, PANELS, Response, STEPS};
+use mesh::{PANELS, Response, STEPS};
 use std::f64::consts::TAU;
 use thrum_sea_model::Component;
 

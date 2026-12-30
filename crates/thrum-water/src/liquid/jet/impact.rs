@@ -2,7 +2,7 @@
 //! contact line. The sheet and spray sample the coverage of the impact,
 //! whose volume, impulse and surface tracer belong to the receiver.
 use super::section::{Ring, Section, connect};
-use crate::liquid::{Droplet, Vertex};
+use crate::liquid::{drop::Droplet, vertex::Vertex};
 use glam::Vec3;
 use std::f32::consts::TAU;
 use thrum_water_model::CAPILLARY_COEFFICIENT;

@@ -15,7 +15,7 @@ const RECORDS: [(u32, &str); 5] = [
 /// mirror. Standing film itself reads no wave history or lens mesh.
 pub(super) fn film_uses(binding: u32, shore: bool) -> bool {
     matches!(binding, 1 | 14 | 20 | 21)
-        || (super::optics::mirror::FIRST_BINDING..super::river_work::BINDING).contains(&binding)
+        || (crate::optics::mirror::FIRST_BINDING..crate::river_work::BINDING).contains(&binding)
         || (shore && matches!(binding, 0 | 3 | 5..=10 | 12 | 13 | 18))
 }
 
@@ -52,7 +52,7 @@ fn draw_layout(
     entries: &mut [BindGroupLayoutEntry],
     fits: impl Fn(&[BindGroupLayoutEntry]) -> bool,
 ) {
-    let lens = super::storage::Buffers::render_bindings().map(|e| e.binding);
+    let lens = crate::underwater::storage::Buffers::render_bindings().map(|e| e.binding);
     for entry in entries.iter_mut() {
         if lens.contains(&entry.binding) {
             entry.visibility = ShaderStages::COMPUTE;

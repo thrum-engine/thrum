@@ -3,7 +3,7 @@ use thrum_water_model::{BodyKind, Map};
 
 /// Whether any chart river body joins a non-chart receiving lake or sea body.
 pub(super) fn has_river_receiver_join(map: &Map) -> bool {
-    (0..super::map_gpu::BODY_LIMIT)
+    (0..crate::map_gpu::BODY_LIMIT)
         .map_while(|body| map.body(body))
         .any(|body| {
             matches!(

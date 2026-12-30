@@ -1,10 +1,10 @@
 //! Fixed-tick force estimate for the short waves emitted at entry.
 //! Integrate the prescribed source history at a point in unbounded deep
 //! water. No evolving surface or dependency on the presentation cadence.
-use super::{DENSITY, Impulse};
-use crate::interaction::grid::GRAVITY;
+use crate::interaction::grid::{DENSITY, GRAVITY};
 use glam::DVec2;
 use std::{collections::VecDeque, f64::consts::TAU, sync::LazyLock};
+use thrum_water_model::Impulse;
 
 const SUPPORT: usize = 24;
 const RESOLUTION: usize = 8;

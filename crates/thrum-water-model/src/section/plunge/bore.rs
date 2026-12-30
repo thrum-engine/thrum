@@ -4,7 +4,8 @@
 mod column;
 mod roller;
 pub(super) mod surface;
-use super::{G, Node};
+use super::mesh::Node;
+use crate::GRAVITY as G;
 use column::Column;
 use roller::Roller;
 

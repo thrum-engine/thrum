@@ -1,5 +1,5 @@
 //! Cross-section flight, skin and material transport shared by free and landed jets.
-use crate::liquid::Vertex;
+use crate::liquid::{drop::Droplet, vertex::Vertex};
 use glam::Vec3;
 use std::f32::consts::TAU;
 use thrum_water_model::{GRAVITY, JET_SIDES as N, JetInlet};
@@ -214,7 +214,7 @@ impl Section {
             let n = Vec3::from_array(lead.normal);
             let kick = n * speed;
             let position = Vec3::from_array(lead.position) + kick * elapsed;
-            crate::liquid::Droplet {
+            Droplet {
                 centre: position.to_array(),
                 velocity: (self.velocity + kick).to_array(),
                 radius: length,

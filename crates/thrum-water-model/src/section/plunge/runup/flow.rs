@@ -1,7 +1,7 @@
 //! Conservative, wetting and draining shallow water on the receiving bed.
 //! Two horizontal directions, one common step. Hydrostatic reconstruction
 //! leaves a lake at rest even at a partially flooded step.
-use super::G;
+use crate::GRAVITY as G;
 
 /// The water on the strip and the bore that comes in at its seaward end.
 pub(super) struct Shore {

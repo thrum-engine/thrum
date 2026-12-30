@@ -1,7 +1,10 @@
 //! Phase at the inlet of a breaking section. Parallel transects are
 //! adequate for weak refraction offshore of the common breaking slope.
-use super::super::cycle::wavenumber;
-use super::{Bed, BreakerRun, PANELS, TAU, index};
+use super::super::{BreakerRun, cycle::wavenumber, mesh::PANELS};
+use super::strip::index;
+use crate::Bed;
+use std::f64::consts::TAU;
+use thrum_sea_model::Component;
 
 pub(super) fn delays(run: &BreakerRun, bed: &Bed, rows: usize, spacing: f64) -> Vec<f64> {
     let [a, b] = run.axis;
@@ -46,7 +49,7 @@ impl BreakerRun {
     /// gives alongshore wavenumber, angular frequency and phase relative to
     /// the incident crest at the inlet centre, then strength in radians.
     /// A single train, a missing incident wave or no beach gives zero.
-    pub fn inlet_modes(&self, waves: &[super::Component], time: f64) -> [[f64; 4]; 4] {
+    pub fn inlet_modes(&self, waves: &[Component], time: f64) -> [[f64; 4]; 4] {
         if self.runup.is_none() {
             return [[0.; 4]; 4];
         }
@@ -58,9 +61,9 @@ impl BreakerRun {
     // for the transect and its relative arrival along the beach.
     pub(crate) fn incident_wave<'a>(
         &self,
-        waves: &'a [super::Component],
+        waves: &'a [Component],
         time: f64,
-    ) -> Option<(&'a super::Component, [[f64; 4]; 4])> {
+    ) -> Option<(&'a Component, [[f64; 4]; 4])> {
         let carrier = waves
             .iter()
             .rev()

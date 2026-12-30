@@ -1,8 +1,12 @@
 //! A narrow-band approximation to free heave for a floating shell.
 //! Resolve the resting waterplane once. At the frequency of that mode
 //! replace radiation history by an added mass and a damping coefficient.
-use super::{BodyMotion, GRAVITY, PI, Surface, Vector, WaterLoad, cross, dot};
-use crate::WATER_DENSITY as RHO;
+use crate::immersion::{
+    BodyMotion, WaterLoad,
+    vector::{Vector, cross, dot},
+};
+use crate::{GRAVITY, Surface, WATER_DENSITY as RHO};
+use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Heave {

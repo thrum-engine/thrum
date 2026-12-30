@@ -1,5 +1,6 @@
 //! Lay out shared coarse rectangles for queries of the same forward sheet.
 use super::point::{GROUP_WIDTH, Point};
+use crate::surf::QUERY_ONE_SHEET;
 use std::collections::HashMap;
 use thrum_water_model::{BodyKind, CutConfig, Map, ThrowReach};
 
@@ -90,7 +91,7 @@ impl CoarsePlan {
                 hi: fine.hi.map(|v| -(-v).div_euclid(step)),
             };
             if one_sea_owner(map, point.body, bounds, cut) {
-                point.flags |= super::QUERY_ONE_SHEET;
+                point.flags |= QUERY_ONE_SHEET;
             }
             if !throws {
                 continue;
@@ -181,7 +182,7 @@ impl CoarsePlan {
                     i32::try_from(offset).expect("coarse storage fits a storage binding"),
                 ];
                 if !unshared_owner {
-                    point.flags &= !super::QUERY_ONE_SHEET;
+                    point.flags &= !QUERY_ONE_SHEET;
                 }
                 point.surf_stage[1] = f32::from_bits(first);
                 point.surf_stage[2] = f32::from_bits(evaluated);

@@ -1,6 +1,7 @@
-use super::{G, Node, potential::Tank};
+use super::{mesh::Node, potential::Tank};
 use crate::Bed;
 use crate::BreakerSection;
+use crate::GRAVITY as G;
 use std::f64::consts::TAU;
 use thrum_sea_model::Component;
 

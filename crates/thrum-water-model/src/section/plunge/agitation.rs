@@ -1,6 +1,7 @@
 //! Transverse motion of an exposed crest and the ensuing hydraulic jump.
 //! Both responses have zero mean at fixed cross-shore station and age.
-use super::{G, TAU};
+use crate::GRAVITY as G;
+use std::f64::consts::TAU;
 
 // Four short gravity waves travelling across the exposed sheet. Integral
 // harmonics close with the incident train. Alternate their directions and
@@ -11,7 +12,7 @@ pub(super) fn crest(
     phase: f64,
     clear: f64,
     forward: f64,
-    wave: super::Component,
+    wave: thrum_sea_model::Component,
 ) -> [f64; 2] {
     if clear <= 0. || forward <= 0. {
         return [0.; 2];
@@ -86,7 +87,7 @@ pub(super) fn runup(
     s: f64,
     l: f64,
     phase: f64,
-    wave: super::Component,
+    wave: thrum_sea_model::Component,
 ) -> f64 {
     if power <= 0.0 || depth <= 0.0 {
         return 0.;

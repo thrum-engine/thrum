@@ -2,10 +2,9 @@
 //! at first contact, and sample the response for a travelling wave train.
 use super::cycle::wavenumber;
 use super::{
-    Contact, Node,
     bore::{Bore, surface::Surface},
-    impact, mesh,
-    mesh::Response,
+    impact::{self, Contact},
+    mesh::{self, Node, Response},
     potential::Tank,
 };
 use crate::WaterError;

@@ -1,7 +1,7 @@
 //! First liquid contact changes the topology of the free boundary.
 //! Test the underside of the jet, not just the foremost particle. The
 //! lowest particle moves back from the leading edge as the lip turns.
-use super::Node;
+use super::mesh::Node;
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Contact {
     pub(super) x: f64,

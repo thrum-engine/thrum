@@ -4,7 +4,8 @@
 //! wall N = 0. Take the missing component of the interior Cauchy limit
 //! q_i t_i = i t_i / π PV ∮ q dz/(z-z_i) on each panel. Its second-kind
 //! system has one real unknown per panel. No grid of interior velocities.
-use super::{G, Node};
+use super::mesh::Node;
+use crate::GRAVITY as G;
 use std::f64::consts::PI;
 #[derive(Clone, Copy, Default)]
 struct Panel {

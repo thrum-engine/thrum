@@ -1,6 +1,6 @@
 //! Detached near-spherical liquid parcels. The same normal and optical
 //! diameter are used on both meshes, down to the eight-face spray proxy.
-use super::Vertex;
+use super::vertex::Vertex;
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 

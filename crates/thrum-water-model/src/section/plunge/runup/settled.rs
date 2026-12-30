@@ -1,5 +1,10 @@
 //! The water of a strip whose cycle has settled, to carry on from in place of a run from rest.
-use super::{BreakerRun, MAX_CELLS, Runup, STEPS, Shore, Water, WaterError};
+use super::super::{BreakerRun, mesh::STEPS};
+use super::{
+    flow::{Shore, Water},
+    strip::{MAX_CELLS, Runup},
+};
+use crate::WaterError;
 
 const MAGIC: [u8; 8] = *b"THRUMRU2";
 /// A bed or a bore that differs by more is another one. Two programs that compute the same one agree far

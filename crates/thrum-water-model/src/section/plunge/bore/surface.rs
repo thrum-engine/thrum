@@ -1,8 +1,9 @@
 //! Reconstruct the air / liquid interface after first contact. The two
 //! colliding stations bound a material loop. Its area can go continuously
 //! to zero without removing panels from either side of the wave.
-use super::super::Contact;
-use super::{Bore, G, Node};
+use super::super::{impact::Contact, mesh::Node};
+use super::Bore;
+use crate::GRAVITY as G;
 
 pub(in super::super) struct Surface {
     strike: Vec<Node>,

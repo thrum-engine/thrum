@@ -1,5 +1,10 @@
 //! Prepare geometry and the dominant heave mode once per mass distribution.
-use super::{BodyMotion, Heave, Surface, Vector, WaterError, WaterLoad, along, cross, offset};
+use super::heave::Heave;
+use crate::immersion::{
+    BodyMotion, WaterLoad,
+    vector::{Vector, along, cross, offset},
+};
+use crate::{Surface, WaterError};
 
 /// An outward-wound, closed shell for an externally integrated rigid body.
 /// Reuse between bodies with the same geometry, mass and centre of mass.
