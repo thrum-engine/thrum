@@ -167,7 +167,7 @@ impl Game {
     #[doc(hidden)]
     pub fn __require_rules_pass(&self) -> Result {
         #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
-        if let Some(raw) = crate::game::play::web::dev_string("thrumRulesPass") {
+        if let Some(raw) = crate::library::page::rules_pass() {
             let pass =
                 serde_json::from_str(&raw).map_err(|_| missing_pass(&self.description.name))?;
             return self.verify_dev_rules(&pass);

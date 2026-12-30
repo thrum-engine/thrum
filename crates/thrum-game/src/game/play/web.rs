@@ -21,9 +21,6 @@ mod reader;
 type Starting<'a> = Pin<Box<dyn Future<Output = std::result::Result<Box<LiveHost>, JsValue>> + 'a>>;
 
 #[cfg(feature = "dev")]
-pub(crate) use crate::library::dev_string;
-
-#[cfg(feature = "dev")]
 pub(super) fn checking() -> bool {
     web_sys::window().is_some_and(|window| {
         Reflect::get(&window, &"thrumCheckOnly".into())

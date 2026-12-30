@@ -49,11 +49,9 @@ pub use recording::Recording;
     not(thrum_flat)
 ))]
 pub(crate) mod adapters;
+pub(crate) mod observation;
 #[cfg(thrum_play)]
 pub(crate) mod play;
-#[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
-pub(crate) use play::web::dev_string;
-pub(crate) mod observation;
 pub(crate) mod reload;
 pub(crate) mod restart;
 #[cfg(test)]

@@ -83,7 +83,7 @@ fn saved() -> Option<Vec<u8>> {
     #[cfg(target_arch = "wasm32")]
     let bytes = {
         #[cfg(thrum_play)]
-        let files = crate::library::dev_string("thrumContent");
+        let files = crate::library::page::content();
         #[cfg(not(thrum_play))]
         let files = None::<String>;
         let files = files.and_then(|text| {

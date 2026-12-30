@@ -1210,9 +1210,7 @@ impl TestGame {
         if let Some(adapter) = self.tools.link().and_then(|link| link.adapter.as_ref()) {
             status["adapter"] = adapter.clone();
             #[cfg(all(thrum_play, target_arch = "wasm32"))]
-            if let Some(raw) = super::play::web::dev_string("thrumNavigation")
-                && let Ok(navigation) = serde_json::from_str::<Value>(&raw)
-            {
+            if let Some(navigation) = crate::library::page::navigation() {
                 status["navigation"] = navigation;
             }
         }

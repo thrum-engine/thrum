@@ -354,7 +354,7 @@ impl Assets {
         };
         let catalog = Self::read(raw, store)?;
         #[cfg(all(thrum_play, feature = "dev", target_arch = "wasm32"))]
-        if let Some(hooks) = crate::library::dev_string("thrumShaders") {
+        if let Some(hooks) = crate::library::page::shaders() {
             let mut catalog = catalog;
             catalog.shaders = serde_json::from_str(&hooks)
                 .map_err(|why| Error::invalid("development shaders", why.to_string()))?;

@@ -14,14 +14,8 @@ use std::{
 
 use crate::ids::{content::IdDeclaration, prefab::Declaration};
 
-/// The browser supplies development declarations beside the library.
-/// Read them at load time just as a native development build reads its files.
 #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
-pub(crate) fn dev_string(key: &str) -> Option<String> {
-    js_sys::Reflect::get(web_sys::window()?.as_ref(), &key.into())
-        .ok()?
-        .as_string()
-}
+pub(crate) mod page;
 
 #[derive(Default)]
 struct Declarations {
