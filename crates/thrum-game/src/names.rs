@@ -7,6 +7,11 @@
 
 use std::borrow::Cow;
 
+mod sdk;
+mod upstream;
+
+use sdk::MOVED;
+
 /// How the compiler spells the engine's own crate, and what a game calls it.
 const OWN: &str = "thrum_game::";
 const REACHED: &str = "thrum::";
@@ -32,1002 +37,86 @@ pub(crate) fn engine(name: &str) -> bool {
     name.starts_with(OWN) || name.starts_with(REACHED)
 }
 
-/// A declaration's original module is part of early recordings, even
-/// when its type appears inside another type. Keep both paths qualified
-/// as a game spells them. The type's schema has its own explicit origin.
-const MOVED: &[(&str, &str)] = &[
-    (
-        "thrum::game::save::capture::Captured",
-        "thrum::game::definition::capture::Captured",
-    ),
-    (
-        "thrum::game::save::capture::Capture",
-        "thrum::game::definition::capture::Capture",
-    ),
-    (
-        "thrum::definition::noises::Noises3d",
-        "thrum::walkers3d::senses::Noises3d",
-    ),
-    (
-        "thrum::definition::noises::entry::Noise",
-        "thrum::walkers3d::senses::Noise",
-    ),
-    (
-        "thrum::execution::hit_stop::HitStop",
-        "thrum::scene::hit_stop::HitStop",
-    ),
-    (
-        "thrum::execution::hit_stop::StillRequests",
-        "thrum::scene::hit_stop::StillRequests",
-    ),
-    (
-        "thrum::execution::phase::Phase",
-        "thrum::scene::phase::Phase",
-    ),
-    (
-        "thrum::execution::phase::PhaseMut",
-        "thrum::scene::phase::PhaseMut",
-    ),
-    (
-        "thrum::execution::phase::PhaseRequests",
-        "thrum::scene::phase::PhaseRequests",
-    ),
-    (
-        "thrum::execution::phase::SceneRequests",
-        "thrum::scene::phase::SceneRequests",
-    ),
-    (
-        "thrum::execution::phase::Scenes",
-        "thrum::scene::phase::Scenes",
-    ),
-    (
-        "thrum::execution::scene::players::PlayerLine",
-        "thrum::scene::players::PlayerLine",
-    ),
-    (
-        "thrum::execution::scene::players::PlayerSpawn",
-        "thrum::scene::players::PlayerSpawn",
-    ),
-    (
-        "thrum::game::host::scene::PhaseBlock",
-        "thrum::scene::PhaseBlock",
-    ),
-    (
-        "thrum::game::host::scene::PhaseDuration",
-        "thrum::scene::PhaseDuration",
-    ),
-    ("thrum::game::host::scene::Scene", "thrum::scene::Scene"),
-    (
-        "thrum::game::host::scene::SceneCamera",
-        "thrum::scene::SceneCamera",
-    ),
-    (
-        "thrum::game::host::scene::SceneDescription",
-        "thrum::scene::SceneDescription",
-    ),
-    ("thrum::execution::Condition", "thrum::rule::Condition"),
-    (
-        "thrum::execution::ConfiguredRules",
-        "thrum::rule::ConfiguredRules",
-    ),
-    ("thrum::execution::Deal", "thrum::input::offer::Deal"),
-    ("thrum::execution::Deals", "thrum::input::offer::Deals"),
-    ("thrum::execution::Invocation", "thrum::rule::Invocation"),
-    (
-        "thrum::execution::ReadFunction",
-        "thrum::rule::ReadFunction",
-    ),
-    ("thrum::execution::Rule", "thrum::rule::Rule"),
-    (
-        "thrum::execution::RuleFunction",
-        "thrum::rule::RuleFunction",
-    ),
-    ("thrum::execution::Rules", "thrum::rule::Rules"),
-    (
-        "thrum::execution::ScheduledFunction",
-        "thrum::rule::ScheduledFunction",
-    ),
-    ("thrum::execution::Scheduling", "thrum::rule::Scheduling"),
-    (
-        "thrum::execution::callbacks::Duration",
-        "thrum::scene::Duration",
-    ),
-    (
-        "thrum::execution::callbacks::SpawnCallback",
-        "thrum::scene::SpawnCallback",
-    ),
-    (
-        "thrum::execution::input::BotInputWrites",
-        "thrum::input::BotInputWrites",
-    ),
-    (
-        "thrum::execution::input::BotInputs",
-        "thrum::input::BotInputs",
-    ),
-    (
-        "thrum::execution::input::InputRead",
-        "thrum::input::InputRead",
-    ),
-    ("thrum::execution::input::Inputs", "thrum::input::Inputs"),
-    (
-        "thrum::execution::levels::LevelLoan",
-        "thrum::rule::levels::LevelLoan",
-    ),
-    (
-        "thrum::execution::levels::deep::Level3dLoan",
-        "thrum::rule::levels::deep::Level3dLoan",
-    ),
-    (
-        "thrum::execution::params::Context",
-        "thrum::rule::params::Context",
-    ),
-    (
-        "thrum::execution::params::ControlArgument",
-        "thrum::rule::params::ControlArgument",
-    ),
-    (
-        "thrum::execution::params::ControlEdit",
-        "thrum::rule::params::ControlEdit",
-    ),
-    (
-        "thrum::execution::params::Emit",
-        "thrum::rule::params::Emit",
-    ),
-    (
-        "thrum::execution::params::Events",
-        "thrum::rule::params::Events",
-    ),
-    (
-        "thrum::execution::params::Param",
-        "thrum::rule::params::Param",
-    ),
-    (
-        "thrum::execution::params::ParameterList",
-        "thrum::rule::params::ParameterList",
-    ),
-    (
-        "thrum::execution::params::Random",
-        "thrum::rule::params::Random",
-    ),
-    (
-        "thrum::execution::params::ReadContext",
-        "thrum::rule::params::ReadContext",
-    ),
-    (
-        "thrum::execution::params::ReadOnly",
-        "thrum::rule::params::ReadOnly",
-    ),
-    ("thrum::execution::params::Res", "thrum::rule::params::Res"),
-    (
-        "thrum::execution::params::ResMut",
-        "thrum::rule::params::ResMut",
-    ),
-    (
-        "thrum::execution::params::StepWork",
-        "thrum::rule::params::StepWork",
-    ),
-    (
-        "thrum::execution::query::Disabled",
-        "thrum::rule::query::Disabled",
-    ),
-    (
-        "thrum::execution::query::Editing",
-        "thrum::rule::query::Editing",
-    ),
-    ("thrum::execution::query::Iter", "thrum::rule::query::Iter"),
-    (
-        "thrum::execution::query::IterMut",
-        "thrum::rule::query::IterMut",
-    ),
-    (
-        "thrum::execution::query::Matched",
-        "thrum::rule::query::Matched",
-    ),
-    (
-        "thrum::execution::query::Mutable",
-        "thrum::rule::query::Mutable",
-    ),
-    (
-        "thrum::execution::query::PageRows",
-        "thrum::rule::query::PageRows",
-    ),
-    (
-        "thrum::execution::query::Query",
-        "thrum::rule::query::Query",
-    ),
-    (
-        "thrum::execution::query::ReadProjection",
-        "thrum::rule::query::ReadProjection",
-    ),
-    ("thrum::execution::query::Rows", "thrum::rule::query::Rows"),
-    (
-        "thrum::execution::query::RuleProjection",
-        "thrum::rule::query::RuleProjection",
-    ),
-    (
-        "thrum::execution::query::RuleReadProjection",
-        "thrum::rule::query::RuleReadProjection",
-    ),
-    (
-        "thrum::execution::query::SamplePoses",
-        "thrum::rule::query::SamplePoses",
-    ),
-    (
-        "thrum::execution::query::Single",
-        "thrum::rule::query::Single",
-    ),
-    ("thrum::execution::query::With", "thrum::rule::query::With"),
-    (
-        "thrum::execution::query::WithDisabled",
-        "thrum::rule::query::WithDisabled",
-    ),
-    (
-        "thrum::execution::query::Without",
-        "thrum::rule::query::Without",
-    ),
-    (
-        "thrum::execution::query::WriteColumn",
-        "thrum::rule::query::WriteColumn",
-    ),
-    (
-        "thrum::execution::query::projection::Data",
-        "thrum::rule::query::sealed::Data",
-    ),
-    (
-        "thrum::execution::query::projection::Filter",
-        "thrum::rule::query::Filter",
-    ),
-    (
-        "thrum::execution::query::projection::Members",
-        "thrum::rule::query::Members",
-    ),
-    (
-        "thrum::execution::query::projection::QueryData",
-        "thrum::rule::query::QueryData",
-    ),
-    (
-        "thrum::execution::query::projection::Row",
-        "thrum::rule::query::Row",
-    ),
-    (
-        "thrum::execution::query::projection::Select",
-        "thrum::rule::query::sealed::Filter",
-    ),
-    (
-        "thrum::execution::tiles::GlyphSpawn",
-        "thrum::level::tiles::GlyphSpawn",
-    ),
-    (
-        "thrum::execution::tiles::MatchGlyph",
-        "thrum::level::tiles::MatchGlyph",
-    ),
-    (
-        "thrum::execution::tiles::TileSpawn",
-        "thrum::level::tiles::TileSpawn",
-    ),
-    (
-        "thrum::execution::tiles::Tileset",
-        "thrum::level::tiles::Tileset",
-    ),
-    (
-        "thrum::execution::workers::Workers",
-        "thrum::rule::workers::Workers",
-    ),
-    (
-        "thrum::sound::track::MusicAsset",
-        "thrum::sound::MusicAsset",
-    ),
-    (
-        "thrum::sound::track::MusicLayer",
-        "thrum::sound::MusicLayer",
-    ),
-    (
-        "thrum::sound::voice::PlayedSound",
-        "thrum::sound::PlayedSound",
-    ),
-    ("thrum::sound::argument::Audio", "thrum::sound::Audio"),
-    (
-        "thrum::sound::argument::PlaySound",
-        "thrum::sound::PlaySound",
-    ),
-    (
-        "thrum::sound::argument::ShownSound",
-        "thrum::sound::ShownSound",
-    ),
-    (
-        "thrum::walkers3d::actor::orders::Order",
-        "thrum::walkers3d::orders::Order",
-    ),
-    (
-        "thrum::walkers3d::actor::orders::Leg",
-        "thrum::walkers3d::orders::Leg",
-    ),
-    (
-        "thrum::walkers3d::actor::orders::Mind",
-        "thrum::walkers3d::orders::Mind",
-    ),
-    (
-        "thrum::walkers3d::actor::doors::Does",
-        "thrum::walkers3d::doors::Does",
-    ),
-    (
-        "thrum::walkers3d::actor::doors::Hand",
-        "thrum::walkers3d::doors::Hand",
-    ),
-    (
-        "thrum::physics3d::contacts::PhysicsContacts3d",
-        "thrum::physics3d::PhysicsContacts3d",
-    ),
-    (
-        "thrum::physics3d::joints::drive::Joints",
-        "thrum::physics3d::joints::Joints",
-    ),
-    (
-        "thrum::walkers3d::actor::Walker3d",
-        "thrum::walkers3d::Walker3d",
-    ),
-    ("thrum::walkers3d::actor::Going", "thrum::walkers3d::Going"),
-    (
-        "thrum::walkers3d::target::Goal3d",
-        "thrum::walkers3d::Goal3d",
-    ),
-    (
-        "thrum::walkers3d::target::Noticed3d",
-        "thrum::walkers3d::senses::Noticed3d",
-    ),
-    ("thrum::definition::door::Goes", "thrum::doors3d::Goes"),
-    ("thrum::definition::door::Asked", "thrum::doors3d::Asked"),
-    (
-        "thrum::definition::door::Doorway",
-        "thrum::doors3d::Doorway",
-    ),
-    ("thrum::definition::door::Door3d", "thrum::doors3d::Door3d"),
-    (
-        "thrum::definition::door::DoorUsed3d",
-        "thrum::doors3d::DoorUsed3d",
-    ),
-    (
-        "thrum::definition::door::DoorUse",
-        "thrum::doors3d::DoorUse",
-    ),
-    (
-        "thrum::simulation::doors3d::hand::Doors3d",
-        "thrum::doors3d::hand::Doors3d",
-    ),
-    (
-        "thrum::simulation::doors3d::leaf::Doorposts",
-        "thrum::doors3d::leaf::Doorposts",
-    ),
-    ("thrum::simulation::doors3d::step", "thrum::doors3d::step"),
-    ("thrum::physics::body::Body2d", "thrum::physics::Body2d"),
-    ("thrum::physics3d::body::Body3d", "thrum::physics3d::Body3d"),
-    (
-        "thrum::physics::motion::Seat",
-        "thrum::physics::rigid::Seat",
-    ),
-    (
-        "thrum::definition::steps::flat::ContactKind",
-        "thrum::physics::ContactKind",
-    ),
-    (
-        "thrum::definition::steps::flat::Contact2d",
-        "thrum::physics::Contact2d",
-    ),
-    (
-        "thrum::definition::steps::flat::Physics2d",
-        "thrum::physics::Physics2d",
-    ),
-    (
-        "thrum::definition::steps::spatial::Physics3d",
-        "thrum::physics3d::Physics3d",
-    ),
-    (
-        "thrum::definition::steps::spatial::Contact3d",
-        "thrum::physics3d::Contact3d",
-    ),
-    (
-        "thrum::definition::steps::spatial::Walkers3d",
-        "thrum::walkers3d::Walkers3d",
-    ),
-    (
-        "thrum::definition::steps::spatial::Hung",
-        "thrum::doors3d::leaf::Hung",
-    ),
-    (
-        "thrum::game::screen::lobby::picture",
-        "thrum::game::multiplayer::lobby::picture",
-    ),
-    (
-        "thrum::game::host::lobby::StandardLobby",
-        "thrum::game::multiplayer::lobby::StandardLobby",
-    ),
-    (
-        "thrum::game::host::lobby::setup::HostPanel",
-        "thrum::game::multiplayer::lobby::setup::HostPanel",
-    ),
-    (
-        "thrum::definition::spot::Spot3d",
-        "thrum::frame::spot::Spot3d",
-    ),
-    (
-        "thrum::definition::theme::Theme",
-        "thrum::frame::ui::theme::Theme",
-    ),
-    (
-        "thrum::definition::theme::Skin",
-        "thrum::frame::ui::style::Skin",
-    ),
-    (
-        "thrum::definition::pose::Pose2d",
-        "thrum::frame::pose::Pose2d",
-    ),
-    (
-        "thrum::definition::pose::Pose3d",
-        "thrum::frame::pose::Pose3d",
-    ),
-    (
-        "thrum::game::definition::players::LocalPlayers",
-        "thrum::game::seating::LocalPlayers",
-    ),
-    (
-        "thrum::game::definition::match_rules::Multiplayer",
-        "thrum::game::multiplayer::Multiplayer",
-    ),
-    (
-        "thrum::game::definition::match_rules::Pausing",
-        "thrum::game::multiplayer::Pausing",
-    ),
-    (
-        "thrum::rule::access::EntityWrites",
-        "thrum::entity::Changes",
-    ),
-    (
-        "thrum::rule::access::LevelWrites",
-        "thrum::level::LevelEdits",
-    ),
-    (
-        "thrum::rule::access::Level3dWrites",
-        "thrum::level3d::Level3dEdits",
-    ),
-    (
-        "thrum::definition::callbacks::Duration",
-        "thrum::scene::Duration",
-    ),
-    (
-        "thrum::definition::callbacks::SpawnCallback",
-        "thrum::scene::SpawnCallback",
-    ),
-    (
-        "thrum::definition::rain::RainOn",
-        "thrum::sound::rain::RainOn",
-    ),
-    (
-        "thrum::level::identity::LevelPiece",
-        "thrum::level::LevelPiece",
-    ),
-    (
-        "thrum::level::placement::Placed",
-        "thrum::level::tiles::Placed",
-    ),
-    (
-        "thrum::content::check::FieldCheck",
-        "thrum::content::fields::FieldCheck",
-    ),
-    (
-        "thrum::content::input::ContentField",
-        "thrum::content::fields::ContentField",
-    ),
-    (
-        "thrum::content::input::written",
-        "thrum::content::fields::written",
-    ),
-    (
-        "thrum::content::catalog::Catalog",
-        "thrum::content::Catalog",
-    ),
-    (
-        "thrum::ids::content::IdDeclaration",
-        "thrum::content::IdDeclaration",
-    ),
-    (
-        "thrum::frame::events::EventCursor",
-        "thrum::frame::EventCursor",
-    ),
-    (
-        "thrum::frame::events::FrameEvents",
-        "thrum::frame::FrameEvents",
-    ),
-    ("thrum::definition::view::Split", "thrum::frame::Split"),
-    ("thrum::definition::view::Need", "thrum::frame::Need"),
-    ("thrum::frame::clock::Frame", "thrum::frame::Frame"),
-    ("thrum::definition::save::Slot", "thrum::save::Slot"),
-    (
-        "thrum::definition::save::SaveCheck",
-        "thrum::save::SaveCheck",
-    ),
-    (
-        "thrum::definition::save::SaveHeader",
-        "thrum::save::SaveHeader",
-    ),
-    ("thrum::definition::save::Loaded", "thrum::save::Loaded"),
-    (
-        "thrum::definition::save::SaveStatus",
-        "thrum::save::SaveStatus",
-    ),
-    (
-        "thrum::definition::respawn::Respawn",
-        "thrum::save::kept::Respawn",
-    ),
-    ("thrum::frame::saves::Saves", "thrum::save::params::Saves"),
-    ("thrum::level::tilemap::Mark", "thrum::level::tiles::Mark"),
-    (
-        "thrum::level::tilemap::Tilemap",
-        "thrum::level::tiles::Tilemap",
-    ),
-    (
-        "thrum::definition::lobby::LobbyCheckpoint",
-        "thrum::game::multiplayer::lobby::checkpoint::LobbyCheckpoint",
-    ),
-    (
-        "thrum::definition::profile::Intake",
-        "thrum::game::save::profile::Intake",
-    ),
-    (
-        "thrum::definition::profile::Partial",
-        "thrum::game::save::profile::Partial",
-    ),
-    (
-        "thrum::input::device::FirstLook",
-        "thrum::frame::input::FirstLook",
-    ),
-    (
-        "thrum::input::device::ViewTurn",
-        "thrum::frame::input::ViewTurn",
-    ),
-    (
-        "thrum::input::device::LiveLook",
-        "thrum::frame::aim::LiveLook",
-    ),
-    (
-        "thrum::frame::pad::state::PadState",
-        "thrum::frame::pad::PadState",
-    ),
-    (
-        "thrum::input::remap::LookSetting",
-        "thrum::frame::pad::LookSetting",
-    ),
-    ("thrum::input::remap::Remap", "thrum::frame::pad::Remap"),
-    ("thrum::input::pad::Pad", "thrum::frame::pad::Pad"),
-    ("thrum::input::pad::PadId", "thrum::frame::pad::PadId"),
-    (
-        "thrum::input::pad::PadReading",
-        "thrum::frame::pad::PadReading",
-    ),
-    ("thrum::input::pad::Binding", "thrum::frame::pad::Binding"),
-    (
-        "thrum::input::pad::PadIntent",
-        "thrum::frame::pad::PadIntent",
-    ),
-    (
-        "thrum::input::pad::RumblePulse",
-        "thrum::frame::pad::RumblePulse",
-    ),
-    ("thrum::input::keys::Key", "thrum::frame::input::Key"),
-    (
-        "thrum::definition::light::Light2d",
-        "thrum::frame::light::Light2d",
-    ),
-    (
-        "thrum::definition::light::Lighting2d",
-        "thrum::frame::light::Lighting2d",
-    ),
-    (
-        "thrum::definition::light::Light3d",
-        "thrum::frame::light3d::Light3d",
-    ),
-    (
-        "thrum::definition::monitor::View3d",
-        "thrum::frame::camera3d::View3d",
-    ),
-    (
-        "thrum::definition::camera::Camera2d",
-        "thrum::frame::camera::Camera2d",
-    ),
-    (
-        "thrum::definition::camera::Fit",
-        "thrum::frame::camera::Fit",
-    ),
-    (
-        "thrum::definition::camera::View",
-        "thrum::frame::camera::View",
-    ),
-    (
-        "thrum::definition::camera::Target",
-        "thrum::frame::camera::Target",
-    ),
-    ("thrum::definition::camera::Us", "thrum::frame::camera::Us"),
-    (
-        "thrum::definition::camera::Shake",
-        "thrum::frame::camera::Shake",
-    ),
-    (
-        "thrum::definition::camera::Followed",
-        "thrum::frame::camera::Followed",
-    ),
-    (
-        "thrum::definition::camera::RigSnapshot",
-        "thrum::frame::camera::RigSnapshot",
-    ),
-    (
-        "thrum::definition::camera::Ease",
-        "thrum::frame::camera::Ease",
-    ),
-    ("thrum::definition::lens::Lens", "thrum::frame::lens::Lens"),
-    (
-        "thrum::definition::lens::Flash",
-        "thrum::frame::lens::Flash",
-    ),
-    (
-        "thrum::definition::grade::Grade",
-        "thrum::frame::grade::Grade",
-    ),
-    (
-        "thrum::definition::grade::Ease",
-        "thrum::frame::grade::Ease",
-    ),
-    (
-        "thrum::definition::sky::Ground",
-        "thrum::frame::sky::Ground",
-    ),
-    (
-        "thrum::definition::sky::GroundShape",
-        "thrum::frame::sky::GroundShape",
-    ),
-    ("thrum::definition::sky::Sky", "thrum::frame::sky::Sky"),
-    ("thrum::definition::sky::Below", "thrum::frame::sky::Below"),
-    (
-        "thrum::definition::rendering::Look",
-        "thrum::frame::rendering::Look",
-    ),
-    (
-        "thrum::definition::rendering::Edges",
-        "thrum::frame::rendering::Edges",
-    ),
-    (
-        "thrum::definition::rendering::Contact",
-        "thrum::frame::rendering::Contact",
-    ),
-    (
-        "thrum::definition::rendering::WaterDetail",
-        "thrum::frame::rendering::WaterDetail",
-    ),
-    (
-        "thrum::definition::rendering::WeatherDetail",
-        "thrum::frame::rendering::WeatherDetail",
-    ),
-    (
-        "thrum::definition::rendering::GivesWay",
-        "thrum::frame::rendering::GivesWay",
-    ),
-    (
-        "thrum::level3d::asset::LevelAsset",
-        "thrum::level3d::file::LevelAsset",
-    ),
-    (
-        "thrum::input::bindings::ActionMap",
-        "thrum::frame::actions::ActionMap",
-    ),
-    (
-        "thrum::input::bindings::Device",
-        "thrum::frame::pad::Device",
-    ),
-    (
-        "thrum::input::bindings::FieldBinding",
-        "thrum::frame::pad::FieldBinding",
-    ),
-    (
-        "thrum::input::bindings::TouchBinding",
-        "thrum::frame::touch::TouchBinding",
-    ),
-    (
-        "thrum::input::bindings::InputContext",
-        "thrum::frame::input::InputContext",
-    ),
-    (
-        "thrum::input::device::DeviceInput",
-        "thrum::frame::input::DeviceInput",
-    ),
-    ("thrum::input::device::Field", "thrum::frame::input::Field"),
-    (
-        "thrum::input::device::ScreenActions",
-        "thrum::frame::input::ScreenActions",
-    ),
-    (
-        "thrum::input::device::BoundField",
-        "thrum::frame::input::BoundField",
-    ),
-    ("thrum::input::device::Look", "thrum::frame::input::Look"),
-    ("thrum::input::orders::PauseAsk", "thrum::runtime::PauseAsk"),
-    (
-        "thrum::input::orders::PauseRequest",
-        "thrum::runtime::PauseRequest",
-    ),
-    (
-        "thrum::input::orders::DevEdit",
-        "thrum::game::recording::DevEdit",
-    ),
-    (
-        "thrum::input::orders::RestorePiece",
-        "thrum::game::save::Piece",
-    ),
-    (
-        "thrum::input::profile::Input",
-        "thrum::game::save::profile::Input",
-    ),
-    (
-        "thrum::input::profile::Piece",
-        "thrum::game::save::profile::Piece",
-    ),
-    ("thrum::rule::Deal", "thrum::input::offer::Deal"),
-    ("thrum::rule::Deals", "thrum::input::offer::Deals"),
-    ("thrum::rule::input::Inputs", "thrum::input::Inputs"),
-    ("thrum::rule::input::InputRead", "thrum::input::InputRead"),
-    ("thrum::rule::input::BotInputs", "thrum::input::BotInputs"),
-    (
-        "thrum::rule::input::BotInputWrites",
-        "thrum::input::BotInputWrites",
-    ),
-    (
-        "thrum::input::packet::Admission",
-        "thrum::input::frame::Admission",
-    ),
-    (
-        "thrum::input::packet::Cursor",
-        "thrum::input::frame::Cursor",
-    ),
-    ("thrum::input::actions::Actions", "thrum::input::Actions"),
-    (
-        "thrum::input::actions::LocalActions",
-        "thrum::input::LocalActions",
-    ),
-    (
-        "thrum::definition::model::Model",
-        "thrum::frame::model::Model",
-    ),
-    (
-        "thrum::definition::model::Solid",
-        "thrum::frame::model::Solid",
-    ),
-    (
-        "thrum::definition::model::shape::Form",
-        "thrum::frame::model::shape::Form",
-    ),
-    (
-        "thrum::definition::model::shape::Asked",
-        "thrum::frame::model::shape::Asked",
-    ),
-    (
-        "thrum::definition::model::shape::Shape",
-        "thrum::frame::model::shape::Shape",
-    ),
-    (
-        "thrum::definition::model::shape::Made",
-        "thrum::frame::model::shape::Made",
-    ),
-    (
-        "thrum::definition::model::shape::Stance",
-        "thrum::frame::model::shape::Stance",
-    ),
-    (
-        "thrum::definition::model::shape::build::Section",
-        "thrum::frame::model::shape::build::Section",
-    ),
-    (
-        "thrum::definition::model::shape::build::Turned",
-        "thrum::frame::model::shape::build::Turned",
-    ),
-    (
-        "thrum::definition::model::shape::build::Built",
-        "thrum::frame::model::shape::build::Built",
-    ),
-    (
-        "thrum::definition::model::shape::construct::Cut",
-        "thrum::frame::model::shape::Cut",
-    ),
-    (
-        "thrum::definition::model::shape::construct::SurfaceCuts",
-        "thrum::frame::model::shape::SurfaceCuts",
-    ),
-    (
-        "thrum::definition::material::Material",
-        "thrum::frame::model::Material",
-    ),
-    (
-        "thrum::definition::material::Laid",
-        "thrum::frame::model::surface::Laid",
-    ),
-    (
-        "thrum::definition::material::Cover",
-        "thrum::frame::model::surface::Cover",
-    ),
-    (
-        "thrum::definition::material::Pattern",
-        "thrum::frame::model::surface::Pattern",
-    ),
-    (
-        "thrum::definition::material::Under",
-        "thrum::frame::model::surface::Under",
-    ),
-    (
-        "thrum::definition::material::shade::Shade",
-        "thrum::frame::model::shade::Shade",
-    ),
-    (
-        "thrum::definition::material::shade::Given",
-        "thrum::frame::model::shade::Given",
-    ),
-    (
-        "thrum::definition::shader::ShaderAsset",
-        "thrum::scene::ShaderAsset",
-    ),
-    (
-        "thrum::definition::shader::ShaderInput",
-        "thrum::frame::shader::ShaderInput",
-    ),
-    (
-        "thrum::definition::shader::ShaderInputs",
-        "thrum::frame::shader::ShaderInputs",
-    ),
-    (
-        "thrum::definition::shader::ShaderEntry",
-        "thrum::frame::shader::ShaderEntry",
-    ),
-    (
-        "thrum::definition::picture::SpriteAsset",
-        "thrum::frame::look::SpriteAsset",
-    ),
-    (
-        "thrum::definition::picture::ClipAsset",
-        "thrum::frame::look::ClipAsset",
-    ),
-    (
-        "thrum::definition::picture::TileAsset",
-        "thrum::frame::look::TileAsset",
-    ),
-    (
-        "thrum::definition::picture::TilesAsset",
-        "thrum::frame::look::TilesAsset",
-    ),
-    (
-        "thrum::definition::picture::EffectAsset",
-        "thrum::frame::look::EffectAsset",
-    ),
-    (
-        "thrum::definition::picture::SoundAsset",
-        "thrum::frame::look::SoundAsset",
-    ),
-    (
-        "thrum::definition::picture::Color",
-        "thrum::frame::look::Color",
-    ),
-    (
-        "thrum::definition::picture::Sprite",
-        "thrum::frame::look::Sprite",
-    ),
-    (
-        "thrum::definition::picture::Shape2d",
-        "thrum::frame::look::Shape2d",
-    ),
-    (
-        "thrum::definition::picture::Shape",
-        "thrum::frame::look::Shape",
-    ),
-    (
-        "thrum::definition::clip::Name",
-        "thrum::frame::model::asset::Name",
-    ),
-    (
-        "thrum::definition::clip::ModelClip",
-        "thrum::frame::model::asset::ModelClip",
-    ),
-    (
-        "thrum::definition::clip::Play",
-        "thrum::frame::model::asset::Play",
-    ),
-    (
-        "thrum::definition::clip::Moment",
-        "thrum::frame::model::asset::Moment",
-    ),
-    (
-        "thrum::definition::clip::Playing",
-        "thrum::frame::model::asset::Playing",
-    ),
-    (
-        "thrum::definition::clip::PlayedPose",
-        "thrum::frame::model::asset::PlayedPose",
-    ),
-    (
-        "thrum::definition::clip::Acting",
-        "thrum::frame::model::asset::Acting",
-    ),
-    (
-        "thrum::definition::clip::Played",
-        "thrum::frame::model::asset::Played",
-    ),
-    (
-        "thrum::definition::clip::geometry::ModelAsset",
-        "thrum::frame::model::asset::ModelAsset",
-    ),
-    ("thrum::observation::Place", "thrum::sketch::Place"),
-    (
-        "thrum::frame::model::asset::geometry::ModelAsset",
-        "thrum::frame::model::asset::ModelAsset",
-    ),
-    ("thrum::ids::entity::Entity", "thrum::entity::Entity"),
-    ("thrum::player::identity::Player", "thrum::player::Player"),
-    ("thrum::number::Rect", "thrum::space::Rect"),
-    (
-        "thrum::transform::Quaternion",
-        "thrum::transform::rotation::Quaternion",
-    ),
-    (
-        "thrum::space::path::edit::Moving2d",
-        "thrum::transform::Moving2d",
-    ),
-    (
-        "thrum::space::path::edit::Moving3d",
-        "thrum::transform::Moving3d",
-    ),
-    (
-        "thrum::space::filter::Layers",
-        "thrum::space::query::Layers",
-    ),
-    ("thrum::space::material::Feel", "thrum::solid_layer::Feel"),
-    (
-        "thrum::space::material::SolidLayer",
-        "thrum::solid_layer::SolidLayer",
-    ),
-    ("thrum::space::layer::Layer", "thrum::space::Layer"),
-    ("thrum::space::collider::Geometry", "thrum::space::Geometry"),
-    (
-        "thrum::space::collider::Collider2d",
-        "thrum::space::Collider2d",
-    ),
-    ("thrum::space::collider::CellSize", "thrum::space::CellSize"),
-];
+/// A borrowed frame acquired a lifetime. The module declaration became an alias for
+/// one particular function type. Replace each whole argument, including any nested
+/// compiler crate name, before visiting the next argument of the enclosing type.
+fn concrete(path: &str) -> Option<(&'static str, usize)> {
+    for spelling in ["frame::clock::Frame<'_>", "frame::Frame<'_>"] {
+        if path.starts_with(spelling) {
+            return Some(("thrum::frame::Frame", spelling.len()));
+        }
+    }
+    let rest = path.strip_prefix("game::rules_module::Declaration<fn() -> ")?;
+    let game = rest
+        .strip_prefix(OWN)
+        .or_else(|| rest.strip_prefix(REACHED))?;
+    let tail = game
+        .strip_prefix("game::host::description::Game>")
+        .or_else(|| game.strip_prefix("game::Game>"))?;
+    Some((
+        "thrum::game::rules_module::RulesModule",
+        path.len() - tail.len(),
+    ))
+}
+
+/// Match a qualified path up to a type argument or punctuation. For a method,
+/// try the enclosing type as well. Leave its suffix in the original text.
+fn moved(
+    source: &str,
+    rows: &[(&str, &'static str)],
+    skip: usize,
+) -> Option<(&'static str, usize)> {
+    let end = source
+        .find(|c| c != ':' && !ident(c))
+        .unwrap_or(source.len());
+    let mut path = source[..end].trim_end_matches(':');
+    loop {
+        if let Ok(index) = rows.binary_search_by(|&(current, _)| current[skip..].cmp(path)) {
+            return Some((rows[index].1, path.len()));
+        }
+        path = path.rsplit_once(':')?.0.trim_end_matches(':');
+    }
+}
+
+fn spelling(source: &str) -> Option<(&'static str, usize)> {
+    let own = source.strip_prefix(OWN);
+    let Some(path) = own.or_else(|| source.strip_prefix(REACHED)) else {
+        return source
+            .strip_prefix("thrum_")
+            .and_then(|_| moved(source, upstream::MOVED, 0));
+    };
+    let prefix = source.len() - path.len();
+    concrete(path)
+        .or_else(|| moved(path, MOVED, REACHED.len()))
+        .map(|(original, len)| (original, prefix + len))
+        .or_else(|| own.map(|_| (REACHED, prefix)))
+}
+
+fn ident(letter: char) -> bool {
+    letter == '_' || letter.is_alphanumeric()
+}
 
 /// Apply relocations at complete path boundaries. A move of Entity does
 /// not change EntityRef or an unrelated crate's path ending in thrum.
 fn presented_parts(text: &str, mut emit: impl FnMut(&str, &str)) -> &str {
-    let ident = |letter: char| letter == '_' || letter.is_alphanumeric();
     let mut from = 0;
-    // Visit each crate prefix once. A large table should cost nothing for
-    // names from the game and only a prefix comparison for each possible move.
     for (start, _) in text.match_indices("thrum") {
-        let source = &text[start..];
-        let (path, mut replacement) = if let Some(path) = source.strip_prefix(OWN) {
-            (path, Some((REACHED, start + OWN.len())))
-        } else if let Some(path) = source.strip_prefix(REACHED) {
-            (path, None)
-        } else {
+        if start < from {
             continue;
-        };
+        }
         let before = &text[..start];
         let before = before.strip_suffix("::").unwrap_or(before);
-        if !before.chars().next_back().is_some_and(ident) {
-            for &(current, original) in MOVED {
-                let item = &current[REACHED.len()..];
-                if let Some(after) = path.strip_prefix(item)
-                    && !after.starts_with(ident)
-                {
-                    replacement = Some((original, text.len() - after.len()));
-                    break;
-                }
-            }
-        }
-        if let Some((name, end)) = replacement {
+        let source = &text[start..];
+        // Early saves replaced the compiler crate prefix even inside a local name.
+        // Only apply a declaration move at the start of a qualified path.
+        let replacement = if before.chars().next_back().is_some_and(ident) {
+            source.starts_with(OWN).then_some((REACHED, OWN.len()))
+        } else {
+            spelling(source)
+        };
+        if let Some((name, len)) = replacement {
             emit(&text[from..start], name);
-            from = end;
+            from = start + len;
         }
     }
     &text[from..]
@@ -1059,13 +148,12 @@ pub(crate) fn presented_as(text: &str, saved: &str) -> bool {
     left == Some(tail)
 }
 
-/// The first inline geometry module briefly appeared in recorded generic
-/// command names. Read those as well as the original and current spelling.
+/// Recordings made during a move may already use an intermediate spelling,
+/// including a nested ModelAsset. Normalize such names at the same boundaries.
 pub(crate) fn recorded_as(registered: &str, recorded: &str) -> bool {
     let name = presented(registered);
     name == recorded
-        || (recorded.contains("thrum::frame::model::asset::geometry::ModelAsset")
-            && name == presented(recorded))
+        || (recorded.contains("thrum") && !recorded.contains(OWN) && name == presented(recorded))
 }
 
 /// Text that may name the engine's own items, with the names a game gives them.
@@ -1244,10 +332,13 @@ mod tests {
 
     #[test]
     fn each_move_points_directly_to_its_original_name() {
-        let mut paths = std::collections::BTreeSet::new();
+        assert!(super::MOVED.windows(2).all(|p| p[0].0 < p[1].0));
         for &(current, original) in super::MOVED {
             assert!(current.starts_with(super::REACHED) && original.starts_with(super::REACHED));
-            assert!(paths.insert(current), "more than one origin for {current}");
+            assert_eq!(
+                presented(&format!("{current}:in use")),
+                format!("{original}:in use")
+            );
             assert_eq!(presented(current), original);
             assert_eq!(presented(original), original);
             let name = current.replacen(super::REACHED, super::OWN, 1);
@@ -1283,5 +374,45 @@ mod tests {
             type_name::<Village>(),
             "(core::option::Option<thrum::level3d::file::LevelAsset>, [thrum::level3d::file::LevelAsset; 2])"
         );
+    }
+
+    #[test]
+    fn generic_rule_names_keep_their_original_stream() {
+        fn roll<T>(_: crate::Random) {
+            let _ = std::marker::PhantomData::<T>;
+        }
+        fn label<T>(_: &T) -> String {
+            type_name::<T>().into_owned()
+        }
+        let rule = label(&roll::<crate::Game>);
+        assert!(rule.ends_with("::roll<thrum::game::Game>"), "{rule}");
+        assert_eq!(
+            type_name::<(crate::RulesModule, crate::Frame<'static>, crate::Split)>(),
+            "(thrum::game::rules_module::RulesModule, thrum::frame::Frame, thrum::game::seating::Split)"
+        );
+        assert!(super::recorded_as(
+            "turn::Move<thrum_game::definition::view::Split>",
+            "turn::Move<thrum::frame::Split>"
+        ));
+        assert_eq!(
+            presented("mythrum_game::definition::view::Split"),
+            "mythrum::definition::view::Split"
+        );
+    }
+
+    #[test]
+    fn qualified_dependency_markers_are_exact_and_idempotent() {
+        let routes = super::upstream::MOVED;
+        assert!(routes.windows(2).all(|p| p[0].0 < p[1].0));
+        for &(current, original) in routes {
+            let rule = format!("map::roll<({current}, {current}::value, Option<{current}>)>");
+            let old = format!("map::roll<({original}, {original}::value, Option<{original}>)>");
+            assert_eq!(presented(&rule), old);
+            assert!(super::presented_as(&rule, &old));
+            assert_eq!(presented(&old), old);
+            assert!(super::recorded_as(&rule, &old));
+            let local = format!("({current}Ref, {current}_2, my{current}, world::{current})");
+            assert!(matches!(presented(&local), std::borrow::Cow::Borrowed(_)));
+        }
     }
 }
