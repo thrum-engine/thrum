@@ -4,11 +4,10 @@ use std::{
     collections::BTreeMap,
     io::{self, BufRead as _, Write as _},
     num::NonZeroUsize,
-    panic::{AssertUnwindSafe, catch_unwind},
     process::ExitCode,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -26,11 +25,57 @@ use crate::{
     settings::{self, Owner, Panel, SettingValue},
 };
 
-/// The play and tick this program is in, for the beat.
-static PLAY: AtomicUsize = AtomicUsize::new(0);
-static TICK: AtomicU64 = AtomicU64::new(0);
-/// The words and source line of the first panic of this play.
-static PANIC: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+/// Only the worker loop and its two reporters share this progress.
+#[derive(Default)]
+struct Progress {
+    play: Mutex<Option<usize>>,
+    tick: AtomicU64,
+}
+
+impl Progress {
+    fn start(&self, id: usize) {
+        let mut active = self.play.lock().unwrap_or_else(PoisonError::into_inner);
+        self.tick.store(0, Ordering::Relaxed);
+        *active = Some(id);
+    }
+
+    fn finish(&self) {
+        *self.play.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn hangs(&self, report: crate::fault::Hang<'_>) {
+        let active = self.play.lock().unwrap_or_else(PoisonError::into_inner);
+        // The worker can finish a play between the observer waking up
+        // and this lock. Recheck the turn while the play ID is fixed.
+        if let Some(id) = *active
+            && let Some(error) = report.words()
+        {
+            say(&Answer::Hangs { id, error });
+        }
+    }
+
+    fn pulse(worker: &Arc<Self>) {
+        let worker = Arc::downgrade(worker);
+        thread::spawn(move || {
+            let mut told = None;
+            loop {
+                thread::sleep(BEAT);
+                let Some(worker) = worker.upgrade() else {
+                    return;
+                };
+                let active = worker.play.lock().unwrap_or_else(PoisonError::into_inner);
+                let tick = worker.tick.load(Ordering::Relaxed);
+                if let Some(id) = *active
+                    && tick > 0
+                    && told != Some((id, tick))
+                {
+                    say(&Answer::Tick { id, tick });
+                    told = Some((id, tick));
+                }
+            }
+        });
+    }
+}
 
 /// Why a play went no further, and whose code said so.
 struct Broken {
@@ -142,19 +187,10 @@ impl Game {
 
     fn play_trials(self, game: fn() -> Self) -> Result {
         let rules = self.identity()?;
-        std::panic::set_hook(Box::new(|panic| {
-            let words = panic.payload_as_str().unwrap_or("a panic with no message");
-            let at = panic
-                .location()
-                .map(|at| format!("{}:{}:{}", at.file(), at.line(), at.column()));
-            // A thread that passes a panic on would report it again; the first has the line.
-            let mut first = PANIC.lock().unwrap_or_else(PoisonError::into_inner);
-            first.get_or_insert_with(|| (words.to_owned(), at));
-        }));
-        crate::fault::tell_hangs(|error| {
-            let id = PLAY.load(Ordering::Acquire);
-            say(&Answer::Hangs { id, error });
-        });
+        let progress = Arc::new(Progress::default());
+        let hangs = Arc::clone(&progress);
+        let _reports =
+            crate::fault::Diagnostics::default().reporting(move |report| hangs.hangs(report));
         let mut book = TrialBook {
             factory: game,
             current: self.trials(crate::ids::Epoch::Canonical)?,
@@ -171,27 +207,12 @@ impl Game {
             }
             std::process::exit(0);
         });
-        thread::spawn(|| {
-            let mut told = (usize::MAX, 0);
-            loop {
-                thread::sleep(BEAT);
-                let now = (PLAY.load(Ordering::Acquire), TICK.load(Ordering::Relaxed));
-                if now != told && now.1 > 0 {
-                    say(&Answer::Tick {
-                        id: now.0,
-                        tick: now.1,
-                    });
-                    told = now;
-                }
-            }
-        });
+        Progress::pulse(&progress);
         while let Ok(line) = plays.recv() {
             let play: Play = serde_json::from_str(&line).map_err(|why| unread(&why))?;
-            TICK.store(0, Ordering::Relaxed);
-            PLAY.store(play.id, Ordering::Release);
-            let trial = trial(&mut book, &play);
-            // The beat stays quiet between plays, so it never speaks for one that is over.
-            TICK.store(0, Ordering::Relaxed);
+            progress.start(play.id);
+            let trial = trial(&mut book, &play, &progress.tick);
+            progress.finish();
             say(&Answer::Played { id: play.id, trial });
         }
         Ok(())
@@ -339,6 +360,7 @@ impl Trials {
             None => (restart::Entry::Ordinary, self.setup.for_trial()?),
         };
         let launch = Launch {
+            diagnostics: crate::fault::Diagnostics::default(),
             value,
             overrides,
             setup,
@@ -478,21 +500,18 @@ impl PlaytestNumber {
 }
 
 /// Play one trial to its end, whatever that is.
-fn trial(game: &mut TrialBook, play: &Play) -> Trial {
-    *PANIC.lock().unwrap_or_else(PoisonError::into_inner) = None;
+fn trial(game: &mut TrialBook, play: &Play, progress: &AtomicU64) -> Trial {
     let mut world = None;
-    // Thousands of plays would say it thousands of times. The trace of one tick shows what it says.
-    let play = || crate::fault::quietly(|| run(game, play, &mut world));
-    let ended = catch_unwind(AssertUnwindSafe(play));
-    let tick = TICK.load(Ordering::Relaxed);
+    // Thousands of plays would say it thousands of times. The trace shows one tick.
+    let ended = crate::fault::attempt(true, || run(game, play, &mut world, progress));
+    let tick = progress.load(Ordering::Relaxed);
     // A rule's panic leaves the last finished tick as it was. A check's comes after its own tick.
     let ticks = world.as_ref().map_or(0, TestGame::committed_tick);
-    let digest = catch_unwind(AssertUnwindSafe(|| {
+    let digest = crate::fault::attempt(true, || {
         let world: &TestGame = world.as_ref()?;
         Some(format!("{:016x}", world.digest()))
-    }));
+    });
     let digest = digest.ok().flatten().unwrap_or_default();
-    let first = PANIC.lock().unwrap_or_else(PoisonError::into_inner).take();
     let (kind, message, at) = match ended {
         Ok(Ok((end, measures))) => {
             return Trial {
@@ -506,16 +525,14 @@ fn trial(game: &mut TrialBook, play: &Play) -> Trial {
             let message = who.map_or_else(|| why.to_string(), |who| format!("{who}: {why}"));
             // The world turns a rule's panic into an error that names the rule and the line.
             let line = why.fault().and_then(|fault| fault.line.clone());
-            match first {
-                Some((_, at)) => (FailureKind::Panicked, message, line.or(at)),
-                None if why.code() == "T0307" => (FailureKind::Panicked, message, line),
-                None => (FailureKind::Refused, message, line),
-            }
+            let kind = if why.code() == "T0307" {
+                FailureKind::Panicked
+            } else {
+                FailureKind::Refused
+            };
+            (kind, message, line)
         }
-        Err(_) => {
-            let (message, at) = first.unwrap_or_else(|| ("a panic with no message".into(), None));
-            (FailureKind::Panicked, message, at)
-        }
+        Err((message, at)) => (FailureKind::Panicked, message, at),
     };
     Trial::failed(
         Failure {
@@ -533,6 +550,7 @@ fn run(
     game: &mut TrialBook,
     play: &Play,
     world: &mut Option<TestGame>,
+    progress: &AtomicU64,
 ) -> std::result::Result<(End, Vec<Measure>), Broken> {
     let known = game.current.scenarios.iter();
     let scenario = known
@@ -566,7 +584,7 @@ fn run(
     let mut chances = Random::for_bot(play.seed);
     let mut end = End::TimeUp;
     for tick in 1..=last {
-        TICK.store(tick, Ordering::Relaxed);
+        progress.store(tick, Ordering::Relaxed);
         if let Some(record) = &play.record {
             if tick == record.from + 1 {
                 world.record_to_file(&record.file)?;

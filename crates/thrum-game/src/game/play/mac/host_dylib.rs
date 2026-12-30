@@ -134,8 +134,14 @@ fn build(raw: &str, library_set: usize, entry: *mut c_void) -> Result<Game> {
 /// Entry point for the persistent macOS two-part development host binary.
 pub(crate) fn run_mac_host(library: &Path) -> Result {
     let options = super::LaunchOptions::read()?;
-    options.keep();
-    super::check_or_launch(load_game_library(library)?.game, options)
+    let startup = crate::fault::Diagnostics::default();
+    options.keep(&startup);
+    let game = {
+        let _loading = startup.loading();
+        load_game_library(library)?.game
+    };
+    game.diagnostics.follow(&startup);
+    super::check_or_launch(game, options)
 }
 
 #[cfg(test)]

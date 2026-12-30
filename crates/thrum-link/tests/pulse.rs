@@ -41,3 +41,48 @@ fn another_program_reads_what_one_is_at() {
     }
     std::fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn replacing_a_running_call_always_yields_a_new_turn() {
+    let pulse = Pulse::default();
+    assert_eq!(pulse.active_turn(), None);
+    assert_eq!(pulse.busy(), None);
+    pulse.begin("once", 1, Kind::Rule);
+    let initial = pulse.active_turn().unwrap();
+    pulse.begin("once", 1, Kind::Rule);
+    let next = pulse.busy().unwrap();
+    assert_ne!(next.turn, initial);
+    assert_eq!(pulse.active_turn(), Some(next.turn));
+    pulse.end();
+    assert_eq!(pulse.active_turn(), None);
+}
+
+#[test]
+fn a_reader_never_combines_the_tick_and_name_of_different_calls() {
+    let pulse = Pulse::default();
+    let start = std::sync::Barrier::new(2);
+    let name = |tick: u64| {
+        if tick.is_multiple_of(2) {
+            "a"
+        } else {
+            "another longer call"
+        }
+    };
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            start.wait();
+            for tick in 0..8192 {
+                pulse.begin(name(tick), tick, Kind::Rule);
+            }
+        });
+        start.wait();
+        for _ in 0..4096 {
+            if let Some(busy) = pulse.busy() {
+                assert_eq!(busy.name, name(busy.tick));
+                assert_eq!(busy.turn, busy.tick * 2 + 1);
+            }
+        }
+        writer.join().unwrap();
+    });
+    assert_eq!(pulse.busy().unwrap().tick, 8191);
+}

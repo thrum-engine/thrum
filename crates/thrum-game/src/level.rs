@@ -8,23 +8,28 @@ use std::{
 
 use smallvec::SmallVec;
 use thrum_core::noted::{self, Work};
-use thrum_sim2d::{FixedCollision, Shape};
+use thrum_sim2d::Shape;
 
 use crate::{
-    Collider2d, Data, Error, Hit, Layer, Layers, Move2d, Num, Rect, Result, SolidLayer, Swept,
-    Vec2,
+    Collider2d, Data, Error, Layer, Layers, Move2d, Num, Rect, Result, SolidLayer, Swept, Vec2,
     content::Catalog,
     data::DataWriter,
     ids::location::{Made, Origin},
     rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     runtime::Requests,
     space::material::Feel,
-    space::{BodyPath, Filter, Geometry, looked::Looked, planar},
+    space::{
+        BodyPath, Geometry,
+        fixed::{Builder, Collision, TileSpan, max, min},
+        looked::Looked,
+        planar,
+        query::FixedView,
+        requests::Refuse,
+    },
     vec2,
 };
 
 mod image;
-mod tile_collision;
 mod tiles;
 pub use tiles::{Cell, GlyphSpawn, Mark, Placed, TileSpawn, Tilemap, Tileset};
 
@@ -326,59 +331,31 @@ impl Cache {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Fixed {
-    shape: Shape,
-    layer: Layer,
-    feel: Feel,
-    one_way: bool,
-    tiles: Option<TileSpan>,
-}
-
-impl Fixed {
-    fn is_solid_tile(self) -> bool {
-        self.tiles.is_some() && !self.one_way
-    }
-}
-
-#[derive(Clone, Copy)]
-struct TileSpan {
-    first: Cell,
-    count: u32,
-    size: Num,
-    origin_x: Num,
-}
-
 #[derive(Default)]
 pub(crate) struct Built {
     /// Which build this is, and zero for an empty level. No two are the same.
     made: u64,
-    index: FixedCollision,
-    solids: Vec<Fixed>,
+    collision: Collision,
     /// How many spans each piece in the recipe contributed to `solids`. Purely geometric,
     /// so geometry-keyed cache entries can be shared while authoritative piece IDs come
     /// from the world's `Recipe`.
     piece_span_counts: Vec<usize>,
-    tile_bounds: BTreeMap<Layer, Rect>,
-    boundary: tile_collision::Boundary,
     marks: BTreeMap<Mark, Vec<Vec2>>,
     bounds: Rect,
 }
 
-fn min(a: Vec2, b: Vec2) -> Vec2 {
-    vec2(a.x.min(b.x), a.y.min(b.y))
-}
-fn max(a: Vec2, b: Vec2) -> Vec2 {
-    vec2(a.x.max(b.x), a.y.max(b.y))
-}
-
 impl Built {
+    pub(crate) fn collision(&self) -> Collision {
+        self.collision.clone()
+    }
+
     fn compile(recipe: &Recipe, tiles: &Tileset, content: &Catalog) -> Result<Self> {
         static MADE: AtomicU64 = AtomicU64::new(0);
         let mut out = Self {
             made: MADE.fetch_add(1, Ordering::Relaxed) + 1,
             ..Self::default()
         };
+        let mut collision = Builder::default();
         let mut bounds = None;
         let mut cover = |rect: Rect| {
             bounds = Some(bounds.map_or(rect, |existing: Rect| {
@@ -386,37 +363,34 @@ impl Built {
             }));
         };
         for piece in &recipe.pieces {
-            let first = out.solids.len();
+            let first = collision.len();
             match piece.solid {
                 SolidPiece::Rect(rect, layer) => {
                     let feel = piece.feel;
-                    out.rectangle(rect, SolidLayer { layer, feel }, false, None);
+                    collision.rectangle(rect, SolidLayer { layer, feel }, false, None);
                     cover(rect);
                 }
                 SolidPiece::Segment(from, to, layer) => {
-                    out.solids.push(Fixed {
-                        shape: Shape::Capsule {
-                            start: planar(from),
-                            end: planar(to),
-                            radius: Num::ZERO.0,
+                    collision.segment(
+                        from,
+                        to,
+                        SolidLayer {
+                            layer,
+                            feel: piece.feel,
                         },
-                        layer,
-                        feel: piece.feel,
-                        one_way: false,
-                        tiles: None,
-                    });
+                    );
                     cover(Rect::new(min(from, to), max(from, to)));
                 }
                 SolidPiece::Map(key, origin) => {
                     let map = &content.tiles[&key];
                     let (width, height) = map.size();
                     cover(Rect::new(origin, origin + vec2(width, height) * tiles.size));
-                    out.map(map, origin, tiles);
+                    out.map(map, origin, tiles, &mut collision);
                 }
             }
             // Record only how many spans this piece contributed; the authoritative
             // piece identity comes from the world's Recipe, never the geometry cache.
-            out.piece_span_counts.push(out.solids.len() - first);
+            out.piece_span_counts.push(collision.len() - first);
         }
         out.bounds = bounds.unwrap_or_default();
         let invalid_collision = |error: thrum_sim2d::QueryError| {
@@ -427,50 +401,16 @@ impl Built {
                 "Use finite fixed shapes within the 2D query domain.",
             )
         };
-        out.index = FixedCollision::new(out.solids.iter().map(|fixed| fixed.shape))
-            .map_err(invalid_collision)?;
-        out.boundary = tile_collision::Boundary::compile(&out).map_err(invalid_collision)?;
+        out.collision = Collision::compile(collision).map_err(invalid_collision)?;
         Ok(out)
     }
 
-    fn rectangle(
-        &mut self,
-        rect: Rect,
-        SolidLayer { layer, feel }: SolidLayer,
-        one_way: bool,
-        tiles: Option<TileSpan>,
-    ) {
-        let fixed = Fixed {
-            shape: Shape::Box {
-                minimum: planar(if one_way {
-                    vec2(rect.min.x, rect.max.y)
-                } else {
-                    rect.min
-                }),
-                maximum: planar(rect.max),
-            },
-            layer,
-            feel,
-            one_way,
-            tiles,
-        };
-        if fixed.is_solid_tile() {
-            self.tile_bounds
-                .entry(layer)
-                .and_modify(|bounds| {
-                    *bounds = Rect::new(min(bounds.min, rect.min), max(bounds.max, rect.max));
-                })
-                .or_insert(rect);
-        }
-        self.solids.push(fixed);
-    }
-
-    fn map(&mut self, map: &Tilemap, origin: Vec2, tiles: &Tileset) {
+    fn map(&mut self, map: &Tilemap, origin: Vec2, tiles: &Tileset, collision: &mut Builder) {
         // Coalesce a contiguous horizontal face for the solver. Exact tile
         // overlap results can still map the span back to its original cells.
         let mut run: Option<(Cell, Cell, SolidLayer, bool)> = None;
         let finish =
-            |out: &mut Self, (first, last, layer, one_way): (Cell, Cell, SolidLayer, bool)| {
+            |out: &mut Builder, (first, last, layer, one_way): (Cell, Cell, SolidLayer, bool)| {
                 let top = map.size().1 - first.1;
                 let lower = origin + vec2(first.0, top - 1) * tiles.size;
                 let upper = origin + vec2(last.0 + 1, top) * tiles.size;
@@ -504,19 +444,17 @@ impl Built {
                 continue;
             }
             if let Some(run) = run.take() {
-                finish(self, run);
+                finish(collision, run);
             }
             if let Some((layer, one_way)) = solid {
                 run = Some((cell, cell, layer, one_way));
             }
         }
         if let Some(run) = run {
-            finish(self, run);
+            finish(collision, run);
         }
     }
 }
-
-type Hits = SmallVec<[Hit; 4]>;
 
 /// Read-only queries of a scene's fixed collision.
 ///
@@ -531,7 +469,7 @@ pub struct Level2d<'t> {
     built: &'t Built,
     piece_ids: &'t [u64],
     count: usize,
-    requests: Option<&'t Mutex<Requests>>,
+    requests: Option<&'t dyn Refuse>,
     dt: Num,
     looked: Option<&'t Looked>,
 }
@@ -557,7 +495,8 @@ impl<'t> Level2d<'t> {
                 (0..spans).map(move |span| (u128::from(piece_id) << 63) | span as u128)
             });
         self.built
-            .solids
+            .collision
+            .solids()
             .iter()
             .zip(ids)
             .map(|(fixed, id)| (id, fixed.shape, fixed.feel, fixed.one_way))
@@ -572,7 +511,7 @@ impl<'t> Level2d<'t> {
         built: &'t Built,
         piece_ids: &'t [u64],
         count: usize,
-        requests: Option<&'t Mutex<Requests>>,
+        requests: Option<&'t dyn Refuse>,
         dt: Num,
     ) -> Self {
         Self {
@@ -603,7 +542,7 @@ impl<'t> Level2d<'t> {
     /// ```
     pub fn sweep_circle(&self, from: Vec2, to: Vec2, radius: impl Into<Num>) -> Swept<'t> {
         Swept::fixed(
-            *self,
+            self.collision(),
             BodyPath::straight(from, to, Geometry::Circle(radius.into())),
         )
     }
@@ -617,7 +556,7 @@ impl<'t> Level2d<'t> {
     /// }
     /// ```
     pub fn move_shape(&self, from: Vec2, shape: &Collider2d, step: Vec2) -> Move2d<'t> {
-        Move2d::fixed(*self, from, *shape, step)
+        Move2d::fixed(self.collision(), from, *shape, step)
     }
 
     /// Find fixed tiles touching the given shape.
@@ -692,7 +631,7 @@ impl<'t> Level2d<'t> {
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
     pub(crate) fn solids(&self) -> impl Iterator<Item = (Layer, Rect)> + 't {
         let point = |at: thrum_core::profile::Vector| vec2(Num(at.x), Num(at.y));
-        self.built.solids.iter().map(move |fixed| {
+        self.built.collision.solids().iter().map(move |fixed| {
             let (low, high) = match fixed.shape {
                 Shape::Circle { centre, radius } => {
                     let reach = vec2(Num(radius), Num(radius));
@@ -714,7 +653,7 @@ impl<'t> Level2d<'t> {
         let side = |at: Num| at.float();
         let mut boxes: BTreeMap<_, Vec<[f32; 2]>> = BTreeMap::new();
         let mut things = Vec::new();
-        for fixed in &self.built.solids {
+        for fixed in self.built.collision.solids() {
             let does = if fixed.one_way {
                 SolidDoes::OneWay
             } else {
@@ -819,29 +758,12 @@ impl<'t> Level2d<'t> {
     #[cfg_attr(feature = "dev", track_caller)]
     fn refuse(&self, error: Error) {
         if let Some(requests) = self.requests {
-            requests
-                .lock()
-                .expect("level request")
-                .error
-                .get_or_insert(error.here());
+            requests.refuse(error.here());
         }
     }
 
-    #[cfg_attr(feature = "dev", track_caller)]
-    pub(crate) fn hits(&self, path: &BodyPath, filter: &Filter) -> Hits {
-        if self.built.solids.is_empty() {
-            return Hits::new();
-        }
-        let mut hits = SmallVec::<[(usize, Hit); 4]>::new();
-        tile_collision::contacts(self.built, path, filter, |index, contact| match contact {
-            Ok(hit) => hits.push((
-                index,
-                Hit::at(hit, None, self.built.solids[index].layer, self.dt),
-            )),
-            Err(error) => self.refuse(crate::space::spatial_error(error)),
-        });
-        hits.sort_unstable_by_key(|&(index, _)| index);
-        hits.into_iter().map(|(_, hit)| hit).collect()
+    fn collision(&self) -> FixedView<'t> {
+        FixedView::new(&self.built.collision, self.requests, self.dt)
     }
 }
 
@@ -929,9 +851,10 @@ impl FoundTiles<'_> {
         let shape = self.body.shape(at);
         self.level
             .built
-            .index
+            .collision
+            .index()
             .visit(planar(lower), planar(upper), |index| {
-                let fixed = self.level.built.solids[index];
+                let fixed = self.level.built.collision.solids()[index];
                 if self
                     .layers
                     .as_ref()
@@ -1003,7 +926,7 @@ pub struct LevelLoan {
     built: Arc<Built>,
     piece_ids: Vec<u64>,
     count: usize,
-    requests: Option<Arc<Mutex<Requests>>>,
+    requests: Option<Arc<dyn Refuse>>,
     dt: Num,
     looked: Looked,
 }
@@ -1047,7 +970,7 @@ unsafe impl Param for Level2d<'_> {
                 .map(|p| p.id.0),
         );
         state.count = context.candidate.state.environment.level.pieces.len();
-        state.requests = Some(Arc::clone(&context.candidate.requests));
+        state.requests = Some(context.candidate.refusals());
         state.dt = context.tick.dt();
         Ok(())
     }

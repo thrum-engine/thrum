@@ -333,7 +333,7 @@ fn four_screens_read_the_same_press_and_landing_once_each() -> Result {
         let mut driver = game.driver();
         for alpha in [0.0, 0.5, 1.0] {
             for viewer in 0..4 {
-                driver.viewer = viewer;
+                driver.select(viewer);
                 driver.render(1.0 / 240.0, Some(alpha), None, viewer == 0)?;
             }
         }
@@ -479,7 +479,7 @@ fn the_match_callback_belongs_to_the_primary_view_only() -> Result {
     screen.viewer = 1;
     game.screens.active_mut().add_viewer(screen);
     let mut driver = game.driver();
-    driver.viewer = 1;
+    driver.select(1);
     driver.render(0.0, Some(1.0), None, false)?;
     assert_eq!(&*log.lock().unwrap(), &[SessionState::Alone]);
     Ok(())
@@ -497,12 +497,8 @@ fn the_screen_can_render_both_ends_after_the_entire_session_is_dropped() -> Resu
         mut screens,
     } = game;
     drop(session);
-    let mut driver = super::FrameDriver {
-        viewer: 0,
-        definition: &definition,
-        presentation: screens.active_mut(),
-        hosted: false,
-    };
+    let mut driver =
+        crate::presentation::FrameDriver::new(definition.recipe(), screens.active_mut(), false);
     for alpha in [0.0, 0.5, 1.0] {
         driver.draw_all(1.0 / 240.0, Some(alpha), Some([860.0, 640.0]), true)?;
     }

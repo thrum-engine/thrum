@@ -3,19 +3,20 @@
 use std::{
     collections::{BTreeMap, HashMap},
     hash::BuildHasherDefault,
+    sync::Arc,
 };
 
 use thrum_core::sim::{ChangePoint, WorldRead};
 use thrum_sim2d::{Circle, MovingCircles, QueryError, Shape};
 
 use super::{
-    Body, CellSize, Collider2d, Geometry, Layer, SpaceColumns, coordinates::spatial_error,
+    collider::{CellSize, Geometry},
+    coordinates::spatial_error,
+    layer::Layer,
     looked::Looked,
+    rows::{Body, Input, SpaceColumns},
 };
-use crate::{
-    Entity, Error, Num, Result, Transform2d, Transform3d, entity::family::Tree,
-    ids::hash::IdentityHasher, rule::access::Bindings,
-};
+use crate::{Entity, Error, Num, Result, entity::family::Tree, ids::hash::IdentityHasher};
 
 /// The world that a [`Standing`] was last brought up to.
 #[derive(Clone, Copy, PartialEq)]
@@ -33,11 +34,11 @@ pub(super) struct Standing {
     seen: Option<Seen>,
     rows: Vec<Option<Body>>,
     slots: HashMap<Entity, u32, BuildHasherDefault<IdentityHasher>>,
-    pub(super) layers: BTreeMap<Layer, LayerRows>,
+    layers: BTreeMap<Layer, LayerRows>,
     /// The attached and the disabled entities' slots, whose answers follow the family tree.
     family: Vec<u32>,
     /// How often a layer changed.
-    pub(super) builds: u64,
+    builds: u64,
     // Scratch: the slots to look at, and which run of changes each was last put on the list in.
     asked: Vec<u32>,
     listed: Vec<u32>,
@@ -50,12 +51,20 @@ pub(super) struct LayerRows {
     /// How many of its colliders are not circles.
     others: usize,
     /// No collider of the layer is further than this from where it stood when the tick began.
-    pub(super) travel: Num,
+    travel: Num,
     changed: bool,
-    pub(super) builds: u64,
+    builds: u64,
 }
 
 impl LayerRows {
+    pub(super) const fn travel(&self) -> Num {
+        self.travel
+    }
+
+    pub(super) const fn builds(&self) -> u64 {
+        self.builds
+    }
+
     pub(super) fn has_non_circles(&self) -> bool {
         self.others != 0
     }
@@ -112,6 +121,14 @@ fn round(body: &Body) -> bool {
 }
 
 impl Standing {
+    pub(super) const fn layers(&self) -> &BTreeMap<Layer, LayerRows> {
+        &self.layers
+    }
+
+    pub(super) const fn builds(&self) -> u64 {
+        self.builds
+    }
+
     pub(super) fn at(&self, slot: u32) -> Option<&Body> {
         self.rows.get(slot as usize)?.as_ref()
     }
@@ -121,7 +138,7 @@ impl Standing {
     }
 
     /// A new tick begins, and nothing has moved in it.
-    pub(super) fn rest(&mut self) {
+    fn rest(&mut self) {
         for rows in self.layers.values_mut() {
             rows.travel = Num::ZERO;
         }
@@ -141,63 +158,73 @@ impl Standing {
         Ok(())
     }
 
-    fn moment(world: &WorldRead<'_>, bindings: &Bindings, tree: &Tree, cell: CellSize) -> Seen {
-        let now = "declared spatial read";
-        Seen {
-            colliders: world
-                .changed_since(bindings.read::<Collider2d>(), None)
-                .expect(now)
-                .now,
-            two: world
-                .changed_since(bindings.read::<Transform2d>(), None)
-                .expect(now)
-                .now,
-            three: world
-                .changed_since(bindings.read::<Transform3d>(), None)
-                .expect(now)
-                .now,
-            tree: tree.stamp(),
-            cell,
-        }
-    }
-
-    /// Whether nothing has changed that decides where a collider stands.
-    pub(super) fn current(
-        &self,
-        world: &WorldRead<'_>,
-        bindings: &Bindings,
-        tree: &Tree,
+    /// One look at each trail answers both whether this grid is current
+    /// and which slots to revisit if it is behind.
+    pub(super) fn refresh(
+        grid: &mut Arc<Self>,
+        input: Input<'_>,
         cell: CellSize,
-    ) -> bool {
-        self.seen == Some(Self::moment(world, bindings, tree, cell))
-    }
-
-    /// Bring every collider up to the world as it is. `start` answers where one stood when the
-    /// tick began.
-    pub(super) fn update(
-        &mut self,
-        world: &WorldRead<'_>,
-        bindings: &Bindings,
-        tree: &Tree,
-        cell: CellSize,
+        began: bool,
         start: impl Fn(u32, Entity) -> Option<Body>,
     ) {
-        let now = Self::moment(world, bindings, tree, cell);
-        if self.seen == Some(now) {
+        let world = input.world;
+        let after = grid.seen.filter(|seen| seen.cell == cell);
+        let declared = "declared spatial read";
+        let colliders = world
+            .changed_since(input.colliders, after.map(|seen| seen.colliders))
+            .expect(declared);
+        let two = world
+            .changed_since(input.two, after.map(|seen| seen.two))
+            .expect(declared);
+        let three = world
+            .changed_since(input.three, after.map(|seen| seen.three))
+            .expect(declared);
+        let now = Seen {
+            colliders: colliders.now,
+            two: two.now,
+            three: three.now,
+            tree: input.tree.stamp(),
+            cell,
+        };
+        if !began && after == Some(now) {
             return;
         }
-        if self.seen.is_some_and(|seen| seen.cell != cell) {
-            *self = Self::default();
+        // A loan can still hold the previous grid. Its trail describes
+        // changes to that grid only, never to the empty replacement.
+        if grid.seen != after || Arc::get_mut(grid).is_none() {
+            *grid = Arc::default();
         }
-        let columns = SpaceColumns::new(world, bindings, tree);
-        self.list_changes(world, bindings, tree, &columns, now);
+        let current = Arc::get_mut(grid).expect("space owns the updated grid");
+        if began {
+            current.rest();
+        }
+        if current.seen == Some(now) {
+            return;
+        }
+        let changed = match (colliders.slots, two.slots, three.slots) {
+            (Some(a), Some(b), Some(c)) if current.seen.is_some() => Some([a, b, c]),
+            _ => None,
+        };
+        current.update(input, now, changed, start);
+    }
+
+    fn update(
+        &mut self,
+        input: Input<'_>,
+        now: Seen,
+        changed: Option<[&[u32]; 3]>,
+        start: impl Fn(u32, Entity) -> Option<Body>,
+    ) {
+        let world = input.world;
+        let columns = SpaceColumns::new(input);
+        self.list_changes(input, &columns, changed);
         let asked = std::mem::take(&mut self.asked);
         world.look_at(asked.len());
         for &slot in &asked {
             let body = world
                 .live_at_slot(slot)
                 .and_then(|live| columns.body(Entity(live.stable_id().0), live.handle()));
-            self.place(slot, body, cell, &start);
+            self.place(slot, body, now.cell, &start);
         }
         self.asked = asked;
         for rows in self.layers.values_mut() {
@@ -213,12 +240,12 @@ impl Standing {
     /// List the slots whose collider may stand elsewhere than it did.
     fn list_changes(
         &mut self,
-        world: &WorldRead<'_>,
-        bindings: &Bindings,
-        tree: &Tree,
+        input: Input<'_>,
         columns: &SpaceColumns<'_>,
-        now: Seen,
+        changed: Option<[&[u32]; 3]>,
     ) {
+        let world = input.world;
+        let tree = input.tree;
         self.asked.clear();
         self.run = self.run.wrapping_add(1);
         if self.run == 0 {
@@ -236,23 +263,6 @@ impl Standing {
                 asked.push(slot);
             }
         };
-        let changed = self.seen.and_then(|seen| {
-            let declared = "declared spatial read";
-            Some([
-                world
-                    .changed_since(bindings.read::<Collider2d>(), Some(seen.colliders))
-                    .expect(declared)
-                    .slots?,
-                world
-                    .changed_since(bindings.read::<Transform2d>(), Some(seen.two))
-                    .expect(declared)
-                    .slots?,
-                world
-                    .changed_since(bindings.read::<Transform3d>(), Some(seen.three))
-                    .expect(declared)
-                    .slots?,
-            ])
-        });
         let Some([colliders, two, three]) = changed else {
             // Whatever stood here, and whatever stands here now.
             self.slots.values().copied().for_each(&mut ask);
@@ -269,7 +279,7 @@ impl Standing {
                 ask_below(world, tree, Entity(live.stable_id().0), &mut ask);
             }
         }
-        if self.seen.is_none_or(|seen| seen.tree != now.tree) {
+        if self.seen.is_none_or(|seen| seen.tree != tree.stamp()) {
             self.family.iter().copied().for_each(&mut ask);
             self.list_family(world, tree);
             for &slot in &self.family {

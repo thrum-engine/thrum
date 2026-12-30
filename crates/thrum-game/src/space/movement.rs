@@ -6,7 +6,7 @@ use super::{
     Space2d,
     casting::BodyPath,
     filter::Filter,
-    query::{Source, hit_order},
+    query::{FixedView, Source, hit_order},
     trajectory::{Path, Waypoint},
 };
 
@@ -72,12 +72,7 @@ impl<'t> Space2d<'t> {
 }
 
 impl<'t> Move2d<'t> {
-    pub(crate) fn fixed(
-        level: crate::Level2d<'t>,
-        from: Vec2,
-        body: Collider2d,
-        step: Vec2,
-    ) -> Self {
+    pub(crate) fn fixed(level: FixedView<'t>, from: Vec2, body: Collider2d, step: Vec2) -> Self {
         Self {
             source: Source::Level(level),
             from,

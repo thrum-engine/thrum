@@ -1,125 +1,198 @@
-//! Notices a rule that never comes back.
-//!
-//! A program that a tool started tells the tool, through a file, and the tool does the rest. Any other,
-//! such as a test, has a thread that looks at what the rules are at. It says so when one takes long, and
-//! ends the program when nothing else will. When a rule ends the program, as one that fills its stack
-//! does, the program's last words name that rule.
+//! A development session watches its own calls. A tool reads a mapped
+//! pulse. Otherwise a retained lane looks at its pulse until the owner
+//! drops it, even when the game never returns from a rule.
 
+use crate::fault::report::At;
 use std::{
-    cell::Cell,
     io::Write as _,
     path::Path,
-    sync::{Mutex, Once, OnceLock, PoisonError},
+    sync::{Arc, Weak},
+    thread,
     time::Duration,
 };
-
 use thrum_link::pulse::{Busy, Pulse};
 
-/// How often the thread looks. It counts its looks and reads no clock, so that a program which was
-/// stopped for a while, by a debugger or a busy computer, is not blamed for the time.
 const LOOK: Duration = Duration::from_millis(250);
-/// The looks after which a rule is named.
 const TOLD: u32 = 6;
-/// The looks after which the program ends.
 const ENDS: u32 = 240;
-/// How long a program may be at one thing after its tool has gone.
-#[cfg(unix)]
-const ALONE: Duration = Duration::from_secs(1);
 
-thread_local! {
-    static PULSE: Cell<Option<&'static Pulse>> = const { Cell::new(None) };
+/// A delayed report is valid only for the call the observer saw.
+#[derive(Clone, Copy)]
+pub(crate) struct Hang<'a> {
+    pulse: &'a Pulse,
+    turn: u64,
 }
 
-/// The threads that a rule has run on, and nobody else looks at.
-static WATCHED: Mutex<Vec<&'static Pulse>> = Mutex::new(Vec::new());
-
-/// Who hears of a rule that hangs, and then ends the program or lets it be.
-static HEARS: OnceLock<fn(String)> = OnceLock::new();
-
-/// Tell this about a rule that hangs, instead of the program's maker. Whoever hears it ends the program.
-pub(crate) fn tell_hangs(hears: fn(String)) {
-    let _first = HEARS.set(hears);
+impl Hang<'_> {
+    pub(crate) fn words(self) -> Option<String> {
+        self.pulse
+            .busy()
+            .filter(|busy| busy.turn == self.turn)
+            .map(|busy| busy.hangs(LOOK * TOLD))
+    }
 }
 
-/// What this thread is at.
-pub(super) fn pulse() -> &'static Pulse {
-    PULSE.get().unwrap_or_else(watched)
+type Hangs = Box<dyn Fn(Hang<'_>) + Send + Sync>;
+
+#[derive(Clone)]
+pub(super) struct Watch(Arc<Monitor>);
+
+struct Monitor {
+    progress: Arc<Progress>,
+    observer: Option<thread::Thread>,
 }
 
-/// Keep what this thread is at in this file, where the tool that started the program reads it. One
-/// that cannot be written leaves the program to watch itself.
-pub(crate) fn beat(file: &Path) {
-    let Ok(pulse) = Pulse::in_file(file) else {
-        return;
-    };
-    PULSE.set(Some(pulse));
+struct Progress {
+    pulse: Pulse,
+    closing: std::sync::atomic::AtomicBool,
+    file: Option<&'static Pulse>,
+    hears: Option<Hangs>,
     #[cfg(unix)]
-    {
-        let alone = std::thread::Builder::new().name("thrum-alone".into());
-        let tool = std::os::unix::process::parent_id();
-        let _started = alone.spawn(move || end_alone(pulse, tool));
+    owner: std::sync::atomic::AtomicUsize,
+}
+
+impl Progress {
+    fn pulse(&self) -> &Pulse {
+        self.file.unwrap_or(&self.pulse)
     }
 }
 
-/// End the program when it is at one thing after its tool has gone, because nobody else will.
-#[cfg(unix)]
-fn end_alone(pulse: &Pulse, tool: u32) {
-    let mut at = None;
-    loop {
-        std::thread::sleep(ALONE);
-        let now = pulse.busy().map(|busy| busy.turn);
-        if now.is_some() && now == at && std::os::unix::process::parent_id() != tool {
-            std::process::exit(1);
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        self.progress
+            .closing
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(observer) = &self.observer {
+            observer.unpark();
         }
-        at = now;
     }
 }
 
-#[cold]
-fn watched() -> &'static Pulse {
-    static WATCH: Once = Once::new();
-    let pulse: &'static Pulse = Box::leak(Box::default());
-    PULSE.set(Some(pulse));
-    WATCHED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(pulse);
-    WATCH.call_once(|| {
+impl Watch {
+    pub(super) fn local() -> Self {
+        Self::new(None, None)
+    }
+
+    pub(super) fn in_file(file: &Path) -> Option<Self> {
+        Some(Self::new(Some(Pulse::in_file(file).ok()?), None))
+    }
+
+    pub(super) fn reported(hears: impl Fn(Hang<'_>) + Send + Sync + 'static) -> Self {
+        Self::new(None, Some(Box::new(hears)))
+    }
+
+    fn new(file: Option<&'static Pulse>, hears: Option<Hangs>) -> Self {
+        let progress = Arc::new(Progress {
+            pulse: Pulse::default(),
+            closing: std::sync::atomic::AtomicBool::new(false),
+            file,
+            hears,
+            #[cfg(unix)]
+            owner: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let lane = Arc::downgrade(&progress);
         #[cfg(unix)]
         last_words::listen();
-        // A program that may start no thread is as well off as it was.
-        let _started = std::thread::Builder::new()
+        // A program forbidden to start threads can still run its rules.
+        let observer = thread::Builder::new()
             .name("thrum-watch".into())
-            .spawn(watch);
-    });
-    pulse
+            .spawn(move || watch(&lane))
+            .ok()
+            .map(|started| started.thread().clone());
+        Self(Arc::new(Monitor { progress, observer }))
+    }
+
+    pub(super) fn begin(self, at: At, previous: Option<(Self, At)>) -> Running {
+        if let Some((parent, _)) = &previous {
+            parent.end();
+        }
+        self.resume(at);
+        Running {
+            watch: self,
+            previous,
+        }
+    }
+
+    fn resume(&self, at: At) {
+        let progress = &self.0.progress;
+        #[cfg(unix)]
+        progress
+            .owner
+            .store(last_words::caller(), std::sync::atomic::Ordering::Release);
+        progress.pulse().begin(at.name, at.tick, at.into());
+    }
+
+    fn end(&self) {
+        let progress = &self.0.progress;
+        progress.pulse().end();
+        #[cfg(unix)]
+        progress
+            .owner
+            .store(0, std::sync::atomic::Ordering::Release);
+    }
 }
 
-fn watch() {
-    let mut seen: Vec<(u64, u32)> = Vec::new();
-    loop {
-        std::thread::sleep(LOOK);
-        let pulses = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.resize(pulses.len(), (0, 0));
-        for (pulse, (turn, looks)) in pulses.iter().zip(&mut seen) {
-            let Some(busy) = pulse.busy() else {
-                *looks = 0;
-                continue;
-            };
-            *looks = if busy.turn == *turn { *looks + 1 } else { 0 };
-            *turn = busy.turn;
-            let told = || busy.hangs(LOOK * *looks);
-            match (*looks, HEARS.get()) {
-                (TOLD, Some(hears)) => hears(told()),
-                (TOLD, None) => write(&told()),
-                (ENDS, None) => end(&busy),
-                _ => {}
-            }
+/// A nested invocation suspends the outer one until it returns.
+pub(super) struct Running {
+    watch: Watch,
+    previous: Option<(Watch, At)>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.watch.end();
+        if let Some((parent, at)) = self.previous.take() {
+            parent.resume(at);
         }
     }
 }
 
-/// Write to standard error as it is, because a test keeps for itself what its threads print.
+fn watch(lane: &Weak<Progress>) {
+    let (mut turn, mut looks) = (0, 0);
+    #[cfg(unix)]
+    let tool = std::os::unix::process::parent_id();
+    loop {
+        thread::park_timeout(LOOK);
+        let Some(progress) = lane.upgrade() else {
+            return;
+        };
+        if progress.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        #[cfg(unix)]
+        last_words::report(&progress.owner, progress.pulse());
+        let pulse = progress.pulse();
+        let Some(active) = pulse.active_turn() else {
+            looks = 0;
+            continue;
+        };
+        looks = if active == turn { looks + 1 } else { 0 };
+        turn = active;
+        if progress.file.is_some() {
+            // A tool that disappeared can no longer end its hung child.
+            #[cfg(unix)]
+            if looks >= 4 && std::os::unix::process::parent_id() != tool {
+                std::process::exit(1);
+            }
+            continue;
+        }
+        if looks == TOLD {
+            let report = Hang { pulse, turn };
+            if let Some(hears) = &progress.hears {
+                hears(report);
+            } else if let Some(message) = report.words() {
+                write(&message);
+            }
+        } else if looks == ENDS
+            && progress.hears.is_none()
+            && let Some(busy) = pulse.busy()
+            && busy.turn == turn
+        {
+            end(&busy);
+        }
+    }
+}
+
 fn write(line: &str) {
     let _heard = writeln!(std::io::stderr().lock(), "{line}");
 }
@@ -132,41 +205,91 @@ fn end(busy: &Busy) -> ! {
     std::process::exit(101)
 }
 
-/// What a program says when it ends itself.
+/// A signal handler cannot enter tracing, allocate or take a lock. Send
+/// only the ID of the aborting thread. Its own observer writes the pulse.
 #[cfg(unix)]
 #[expect(
     unsafe_code,
-    reason = "a program whose stack is full runs nothing but the handler of a signal"
+    reason = "last words on an exhausted stack require signal-safe Unix operations"
 )]
 mod last_words {
-    use super::PULSE;
+    use std::sync::{
+        Once,
+        atomic::{AtomicUsize, Ordering},
+    };
 
-    /// The signal of a program that ends itself, which the standard library raises when a stack is full.
     const ABORT: i32 = 6;
-    const BY_ITSELF: usize = 0;
     const ERRORS: i32 = 2;
+    static ABORTED: AtomicUsize = AtomicUsize::new(0);
 
     unsafe extern "C" {
         fn signal(number: i32, handler: usize) -> usize;
         fn write(file: i32, bytes: *const std::ffi::c_void, length: usize) -> isize;
+        fn pthread_self() -> std::os::unix::thread::RawPthread;
+        fn sleep(seconds: u32) -> u32;
+    }
+
+    pub(super) fn caller() -> usize {
+        // SAFETY: pthread_self takes no arguments and returns a live thread ID.
+        let caller = unsafe { pthread_self() };
+        #[cfg(target_vendor = "apple")]
+        {
+            caller
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            caller as usize
+        }
     }
 
     pub(super) fn listen() {
-        // SAFETY: The handler is a function of the kind that `signal` takes, and lives as long as the
-        // program. It allocates nothing and takes no lock.
-        unsafe { signal(ABORT, aborts as *const () as usize) };
+        static LISTEN: Once = Once::new();
+        LISTEN.call_once(|| {
+            // SAFETY: The signal handler has C linkage and process lifetime.
+            unsafe { signal(ABORT, aborts as *const () as usize) };
+        });
     }
 
     extern "C" fn aborts(_signal: i32) {
-        // SAFETY: Both functions may be called in a handler. The first gives the signal its own meaning
-        // back, so that the program ends as it would have.
-        unsafe { signal(ABORT, BY_ITSELF) };
-        let Some(pulse) = PULSE.get() else {
+        // SAFETY: Restore the default action before returning to the abort.
+        unsafe { signal(ABORT, 0) };
+        ABORTED.store(caller(), Ordering::Release);
+        // SAFETY: sleep is async-signal-safe. Bound the wait even if a thread
+        // is not running a game or the OS refused an observer.
+        unsafe { sleep(1) };
+    }
+
+    pub(super) fn report(owner: &AtomicUsize, pulse: &thrum_link::pulse::Pulse) {
+        let who = ABORTED.load(Ordering::Acquire);
+        if who == 0 || owner.load(Ordering::Acquire) != who {
             return;
-        };
+        }
         pulse.last_words(&mut |words| {
-            // SAFETY: The bytes are there for as long as the call.
+            // SAFETY: The slice lives across write. The dying thread may hold
+            // stderr's Rust lock, so the observer writes to its descriptor.
             unsafe { write(ERRORS, words.as_ptr().cast(), words.len()) };
         });
+        ABORTED.store(0, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Hang, Pulse};
+    use thrum_link::pulse::Kind;
+
+    #[test]
+    fn a_delayed_notice_cannot_blame_the_same_rule_in_the_next_play() {
+        let pulse = Pulse::default();
+        pulse.begin("drive", 8, Kind::Rule);
+        let report = Hang {
+            pulse: &pulse,
+            turn: pulse.active_turn().unwrap(),
+        };
+        assert!(report.words().unwrap().contains("drive"));
+        pulse.end();
+        assert_eq!(report.words(), None);
+        pulse.begin("drive", 8, Kind::Rule);
+        assert_eq!(report.words(), None);
     }
 }

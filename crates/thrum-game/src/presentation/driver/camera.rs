@@ -2,7 +2,7 @@
 //!
 //! Every picture settles the rig here, from the world page that picture
 //! shows: the test screen's, a window's, a shot's (`thrum shot frame.png`), an MCP picture and
-//! both pictures of a trace. `TestGame::draw_sample` calls `settle_before_frame` before the
+//! both pictures of a trace. `draw_sample` calls `settle_before_frame` before the
 //! scene's frame functions, so `Screen<Camera2d>::centre()` and `view()` read in one are this
 //! picture's before any shake, and `finish_after_frame` after them so a frame function's rig
 //! edits, cuts, retargets and shakes land in the same picture. Nothing here touches the world:
@@ -192,15 +192,4 @@ pub(super) fn finish_after_frame(
     }
     camera.apply_shake(viewport, screen.seconds, screen.shake());
     screen.set_value(camera);
-}
-
-impl super::TestGame {
-    /// A picture was submitted: its cuts are shown and its followed character
-    /// is the one a later replacement is measured from.
-    pub(super) fn commit_camera(&mut self) {
-        for screen in self.screens.active_mut().viewers_mut() {
-            screen.pending_pose_cuts.clear();
-            screen.submitted_camera_character = screen.drawn_camera_character;
-        }
-    }
 }

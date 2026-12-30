@@ -8,7 +8,7 @@ use crate::game::definition::MatchPlan;
 use crate::game::definition::{Build, GameDefinition, ViewPlan, WorldPlan};
 #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
 use crate::game::dev_string;
-use crate::game::{Description, Game, Launch, RulesModule, save, screen};
+use crate::game::{Description, Game, Launch, RulesModule, definition, save};
 #[cfg(feature = "multiplayer")]
 use crate::game::{Multiplayer, multiplayer};
 use crate::{
@@ -207,7 +207,7 @@ impl Game {
         let sky_alone = || crate::Camera3d::looking_at([0.0, 2.0, 0.0], [0.0, 8.0, -10.0]);
         let views: Vec<_> = scenes
             .iter()
-            .map(|scene| screen::SceneView {
+            .map(|scene| definition::SceneView {
                 shader: scene.shader,
                 camera: scene.camera.unwrap_or_default(),
                 // Every scene of a 3D game has a view, so one with only an interface shows it
@@ -226,7 +226,7 @@ impl Game {
                 ground: scene.ground.clone(),
                 acoustics: scene.acoustics.clone().unwrap_or_default(),
                 lens: scene.lens,
-                finish: screen::Finish {
+                finish: definition::Finish {
                     grade: scene.grade,
                     outlined: scene
                         .frames
@@ -515,6 +515,8 @@ impl Game {
         Ok((
             definition,
             Launch {
+                #[cfg(feature = "dev")]
+                diagnostics: self.diagnostics,
                 value,
                 overrides: Vec::new(),
                 setup: save_setup,

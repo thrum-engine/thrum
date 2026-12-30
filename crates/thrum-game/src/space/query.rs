@@ -11,11 +11,14 @@ use crate::dev::seen::{self, Asked, Met, Reach};
 use super::filter::{Filter, Layers};
 use super::trajectory::Path;
 use super::{
-    Body, Space2d,
+    Space2d,
     casting::BodyPath,
     collider::Geometry,
     coordinates::{from_planar, planar, spatial_error},
+    fixed::{self, Collision},
     layer::Layer,
+    requests::Refuse,
+    rows::Body,
     standing::Standing,
 };
 
@@ -129,7 +132,7 @@ impl Found<'_> {
         let mut nearest: Option<Num> = None;
         let standing = self.space.standing();
         let looked = &self.space.view.looked;
-        for (&layer, rows) in &standing.layers {
+        for (&layer, rows) in standing.layers() {
             if !self.filter.includes_layer(layer) {
                 continue;
             }
@@ -319,7 +322,7 @@ impl Found<'_> {
         };
         let standing = self.space.standing();
         let looked = &self.space.view.looked;
-        for (&layer, rows) in &standing.layers {
+        for (&layer, rows) in standing.layers() {
             if !self.filter.includes_layer(layer) {
                 continue;
             }
@@ -352,30 +355,18 @@ impl IntoIterator for Found<'_> {
     }
 }
 
-impl Body {
-    fn shape(self) -> Shape {
-        self.collider.shape(self.centre)
-    }
-}
-
 impl<'t> Space2d<'t> {
     pub(super) fn standing(&self) -> &'t Standing {
         if self.at_start {
-            &self.view.motion.start
+            self.view.rows.motion.start()
         } else {
-            &self.view.current
+            &self.view.rows.current
         }
     }
 
     #[cfg_attr(feature = "dev", track_caller)]
     fn refuse(&self, error: Error) {
-        if let Some(requests) = &self.view.requests {
-            requests
-                .lock()
-                .expect("space error")
-                .error
-                .get_or_insert(error.here());
-        }
+        self.view.requests.refuse(error.here());
     }
 
     fn found(&self, centre: Vec2, area: Option<Area>) -> Found<'t> {
@@ -484,7 +475,7 @@ impl<'t> Space2d<'t> {
 
     fn path_start(&self, from: Body, to: Body) -> Vec2 {
         if !self.at_start
-            && let Some(trace) = self.view.paths.get(&to.entity)
+            && let Some(trace) = self.view.rows.paths.get(&to.entity)
             && trace.cut
         {
             return to.world_path_point(trace.path.start);
@@ -495,7 +486,7 @@ impl<'t> Space2d<'t> {
     fn path_for(&self, from: Body, to: Body) -> BodyPath {
         let mut path = Path::straight(self.path_start(from, to), to.centre);
         if !self.at_start
-            && let Some(trace) = self.view.paths.get(&to.entity)
+            && let Some(trace) = self.view.rows.paths.get(&to.entity)
             && trace.pose == to.position
         {
             // A continued path already includes the world pose at the start
@@ -519,16 +510,16 @@ impl<'t> Space2d<'t> {
     }
 
     fn start_of(&self, entity: Entity) -> Option<Body> {
-        self.view.motion.start_of(entity)
+        self.view.rows.motion.start_of(entity)
     }
 
     /// How far any path that this tick recorded goes from where its collider now stands.
     fn excursion(&self) -> Num {
         *self.view.excursion.get_or_init(|| {
-            let paths = self.view.paths.keys();
+            let paths = self.view.rows.paths.keys();
             paths
                 .filter_map(|&entity| {
-                    let body = self.view.current.body(entity)?;
+                    let body = self.view.rows.current.body(entity)?;
                     let from = self.start_of(entity).unwrap_or(body);
                     let (low, high) = self.path_for(from, body).bounds();
                     let corner = |at: Vec2| (at.x.abs().max(at.y.abs())) * 2;
@@ -654,7 +645,7 @@ impl Hit {
         Met {
             at: self.point.into(),
             entity: self.entity,
-            layer: Some(self.layer),
+            layer: Some(self.layer.label_key()),
         }
     }
 
@@ -691,7 +682,7 @@ pub struct Swept<'t> {
 }
 
 impl<'t> Swept<'t> {
-    pub(crate) fn fixed(level: crate::Level2d<'t>, path: BodyPath) -> Self {
+    pub(crate) fn fixed(level: FixedView<'t>, path: BodyPath) -> Self {
         Self {
             source: Source::Level(level),
             path: Some(path),
@@ -775,10 +766,58 @@ impl<'t> Swept<'t> {
     }
 }
 
+/// The same fixed query for a level and for either instant of a space.
+#[derive(Clone, Copy)]
+pub(crate) struct FixedView<'t> {
+    collision: &'t Collision,
+    requests: Option<&'t dyn Refuse>,
+    dt: Num,
+}
+
+impl<'t> FixedView<'t> {
+    pub(crate) const fn new(
+        collision: &'t Collision,
+        requests: Option<&'t dyn Refuse>,
+        dt: Num,
+    ) -> Self {
+        Self {
+            collision,
+            requests,
+            dt,
+        }
+    }
+
+    #[cfg_attr(feature = "dev", track_caller)]
+    fn hits(&self, path: &BodyPath, filter: &Filter) -> SmallVec<[Hit; 4]> {
+        if self.collision.solids().is_empty() {
+            return SmallVec::new();
+        }
+        let mut hits = SmallVec::<[(usize, Hit); 4]>::new();
+        fixed::contacts(
+            self.collision,
+            path,
+            filter,
+            |index, contact| match contact {
+                Ok(hit) => hits.push((
+                    index,
+                    Hit::at(hit, None, self.collision.solids()[index].layer, self.dt),
+                )),
+                Err(error) => {
+                    if let Some(requests) = self.requests {
+                        requests.refuse(spatial_error(error).here());
+                    }
+                }
+            },
+        );
+        hits.sort_unstable_by_key(|&(index, _)| index);
+        hits.into_iter().map(|(_, hit)| hit).collect()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Source<'t> {
     Space(Space2d<'t>),
-    Level(crate::Level2d<'t>),
+    Level(FixedView<'t>),
 }
 
 impl Source<'_> {
@@ -792,16 +831,14 @@ impl Source<'_> {
         let (level, space) = match self {
             Self::Space(space) => {
                 let built = if space.at_start {
-                    &space.view.motion.level
+                    space.view.rows.motion.level()
                 } else {
                     &space.view.level
                 };
                 (
-                    crate::Level2d::view(
+                    FixedView::new(
                         built,
-                        &[],
-                        space.view.level_count,
-                        space.view.requests.as_deref(),
+                        Some(space.view.requests.as_ref()),
                         space.view.tick_dt,
                     ),
                     Some(space),
@@ -857,12 +894,12 @@ impl Space2d<'_> {
         let far = far.max(high.x.abs()).max(high.y.abs());
         let standing = self.standing();
         let mut found = SmallVec::<[Body; 8]>::new();
-        for (&layer, rows) in &standing.layers {
+        for (&layer, rows) in standing.layers() {
             if !filter.includes_layer(layer) {
                 continue;
             }
             let travel = if moving {
-                rows.travel.max(self.excursion())
+                rows.travel().max(self.excursion())
             } else {
                 Num::ZERO
             };
@@ -912,9 +949,7 @@ pub(super) fn hit_order(a: Hit, b: Hit) -> Ordering {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use crate::space::{Collider2d, MotionRows, SpaceLoan};
+    use crate::{Collider2d, Entities, Game, Result, Scene, Transform2d};
 
     use super::*;
 
@@ -927,7 +962,7 @@ mod tests {
             let moving = self.mover.is_some() && !space.at_start;
             let standing = space.standing();
             let mut all = SmallVec::<[Body; 8]>::new();
-            for rows in standing.layers.values() {
+            for rows in standing.layers().values() {
                 let first = all.len();
                 rows.each(&space.view.looked, |circle| {
                     all.push(*standing.at(circle.slot).expect("a grid's body"));
@@ -944,35 +979,29 @@ mod tests {
     }
 
     #[test]
-    fn tick_start_nearest_and_sweep_share_layer_selected_candidates() {
+    fn tick_start_nearest_and_sweep_share_layer_selected_candidates() -> Result {
         let heroes = Layer::new("heroes");
         let enemies = Layer::new("enemies");
-        let bodies = (0_i32..16).map(|index| Body {
-            entity: Entity(u128::try_from(index).unwrap()),
-            centre: vec2(index, 0),
-            position: vec2(index, 0),
-            parent_turn: crate::Angle::ZERO,
-            parent_scale: Num::ONE,
-            collider: Collider2d::circle(1).on(if index < 4 { heroes } else { enemies }),
-        });
-        let motion = MotionRows {
-            start: Arc::new(Standing::of(bodies)),
-            ..MotionRows::default()
-        };
-        let view = SpaceLoan {
-            motion: Arc::new(motion),
-            tick_dt: Num::ONE,
-            ..SpaceLoan::default()
-        };
-        let space = Space2d {
-            view: &view,
-            at_start: true,
-        };
-        let nearest = space.nearest(Vec2::ZERO).on(heroes);
-        let swept = space.ray(vec2(-2, 0), vec2(3, 0)).on(heroes);
-        let path = swept.path.as_ref().expect("a ray's path");
-        assert_eq!(space.near_path(path, &swept.filter, false).len(), 4);
-        assert_eq!(nearest.count(), 4);
-        assert_eq!(swept.hits().count(), 4);
+        let mut game = Game::new("Layer selection")
+            .scene(|scene: &mut Scene| scene.rules(|_: Space2d<'_>| {}))
+            .test()?;
+        game.run(move |mut entities: Entities<'_>| {
+            for index in 0..16 {
+                entities.spawn((
+                    Transform2d::at(index, 0),
+                    Collider2d::circle(1).on(if index < 4 { heroes } else { enemies }),
+                ));
+            }
+        })?;
+        game.step()?;
+        game.run(move |space: Space2d<'_>| {
+            let space = space.at_tick_start();
+            let nearest = space.nearest(Vec2::ZERO).on(heroes);
+            let swept = space.ray(vec2(-2, 0), vec2(3, 0)).on(heroes);
+            let path = swept.path.as_ref().expect("a ray's path");
+            assert_eq!(space.near_path(path, &swept.filter, false).len(), 4);
+            assert_eq!(nearest.count(), 4);
+            assert_eq!(swept.hits().count(), 4);
+        })
     }
 }

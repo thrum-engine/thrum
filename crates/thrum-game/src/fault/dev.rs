@@ -3,13 +3,12 @@
 
 use std::{
     backtrace::{Backtrace, BacktraceStatus},
-    cell::{Cell, RefCell},
     panic::{self, Location, PanicHookInfo},
-    sync::{
-        Once,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Once,
 };
+
+pub(super) mod events;
+use events::{Diagnostics, Panic, Scope, current};
 
 use thrum_link::pulse;
 
@@ -20,10 +19,7 @@ use thrum_core::StableId;
 #[cfg(all(thrum_play, target_arch = "wasm32"))]
 pub(super) mod page;
 #[cfg(not(target_arch = "wasm32"))]
-mod watch;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use watch::{beat, tell_hangs};
-
+pub(super) mod watch;
 impl From<At> for pulse::Kind {
     fn from(at: At) -> Self {
         match at.kind {
@@ -34,60 +30,38 @@ impl From<At> for pulse::Kind {
     }
 }
 
-/// The most entities a failure names, which are those of the loops it was in.
-const HANDS: usize = 3;
-
-thread_local! {
-    static AT: Cell<Option<At>> = const { Cell::new(None) };
-    /// The number of this call of a rule or a frame function, or zero.
-    static CALL: Cell<u64> = const { Cell::new(0) };
-    static IN_HAND: Cell<[Option<StableId>; HANDS]> = const { Cell::new([None; HANDS]) };
-    /// The entity that a query was asked for last and does not hold, and where it was asked.
-    static MISSED: Cell<Option<(StableId, &'static Location<'static>)>> = const { Cell::new(None) };
-    /// Whether an error was made in this call, so that a loop which ends early ends because of it.
-    static REFUSED: Cell<bool> = const { Cell::new(false) };
-    static PANIC: RefCell<Option<Panic>> = const { RefCell::new(None) };
+/// Install one hook. Its only persistent state is the hook it replaced.
+fn hook() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(listen);
 }
 
-/// What a panic said, and where.
-struct Panic {
-    words: String,
-    line: String,
+pub(super) fn invocation(owner: &Diagnostics, at: At) -> Scope {
+    hook();
+    owner.invocation(at)
 }
 
-/// The rule or frame function that this thread is in, and the number of this call of it.
 pub(crate) fn here() -> (Option<At>, u64) {
-    (AT.get(), CALL.get())
+    current(|event| event.here)
 }
 
-/// Names what runs until it is dropped.
-pub(super) struct Scope(Option<At>, u64, fn(At, u64));
-
-impl Scope {
-    pub(super) fn enter(at: At, ended: fn(At, u64)) -> Self {
-        static HOOK: Once = Once::new();
-        static CALLS: AtomicU64 = AtomicU64::new(1);
-        HOOK.call_once(listen);
-        IN_HAND.set([None; HANDS]);
-        MISSED.set(None);
-        REFUSED.set(false);
-        #[cfg(not(target_arch = "wasm32"))]
-        watch::pulse().begin(at.name, at.tick, at.into());
-        let call = CALLS.fetch_add(1, Ordering::Relaxed);
-        Self(AT.replace(Some(at)), CALL.replace(call), ended)
-    }
-}
-
-impl Drop for Scope {
-    fn drop(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        watch::pulse().end();
-        if let (Some(at), call) = here() {
-            (self.2)(at, call);
-        }
-        CALL.set(self.1);
-        AT.set(self.0);
-    }
+#[cfg(not(target_arch = "wasm32"))]
+/// Catch a fault in a bot or a search task without stealing another play's panic.
+pub(crate) fn attempt<T>(
+    quiet: bool,
+    work: impl FnOnce() -> T,
+) -> Result<T, (String, Option<String>)> {
+    hook();
+    let _scope = Diagnostics::here().catching(quiet);
+    panic::catch_unwind(panic::AssertUnwindSafe(work)).map_err(|payload| {
+        let text = words(payload.as_ref());
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("a panic with no message");
+        (message.to_owned(), line_of(text))
+    })
 }
 
 /// Hear a panic in a rule, and leave every other one to whoever listened before.
@@ -95,7 +69,7 @@ fn listen() {
     let before = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         // A page's guard has no other sign that a function of the game was running.
-        if AT.get().is_none() {
+        if !current(|event| event.here.0.is_some() || event.catching) {
             before(info);
             return;
         }
@@ -104,7 +78,7 @@ fn listen() {
         if Backtrace::capture().status() == BacktraceStatus::Captured {
             before(info);
         }
-        PANIC.replace(Some(heard));
+        current(|event| event.observed.panic = Some(heard));
     }));
 }
 
@@ -113,7 +87,7 @@ impl Panic {
         Self {
             words: words(info.payload()).to_owned(),
             line: info.location().map_or_else(String::new, |place| {
-                if location::is_the_games(place.file()) {
+                if here().0.is_none() || location::is_the_games(place.file()) {
                     place.to_string()
                 } else {
                     format!("in {place}")
@@ -125,7 +99,7 @@ impl Panic {
 
 /// Where the panic with these words began.
 pub(super) fn line_of(words: &str) -> Option<String> {
-    let heard = PANIC.take()?;
+    let heard = current(|event| event.observed.panic.take())?;
     if heard.words != words {
         return None;
     }
@@ -134,33 +108,30 @@ pub(super) fn line_of(words: &str) -> Option<String> {
 
 /// The entities of the loops that a failure was in, as the tools write them.
 pub(super) fn hands() -> impl Iterator<Item = StableId> {
-    IN_HAND.take().into_iter().flatten()
-}
-
-/// Set the invocation identity on a worker with a scoped loan.
-pub(super) fn install(at: Option<At>, call: u64) {
-    AT.set(at);
-    CALL.set(call);
+    current(|event| std::mem::take(&mut event.observed.hands))
+        .into_iter()
+        .flatten()
 }
 
 /// The entity that this line of the game asked a query for, which does not hold it. What another line
 /// asked has nothing to do with a failure here.
 pub(super) fn missed(line: &str) -> Option<StableId> {
-    let (entity, asked) = MISSED.take()?;
+    let (entity, asked) = current(|event| event.observed.missed.take())?;
     let asked = format!("{}:{}:", asked.file(), asked.line());
     line.starts_with(&asked).then_some(entity)
 }
 
 /// An error was made. A loop that ends now ends because of it.
 pub(crate) fn refused() {
-    REFUSED.set(true);
+    current(|event| event.observed.refused = true);
 }
 
 /// A query does not hold this entity.
 #[cold]
 #[track_caller]
 pub(super) fn missing(entity: StableId) {
-    MISSED.set(Some((entity, Location::caller())));
+    let place = Location::caller();
+    current(|event| event.observed.missed = Some((entity, place)));
 }
 
 /// The entity that a loop over a query is at.
@@ -180,7 +151,7 @@ impl Hand {
     pub(super) fn hold_id(&mut self, entity: Option<StableId>) {
         self.0 = entity;
         #[cfg(target_arch = "wasm32")]
-        IN_HAND.set([entity, None, None]);
+        current(|event| event.observed.hands = [entity, None, None]);
     }
 }
 
@@ -196,42 +167,14 @@ impl Drop for Hand {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn left(entity: StableId) {
-    if !(REFUSED.get() || std::thread::panicking()) {
-        return;
-    }
-    let mut hands = IN_HAND.get();
-    if hands.contains(&Some(entity)) {
-        return;
-    }
-    if let Some(free) = hands.iter_mut().find(|hand| hand.is_none()) {
-        *free = Some(entity);
-        IN_HAND.set(hands);
-    }
-}
-
-/// A worker can retire from one game and run another. Its temporary
-/// observations belong to the invocation, including on unwind.
-pub(super) struct Observations {
-    hands: [Option<StableId>; HANDS],
-    missed: Option<(StableId, &'static Location<'static>)>,
-    refused: bool,
-    panic: Option<Panic>,
-}
-
-impl Observations {
-    pub(super) fn take() -> Self {
-        Self {
-            hands: IN_HAND.take(),
-            missed: MISSED.take(),
-            refused: REFUSED.take(),
-            panic: PANIC.take(),
+    current(|event| {
+        let observed = &mut event.observed;
+        if !(observed.refused || std::thread::panicking()) || observed.hands.contains(&Some(entity))
+        {
+            return;
         }
-    }
-
-    pub(super) fn restore(self) {
-        IN_HAND.set(self.hands);
-        MISSED.set(self.missed);
-        REFUSED.set(self.refused);
-        PANIC.set(self.panic);
-    }
+        if let Some(free) = observed.hands.iter_mut().find(|hand| hand.is_none()) {
+            *free = Some(entity);
+        }
+    });
 }

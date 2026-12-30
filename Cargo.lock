@@ -4115,6 +4115,7 @@ dependencies = [
  "thrum-ui",
  "thrum-water",
  "thrum-water-model",
+ "tracing-core",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

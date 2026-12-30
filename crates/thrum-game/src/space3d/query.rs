@@ -1010,7 +1010,7 @@ impl Hit3d {
         Met {
             at: self.point.into(),
             entity: self.entity,
-            layer: Some(self.layer),
+            layer: Some(self.layer.label_key()),
         }
     }
 }

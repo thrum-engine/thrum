@@ -158,3 +158,42 @@ fn what_the_loader_cannot_place_is_refused_with_the_reason() {
     other[at + 9..at + 15].copy_from_slice(b"Absent");
     assert!(refused(&other).contains("not loaded yet"));
 }
+
+#[test]
+fn the_unwinder_can_find_every_concurrent_placement() {
+    shared_std();
+    let folder = Folder::new("concurrent");
+    let bytes = folder.library(PLAIN, NAMED);
+    let together = std::sync::Barrier::new(8);
+    let libraries = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    together.wait();
+                    Library::place(&bytes, ENTRY).unwrap()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let mut bases = Vec::new();
+    for library in libraries {
+        let mut found = super::UnwindSections {
+            base: 0,
+            dwarf: 0,
+            dwarf_size: 0,
+            compact: 0,
+            compact_size: 0,
+        };
+        assert_eq!(
+            super::unwind_sections(library.entry().addr(), &raw mut found),
+            1
+        );
+        assert_eq!(found.base, library.base);
+        assert!(!bases.contains(&found.base));
+        bases.push(found.base);
+    }
+}

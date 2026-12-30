@@ -82,6 +82,10 @@ pub(crate) struct SessionSnapshot {
     ticket_copy_result: Option<bool>,
 }
 impl SessionSnapshot {
+    pub(crate) fn is_closed(&self) -> bool {
+        matches!(self.state, SessionState::Closed { .. })
+    }
+
     pub(in crate::game) fn observe(&mut self, live: &MatchConnection) {
         self.state.clone_from(&live.state);
         self.enabled = live.enabled;

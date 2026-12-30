@@ -55,7 +55,7 @@ impl Game {
     #[doc(hidden)]
     pub fn __watched_in(self, file: &std::path::Path) -> Self {
         #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
-        crate::fault::beat(file);
+        self.diagnostics.beat(file);
         let _ = file;
         self
     }

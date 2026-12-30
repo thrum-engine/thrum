@@ -2,7 +2,7 @@
 use crate::{
     Data, Num, Seconds, Tick,
     data::{DataReader, DataWriter, InvalidData, schema_id},
-    frame::look::named,
+    definition::picture::named,
 };
 
 /// The identity of a model or clip in the asset catalog.

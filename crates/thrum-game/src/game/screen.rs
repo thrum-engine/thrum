@@ -1,7 +1,6 @@
 //! Submit local input and completed pictures to a running session.
 
 mod harness;
-pub(super) mod presenter;
 
 use super::{TestGame, TestScreen, observation::ScreenEvent as Raw};
 use crate::{
@@ -11,48 +10,6 @@ use crate::{
         ui::Interface,
     },
 };
-
-/// What a scene does to its finished pictures besides a shader of the game's own.
-#[derive(Clone, Copy)]
-pub(super) struct Finish {
-    pub(super) grade: Option<crate::Grade>,
-    /// A frame function draws outlines.
-    #[cfg_attr(not(thrum_play), expect(dead_code, reason = "a device draws them"))]
-    pub(super) outlined: bool,
-}
-
-#[derive(Clone)]
-pub(super) struct SceneView {
-    pub(super) shader: Option<crate::ShaderAsset>,
-    pub(super) camera: crate::Camera2d,
-    pub(super) camera3d: Option<crate::Camera3d>,
-    /// Whether the scene names its `Camera3d` or a frame function aims it. A 3D game shows any
-    /// other scene over the sky.
-    pub(super) aimed: bool,
-    pub(super) sky: crate::Sky,
-    #[cfg(feature = "dev")]
-    pub(super) lines: crate::ids::tuning::Lines,
-    /// The frame functions that take a value of the screen to change it, by its type.
-    #[cfg(feature = "dev")]
-    pub(super) setters: Vec<(std::any::TypeId, &'static str)>,
-    pub(super) ground: Option<crate::Ground>,
-    pub(super) acoustics: crate::Acoustics,
-    pub(super) lens: Option<(crate::Lens, crate::frame::lens::Glass)>,
-    pub(super) finish: Finish,
-    pub(super) music: Option<crate::MusicAsset>,
-    pub(super) background: crate::Color,
-    pub(super) context: crate::InputContext,
-    pub(super) lighting: Option<crate::Lighting2d>,
-    /// Somebody plays here. Any pad works a scene that is all menus.
-    pub(super) players: bool,
-    pub(super) split: crate::Split,
-    pub(super) max_particles: usize,
-    pub(super) has_max_particles: bool,
-    pub(super) label: &'static str,
-    /// The models it names, and the scenes its screen may ask for.
-    pub(super) models: Vec<crate::ModelAsset>,
-    pub(super) leads: Vec<usize>,
-}
 
 /// The ticks between two pictures of a display that shows fifteen a second.
 #[cfg(all(feature = "dev", thrum_play))]
@@ -65,50 +22,6 @@ pub(super) const MOST_UNSEEN: u32 = 4;
 /// asking again later shows it finished.
 #[cfg(all(feature = "dev", thrum_play))]
 const BUILT_UP: u32 = 8;
-
-impl SceneView {
-    /// How high level ground lies, or none where there are hills or nothing.
-    #[cfg(not(thrum_flat))]
-    pub(super) fn floor(&self) -> Option<f32> {
-        self.ground.as_ref()?.level().map(|_| 0.0)
-    }
-
-    /// Give the screen what this scene starts with.
-    pub(super) fn start(
-        &self,
-        screen: &mut crate::frame::ViewerScreen,
-        viewport: Option<[f32; 2]>,
-    ) {
-        let mut camera = self.camera;
-        if let Some(viewport) = viewport {
-            camera.observe_viewport(viewport);
-        }
-        screen.set_value(camera);
-        screen.set_value(self.lighting.unwrap_or_default());
-        if let Some(camera) = self.camera3d {
-            screen.set_value(camera);
-            screen.set_value(self.sky);
-            screen.set_value(self.acoustics.clone());
-            screen.set_value(self.lens.map_or_else(crate::Lens::clean, |pair| pair.0));
-            screen.set_value(self.finish.grade.unwrap_or_default());
-        }
-        screen.speaker.get_mut().drop_travelling();
-        let looks = screen.looks.get_mut();
-        looks.particles = None;
-        looks.drawn3d = None;
-        looks.models.still();
-        // A shader's values are this screen's, and a scene entered again starts at zero.
-        if screen.with_value::<crate::ShaderInputs, _>(|slot| slot.is_some()) {
-            screen.set_value(crate::ShaderInputs::default());
-        }
-        if let Some(track) = self.music {
-            let mut music =
-                screen.with_value::<crate::Music, _>(|music| music.cloned().unwrap_or_default());
-            music.track = track;
-            screen.set_value(music);
-        }
-    }
-}
 
 #[cfg(all(
     thrum_play,
@@ -1004,6 +917,8 @@ impl TestGame {
             layout: None,
         });
         #[cfg(feature = "dev")]
+        let _session = self.session.diagnostics().scope();
+        #[cfg(feature = "dev")]
         let _listens = self.listen_to_picture();
         #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
         if self.session.local().is_none() {
@@ -1032,13 +947,12 @@ impl TestGame {
         }
         Ok(alpha)
     }
-    pub(super) fn driver(&mut self) -> super::FrameDriver<'_> {
-        super::FrameDriver {
-            viewer: 0,
-            definition: &self.definition,
-            presentation: self.screens.active_mut(),
-            hosted: self.session.services().hosted,
-        }
+    pub(super) fn driver(&mut self) -> crate::presentation::FrameDriver<'_> {
+        crate::presentation::FrameDriver::new(
+            self.definition.recipe(),
+            self.screens.active_mut(),
+            self.session.services().hosted,
+        )
     }
 }
 
@@ -1146,6 +1060,17 @@ impl TestGame {
     fn gather_submissions(&mut self) {
         for (player, pause) in self.screens.active_mut().gather_submissions() {
             self.request_pause_for(player, crate::runtime::PauseAsk::Switch(pause));
+        }
+    }
+}
+
+impl TestGame {
+    /// A picture was submitted: its cuts are shown and its followed character
+    /// is the one a later replacement is measured from.
+    pub(super) fn commit_camera(&mut self) {
+        for screen in self.screens.active_mut().viewers_mut() {
+            screen.pending_pose_cuts.clear();
+            screen.submitted_camera_character = screen.drawn_camera_character;
         }
     }
 }

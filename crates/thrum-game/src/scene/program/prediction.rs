@@ -235,9 +235,13 @@ impl ControllerRules {
         };
         let at = At::rule(invocation.name, snapshot.tick);
         // The tick that the host makes says it too.
-        let output = fault::quietly(|| fault::run(at, || invocation.call(&mut context, &parts)))
-            .flatten()
-            .map_err(|error| error.failed(at))?;
+        let output = fault::invoke(
+            #[cfg(feature = "dev")]
+            &fault::Diagnostics::here(),
+            at,
+            || invocation.call(&mut context, &parts),
+        )
+        .map_err(|error| error.failed(at))?;
         if let Some(error) = candidate
             .requests
             .lock()

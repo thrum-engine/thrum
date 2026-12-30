@@ -329,7 +329,7 @@ mod tests {
 
     #[expect(clippy::needless_pass_by_value, reason = "rules take Res by value")]
     fn last_rule(case: Res<'_, Case>, space: Space2d<'_>) {
-        let paths = &space.view.paths;
+        let paths = &space.view.rows.paths;
         let legs = paths
             .values()
             .map(|trace| 1 + trace.path.bends.len())
@@ -403,7 +403,7 @@ mod tests {
     }
 
     fn verify_cut(space: Space2d<'_>) {
-        let paths = &space.view.paths;
+        let paths = &space.view.rows.paths;
         assert_eq!(paths.len(), 1);
         let trace = paths.values().next().expect("one cut");
         assert!(trace.cut);

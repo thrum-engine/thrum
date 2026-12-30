@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
-    panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     sync::{
         Arc, Mutex, PoisonError,
@@ -213,6 +212,7 @@ type Goal = (String, Condition);
 type Broken<T> = std::result::Result<T, Trouble>;
 
 pub(super) struct Player {
+    alone: Arc<Mutex<()>>,
     trials: Arc<Trials>,
     ask: Arc<Ask>,
     pub(super) known: Arc<Known>,
@@ -229,32 +229,10 @@ pub(super) struct Player {
     asked: Option<Aim>,
 }
 
-/// Held by an attempt that has to be played alone.
-static ALONE: Mutex<()> = Mutex::new(());
-
-thread_local! {
-    static PANICKED: std::cell::RefCell<Option<(String, Option<String>)>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Keep the words and the line of a panic for the thread it happened on, and print nothing.
-pub(super) fn listen_for_panics() {
-    std::panic::set_hook(Box::new(|panic| {
-        let words = panic.payload_as_str().unwrap_or("a panic with no message");
-        let at = panic
-            .location()
-            .map(|at| format!("{}:{}:{}", at.file(), at.line(), at.column()));
-        PANICKED.with_borrow_mut(|first| {
-            first.get_or_insert_with(|| (words.to_owned(), at));
-        });
-    }));
-}
-
 /// Do something of the search's own, and make an error of a panic in it. A thread that ended without
 /// a word would be waited for.
 pub(super) fn or_say<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
-    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
-        let (what, line) = PANICKED.take().unwrap_or_default();
+    crate::fault::attempt(false, work).unwrap_or_else(|(what, line)| {
         let line = line.map_or_else(String::new, |line| format!(", at {line}"));
         Err(crate::Error::invalid(
             "the search",
@@ -270,8 +248,10 @@ impl Player {
         known: Arc<Known>,
         beat: Arc<Beat>,
         began: Instant,
+        alone: Arc<Mutex<()>>,
     ) -> Self {
         Self {
+            alone,
             trials,
             ask,
             known,
@@ -388,7 +368,10 @@ impl Player {
             .ask
             .slowly
             .filter(|[from, to]| (*from..*to).contains(&plan.number));
-        let _alone = slowly.map(|_| ALONE.lock().unwrap_or_else(PoisonError::into_inner));
+        let alone = slowly.map(|_| Arc::clone(&self.alone));
+        let _alone = alone
+            .as_ref()
+            .map(|one| one.lock().unwrap_or_else(PoisonError::into_inner));
         self.slowly = slowly.is_some();
         let mut run = Run::new(plan);
         let first = self.look(&game, false);
@@ -931,32 +914,26 @@ fn watched<T>(
 ) -> Broken<(T, u64)> {
     beat.after.store(run.played.ticks, Ordering::Relaxed);
     beat.drawing.store(drawing, Ordering::Relaxed);
-    // An old panic that nobody asked about is not this one.
-    let _old = PANICKED.take();
     let began = Instant::now();
     let now = (began - since).as_millis();
     beat.since
         .store(u64::try_from(now).unwrap_or(0).max(1), Ordering::Release);
-    let done = catch_unwind(AssertUnwindSafe(|| crate::fault::quietly(work)));
+    let done = crate::fault::attempt(true, work);
     let took = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
     beat.since.store(0, Ordering::Release);
     // The panic of a rule comes back as an error that names the rule and its line.
-    let (kind, what, line) = match (done, PANICKED.take()) {
-        (Ok(Ok(done)), _) => return Ok((done, took)),
-        (Ok(Err(why)), first) => {
+    let (kind, what, line) = match done {
+        Ok(Ok(value)) => return Ok((value, took)),
+        Ok(Err(why)) => {
             let line = why.fault().and_then(|fault| fault.line.clone());
-            let kind = if first.is_some() || why.code() == "T0307" {
+            let kind = if why.code() == "T0307" {
                 FailureKind::Panicked
             } else {
                 FailureKind::Refused
             };
-            let line = line.or_else(|| first.and_then(|(_, line)| line));
             (kind, why.to_string(), line)
         }
-        (Err(_), first) => {
-            let (what, line) = first.unwrap_or_else(|| ("a panic with no message".into(), None));
-            (FailureKind::Panicked, what, line)
-        }
+        Err((what, line)) => (FailureKind::Panicked, what, line),
     };
     let what = if drawing && kind == FailureKind::Panicked {
         format!("as the screen was drawn: {what}")

@@ -170,6 +170,8 @@ pub(super) struct Opening {
 
 /// Owns admission, rewind, persistence and the mode in which a world advances.
 pub(super) struct RunSession {
+    #[cfg(feature = "dev")]
+    diagnostics: crate::fault::Diagnostics,
     /// Output failures belong to the run even when no picture is requested.
     warnings: Vec<String>,
     outputs: TripOutputs,
@@ -252,6 +254,8 @@ impl RunSession {
             restart_warning,
         } = entry;
         Self {
+            #[cfg(feature = "dev")]
+            diagnostics: world.candidate().execution.diagnostics(),
             warnings: Vec::new(),
             outputs: TripOutputs::default(),
             mode,
@@ -389,6 +393,18 @@ impl RunSession {
     }
     pub(super) const fn mode(&self) -> &SessionMode {
         &self.mode
+    }
+    #[cfg(feature = "dev")]
+    pub(super) fn diagnostics(&self) -> &crate::fault::Diagnostics {
+        &self.diagnostics
+    }
+    #[cfg(feature = "dev")]
+    pub(super) fn set_link(&mut self, link: Option<Box<crate::dev::Connection>>) {
+        self.dev_link = link;
+        #[cfg(any(target_os = "ios", target_arch = "wasm32"))]
+        if let Some(link) = &mut self.dev_link {
+            link.observe(&self.diagnostics);
+        }
     }
     #[cfg(feature = "dev")]
     pub(super) fn link(&self) -> Option<&crate::dev::Connection> {

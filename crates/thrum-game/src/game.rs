@@ -32,7 +32,7 @@ const DEFAULT_HISTORY: NonZeroUsize = NonZeroUsize::new(512).expect("positive hi
 
 mod admission;
 mod assets;
-mod definition;
+pub(crate) mod definition;
 use definition::GameDefinition;
 mod host;
 mod seat;
@@ -46,9 +46,10 @@ pub(crate) mod figures;
 #[cfg(not(target_arch = "wasm32"))]
 pub use assets::__verify_cooked_music;
 mod bindings;
-mod camera;
-#[cfg(not(thrum_flat))]
-mod camera3d;
+#[cfg(all(test, not(thrum_flat)))]
+mod camera3d {
+    mod tests;
+}
 mod checked;
 mod crew;
 #[cfg(feature = "dev")]
@@ -72,6 +73,7 @@ pub(crate) use dev::{
 };
 mod idle;
 mod input;
+#[cfg(test)]
 mod labels;
 mod leaving;
 #[cfg(feature = "sound")]
@@ -224,6 +226,8 @@ struct Description {
 #[doc = example!("A game described in Rust, ready to start in a test.", "let game: Game = Game::new(\"Example\").scene(|_: &mut Scene| {});")]
 #[must_use]
 pub struct Game {
+    #[cfg(feature = "dev")]
+    diagnostics: crate::fault::Diagnostics,
     description: Description,
     mode: SessionMode,
     crew: Option<CrewPolicy>,
@@ -233,6 +237,8 @@ pub struct Game {
 /// Inputs owned by one launch. None of the live save backend, trial counters
 /// or process scheduling choices enter the shared game definition.
 struct Launch {
+    #[cfg(feature = "dev")]
+    diagnostics: crate::fault::Diagnostics,
     value: ValueRef,
     overrides: Vec<ValueRef>,
     setup: save::Setup,
@@ -311,7 +317,11 @@ impl<G, F: FnOnce(G) -> G> GamePart<G> for F {
 #[cfg(feature = "dev")]
 #[doc(hidden)]
 pub fn made(game: impl FnOnce() -> Game) -> Result<Game> {
-    crate::fault::run(crate::fault::At::making(), game)
+    let setup = crate::fault::Diagnostics::default();
+    let made = crate::fault::invoke(&setup, crate::fault::At::making(), || Ok(game()))?;
+    #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+    made.diagnostics.before(setup.waiting());
+    Ok(made)
 }
 
 impl Game {
@@ -557,6 +567,8 @@ impl NewGame {
     pub fn scene<S: FirstScene, M>(mut self, description: impl SceneDescription<S, M>) -> Game {
         self.0.scene(description);
         Game {
+            #[cfg(feature = "dev")]
+            diagnostics: crate::fault::Diagnostics::default(),
             description: self.0,
             mode: SessionMode::Solo,
             crew: None,
@@ -1058,15 +1070,6 @@ impl<'a> PublishedView<'a> {
 /// let _screen = game.screen();
 /// ```
 pub struct TestScreen<'t>(&'t mut TestGame);
-
-/// All the dependencies available while a picture is being made.
-/// The session admits the completed submission once the driver is gone.
-struct FrameDriver<'a> {
-    viewer: usize,
-    definition: &'a GameDefinition,
-    presentation: &'a mut Presentation,
-    hosted: bool,
-}
 
 #[doc = harness_example!("The headless game harness, stepped by a test without a window.", "let _: &mut thrum::TestGame = &mut game;", "game.step().unwrap();")]
 pub struct TestGame {

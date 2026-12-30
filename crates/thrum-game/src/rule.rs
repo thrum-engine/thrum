@@ -11,7 +11,6 @@ pub(crate) mod access;
 pub(crate) mod params;
 mod players;
 pub(crate) mod query;
-#[cfg(not(thrum_flat))]
 mod spatial;
 #[cfg(not(thrum_flat))]
 pub(crate) mod workers;
@@ -491,6 +490,8 @@ pub(crate) struct Condition {
 /// This belongs to one world and never follows a history entry or a page.
 #[derive(Default)]
 pub(crate) struct ExecutionScratch {
+    #[cfg(feature = "dev")]
+    diagnostics: Option<crate::fault::Diagnostics>,
     arguments: Arguments,
     pub(crate) changes: Option<Box<crate::run::edits::Changes>>,
     conditions: HashMap<usize, (bool, bool)>,
@@ -518,6 +519,18 @@ impl Arguments {
 }
 
 impl ExecutionScratch {
+    #[cfg(feature = "dev")]
+    pub(crate) fn observe(&mut self, diagnostics: crate::fault::Diagnostics) {
+        self.diagnostics = Some(diagnostics);
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn diagnostics(&self) -> crate::fault::Diagnostics {
+        self.diagnostics
+            .clone()
+            .unwrap_or_else(crate::fault::Diagnostics::here)
+    }
+
     pub(crate) fn begin(&mut self) {
         self.conditions.clear();
     }

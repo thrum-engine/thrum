@@ -12,11 +12,9 @@ use std::{
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
-    time::Duration,
 };
 
-/// Longer than any disk takes, so a stuck one cannot keep a closed game alive.
-const LONGEST: Duration = Duration::from_secs(10);
+use in_flight::LONGEST;
 
 /// A clone writes to the same files in the same order.
 #[derive(Clone, Default)]
@@ -50,7 +48,7 @@ struct State {
     /// Reserved by the generation the writer took. The next request must get a new name.
     reserved: Option<PathBuf>,
     receipts: BTreeMap<PathBuf, Receipt>,
-    running: bool,
+    running: Option<in_flight::Writer>,
 }
 
 impl Disk {
@@ -95,12 +93,11 @@ impl Disk {
             receipt.outcome = None;
         }
         state.waiting.insert(path, bytes.into());
-        if state.running {
+        if state.running.is_some() {
             return;
         }
-        state.running = true;
+        state.running = Some(in_flight::begin());
         drop(state);
-        in_flight::begin();
         let shared = Arc::clone(&self.0);
         let started = std::thread::Builder::new()
             .name("thrum saves".into())
@@ -145,7 +142,7 @@ impl Disk {
         drop(
             self.0
                 .idle
-                .wait_timeout_while(state, LONGEST, |state| state.running),
+                .wait_timeout_while(state, LONGEST, |state| state.running.is_some()),
         );
     }
 }
@@ -192,10 +189,9 @@ impl Shared {
             }
             receipt.outcome = latest.then_some(result);
         }
-        state.running = false;
+        let _finished = state.running.take();
         drop(state);
         self.idle.notify_all();
-        in_flight::end();
     }
 }
 
@@ -282,21 +278,36 @@ fn available(path: &Path, word: &str, reserved: Option<&Path>) -> PathBuf {
 /// Ending the process waits for the writes under way, however it ends: the Mac's Quit command and
 /// `std::process::exit` run no destructor.
 mod in_flight {
-    use super::{Condvar, LONGEST, Mutex, PoisonError};
-    use std::sync::Once;
+    /// A stuck disk cannot keep a closed game alive.
+    pub(super) const LONGEST: std::time::Duration = std::time::Duration::from_secs(10);
+    use std::sync::{
+        Condvar, Mutex, Once, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    };
 
-    static COUNT: Mutex<usize> = Mutex::new(0);
+    // Writers and their files belong to each Disk. The process only needs to know
+    // when the last writer has left, even if it exits without dropping its Disks.
+    static WRITERS: AtomicUsize = AtomicUsize::new(0);
+    static GATE: Mutex<()> = Mutex::new(());
     static NONE: Condvar = Condvar::new();
 
-    pub(super) fn begin() {
+    pub(super) struct Writer(());
+
+    pub(super) fn begin() -> Writer {
         static WAIT: Once = Once::new();
         WAIT.call_once(wait_at_exit);
-        *COUNT.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        let _gate = GATE.lock().unwrap_or_else(PoisonError::into_inner);
+        WRITERS.fetch_add(1, Ordering::Relaxed);
+        Writer(())
     }
 
-    pub(super) fn end() {
-        *COUNT.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-        NONE.notify_all();
+    impl Drop for Writer {
+        fn drop(&mut self) {
+            let _gate = GATE.lock().unwrap_or_else(PoisonError::into_inner);
+            if WRITERS.fetch_sub(1, Ordering::Relaxed) == 1 {
+                NONE.notify_all();
+            }
+        }
     }
 
     #[expect(
@@ -313,8 +324,8 @@ mod in_flight {
     }
 
     extern "C" fn wait() {
-        let count = COUNT.lock().unwrap_or_else(PoisonError::into_inner);
-        drop(NONE.wait_timeout_while(count, LONGEST, |count| *count != 0));
+        let gate = GATE.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(NONE.wait_timeout_while(gate, LONGEST, |()| WRITERS.load(Ordering::Relaxed) != 0));
     }
 }
 

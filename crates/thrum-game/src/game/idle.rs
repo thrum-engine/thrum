@@ -82,7 +82,7 @@ impl<'a> Watch<'a> {
         authority: &'a Authority,
         runtime: &'a GameRuntime<Authority>,
         scene: usize,
-        views: &[super::screen::SceneView],
+        views: &[super::definition::SceneView],
         pictured: bool,
     ) -> Self {
         let program = &authority.program;

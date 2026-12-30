@@ -1,22 +1,74 @@
 //! Cast against the recipe's exposed tile boundary. The indexed solid runs
 //! provide occupancy and the nearest exit from initial penetration.
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, LazyLock},
+};
+
 use smallvec::SmallVec;
 use thrum_sim2d::{
-    CONTACT_TOLERANCE, CircleContact, CircleMotion, QueryError, Shape, sweep_axis_face,
-    sweep_circle_shape,
+    CONTACT_TOLERANCE, CircleContact, CircleMotion, FixedCollision, QueryError, Shape,
+    sweep_axis_face, sweep_circle_shape,
 };
 
 use crate::{
     Layer, Num, Rect, Vec2,
-    space::{BodyPath, Filter, from_planar, planar},
+    space::{
+        casting::BodyPath,
+        coordinates::{from_planar, planar},
+        filter::Filter,
+    },
     vec2,
 };
 
-use super::Built;
-
 mod boundary;
-pub(super) use boundary::Boundary;
-use boundary::{Face, Feature};
+mod geometry;
+
+use boundary::{Boundary, Face, Feature};
+pub(crate) use geometry::{Builder, TileSpan, max, min};
+use geometry::{Fixed, rect_of};
+
+#[derive(Default)]
+struct Built {
+    index: FixedCollision,
+    solids: Vec<Fixed>,
+    tile_bounds: BTreeMap<Layer, Rect>,
+    boundary: Boundary,
+}
+
+/// The occupied runs and their exposed boundary change together. Space
+/// shares this immutable result without retaining a level recipe or marks.
+#[derive(Clone)]
+pub(crate) struct Collision(Arc<Built>);
+
+impl Default for Collision {
+    fn default() -> Self {
+        static EMPTY: LazyLock<Arc<Built>> = LazyLock::new(Arc::default);
+        Self(Arc::clone(&EMPTY))
+    }
+}
+
+impl Collision {
+    pub(crate) fn compile(builder: Builder) -> Result<Self, QueryError> {
+        let (solids, tile_bounds) = builder.finish();
+        let index = FixedCollision::new(solids.iter().map(|fixed| fixed.shape))?;
+        let boundary = Boundary::compile(&solids, &index)?;
+        Ok(Self(Arc::new(Built {
+            index,
+            solids,
+            tile_bounds,
+            boundary,
+        })))
+    }
+
+    pub(crate) fn index(&self) -> &FixedCollision {
+        &self.0.index
+    }
+
+    pub(crate) fn solids(&self) -> &[Fixed] {
+        &self.0.solids
+    }
+}
 
 #[derive(Clone, Copy)]
 struct BoxCore {
@@ -29,13 +81,6 @@ struct Region<'a> {
     layer: Layer,
     half: Vec2,
     radius: Num,
-}
-
-fn rect_of(shape: Shape) -> Rect {
-    let Shape::Box { minimum, maximum } = shape else {
-        unreachable!("tile runs are boxes")
-    };
-    Rect::new(from_planar(minimum), from_planar(maximum))
 }
 
 fn quadrants() -> [Vec2; 4] {
@@ -76,11 +121,12 @@ fn one_way_contact(shape: Shape, path: &BodyPath) -> Result<Option<CircleContact
 }
 
 pub(super) fn contacts(
-    built: &Built,
+    collision: &Collision,
     path: &BodyPath,
     filter: &Filter,
     mut emit: impl FnMut(usize, Result<CircleContact, QueryError>),
 ) {
+    let built = collision.0.as_ref();
     let (half, radius) = path.core();
     let region = |source: usize| Region {
         built,

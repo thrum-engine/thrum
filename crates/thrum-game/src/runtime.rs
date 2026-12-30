@@ -1638,18 +1638,10 @@ impl TickGame for Authority {
             && !candidate.spawned_entities.is_empty()
         {
             let mut space = candidate.derived.space.lock().expect("space births");
-            for &entity in &candidate.spawned_entities {
-                let handle = world
-                    .handle(entity.stable())
-                    .expect("new life in tentative world");
-                space.newborn(
-                    world,
-                    self.bindings(),
-                    entity,
-                    handle,
-                    &candidate.state.hierarchy.tree,
-                );
-            }
+            let input = self
+                .bindings()
+                .spatial2d(world, &candidate.state.hierarchy.tree);
+            space.newborn(input, &candidate.spawned_entities);
         }
         #[cfg(not(thrum_flat))]
         if candidate.state.environment.space3d && !candidate.spawned_entities.is_empty() {

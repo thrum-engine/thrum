@@ -207,6 +207,3 @@ pub(super) fn finish_after_frame(
     camera.advance(picture.dt);
     screen.set_value(camera);
 }
-
-#[cfg(test)]
-mod tests;

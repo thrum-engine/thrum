@@ -26,9 +26,12 @@ pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) {
     };
     let mut loaded_by = serde_json::Value::Null;
     let result = (|| -> crate::Result<_> {
-        let handoff = {
+        let (handoff, _loading) = {
             let mut game = host.source().game.borrow_mut();
-            game.take_code_handoff()?
+            (
+                game.take_code_handoff()?,
+                game.session.diagnostics().loading(),
+            )
         };
         let loaded =
             super::super::mac::host_dylib::load_game_library(std::path::Path::new(&req.library))?;

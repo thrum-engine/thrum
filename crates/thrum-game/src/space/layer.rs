@@ -26,14 +26,12 @@ use crate::ids::layer::{EditNames, LayerNames};
 
 #[cfg(feature = "dev")]
 impl Layer {
+    pub(crate) const fn label_key(self) -> u128 {
+        self.0
+    }
+
     pub(crate) fn word(self, layers: &LayerNames) -> String {
-        if let Some(name) = layers.get(self.0) {
-            return name.to_owned();
-        }
-        if self == Self::new("default") {
-            return "default".to_owned();
-        }
-        format!("unnamed {:08x}", self.0 >> 96)
+        layers.word(self.label_key())
     }
 
     pub(super) fn of_word(

@@ -11,7 +11,7 @@
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     sync::{
-        LazyLock, Mutex, PoisonError,
+        LazyLock,
         atomic::{AtomicPtr, Ordering},
     },
 };
@@ -629,14 +629,30 @@ struct Placed {
     size: usize,
     compact: Range,
     dwarf: Range,
-    next: *const Placed,
+    next: AtomicPtr<Placed>,
 }
 
 /// The placed libraries, newest first. A list only ever added to, so that the unwinder can read
 /// it on any thread without a lock.
 static PLACED: AtomicPtr<Placed> = AtomicPtr::new(std::ptr::null_mut());
-/// Held by a thread that adds to [`PLACED`].
-static ADDING: Mutex<()> = Mutex::new(());
+
+impl Placed {
+    /// Publish this immutable descriptor only after linking it to the last
+    /// successful placement. Entries are never removed or reused.
+    fn publish(self) {
+        let placed: &'static Self = Box::leak(Box::new(self));
+        let address = std::ptr::from_ref(placed).cast_mut();
+        let mut head = PLACED.load(Ordering::Acquire);
+        loop {
+            placed.next.store(head, Ordering::Relaxed);
+            match PLACED.compare_exchange_weak(head, address, Ordering::Release, Ordering::Acquire)
+            {
+                Ok(_) => return,
+                Err(newer) => head = newer,
+            }
+        }
+    }
+}
 
 /// `unw_dynamic_unwind_sections` in LLVM's `libunwind_ext.h`.
 #[repr(C)]
@@ -676,7 +692,7 @@ extern "C" fn unwind_sections(address: usize, found: *mut UnwindSections) -> c_i
             }
             return 1;
         }
-        next = placed.next;
+        next = placed.next.load(Ordering::Relaxed).cast_const();
     }
     0
 }
@@ -758,15 +774,14 @@ impl Library {
         }
         // From here the library stays for the life of the process, as one from `dlopen` does.
         let _kept = std::mem::ManuallyDrop::new(pages);
-        let _adding = ADDING.lock().unwrap_or_else(PoisonError::into_inner);
-        let placed = Box::into_raw(Box::new(Placed {
+        Placed {
             base,
             size: plan.size,
             compact: plan.compact_unwind,
             dwarf: plan.dwarf_unwind,
-            next: PLACED.load(Ordering::Acquire),
-        }));
-        PLACED.store(placed, Ordering::Release);
+            next: AtomicPtr::new(std::ptr::null_mut()),
+        }
+        .publish();
         Ok(Self {
             base,
             constructors,

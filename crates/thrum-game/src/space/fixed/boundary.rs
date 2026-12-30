@@ -6,7 +6,7 @@ use thrum_sim2d::{FixedCollision, QueryError, Shape};
 
 use crate::{Num, Vec2, space::planar, vec2};
 
-use super::{Built, rect_of};
+use super::geometry::{Fixed, rect_of};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Direction {
@@ -108,7 +108,7 @@ impl Feature {
 }
 
 #[derive(Default)]
-pub(in crate::level) struct Boundary {
+pub(super) struct Boundary {
     pub(super) index: FixedCollision,
     pub(super) features: Vec<(usize, Feature)>,
 }
@@ -118,11 +118,11 @@ fn number_order(a: Num, b: Num) -> Ordering {
 }
 
 impl Boundary {
-    pub(in crate::level) fn compile(built: &Built) -> Result<Self, QueryError> {
+    pub(super) fn compile(solids: &[Fixed], occupied: &FixedCollision) -> Result<Self, QueryError> {
         let mut faces = Vec::<(usize, Face)>::new();
         let mut covered = Vec::new();
 
-        for (source, fixed) in built.solids.iter().enumerate() {
+        for (source, fixed) in solids.iter().enumerate() {
             if !fixed.is_solid_tile() {
                 continue;
             }
@@ -146,8 +146,8 @@ impl Boundary {
                 };
                 let (start, end) = face.ends();
                 covered.clear();
-                built.index.visit(planar(start), planar(end), |index| {
-                    let other = built.solids[index];
+                occupied.visit(planar(start), planar(end), |index| {
+                    let other = solids[index];
                     if other.layer != fixed.layer || !other.is_solid_tile() {
                         return;
                     }
@@ -186,7 +186,7 @@ impl Boundary {
             }
         }
 
-        let layer = |source: usize| built.solids[source].layer;
+        let layer = |source: usize| solids[source].layer;
         faces.sort_unstable_by(|&(a, f), &(b, g)| {
             layer(a)
                 .cmp(&layer(b))
@@ -244,19 +244,13 @@ impl Boundary {
                 }
             }
         }
-        features.extend(
-            built
-                .solids
-                .iter()
-                .enumerate()
-                .filter_map(|(source, fixed)| {
-                    (!fixed.is_solid_tile()).then_some((source, Feature::Fixed))
-                }),
-        );
+        features.extend(solids.iter().enumerate().filter_map(|(source, fixed)| {
+            (!fixed.is_solid_tile()).then_some((source, Feature::Fixed))
+        }));
         let index = FixedCollision::new(
             features
                 .iter()
-                .map(|&(source, feature)| feature.bounds(built.solids[source].shape)),
+                .map(|&(source, feature)| feature.bounds(solids[source].shape)),
         )?;
         Ok(Self { index, features })
     }

@@ -77,7 +77,7 @@ fn packages(tree: &str) -> std::collections::BTreeSet<&str> {
 }
 
 #[test]
-fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
+fn the_dev_feature_adds_only_tool_protocols_scoped_diagnostics_and_a_browser_clock() {
     // A page that draws sends its pictures to the tools as PNG. A Mac's game films itself, so it holds
     // these without the tools. Development can inspect 3D assets, so compare
     // headless pages with and without tools at the same spatial capability.
@@ -88,17 +88,20 @@ fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
         "num-traits",
         "pxfm",
         "thrum-link",
+        "tracing-core",
     ];
     // The link is shared with engine scenes. A page plays no trials, so only a native build talks
     // to `thrum playtest`. The link maps the file that says what a native program was at when it died,
     // as a game that draws maps its assets.
+    // Scoped diagnostics use tracing-core only in developer builds. Native
+    // drawing already includes it through its windowing dependencies.
     let native = &["thrum-link", "thrum-playtest"][..];
     for (mode, native, page) in [
         (&[][..], native, &drawing_page[..]),
         (
             &["--no-default-features"][..],
-            native,
-            &["thrum-link", "web-time"][..],
+            &["thrum-link", "thrum-playtest", "tracing-core"][..],
+            &["thrum-link", "tracing-core", "web-time"][..],
         ),
     ] {
         for (target, added) in [
@@ -132,9 +135,15 @@ fn the_dev_feature_adds_only_what_the_tools_speak_and_a_shared_browser_clock() {
         "--depth",
         "1",
     ];
-    assert!(!packages(&closure(&args)).contains("web-time"));
+    let without = closure(&args);
+    let plain = packages(&without);
+    assert!(!plain.contains("web-time"));
+    assert!(!plain.contains("tracing-core"));
     args.extend(["--features", "dev"]);
-    assert!(packages(&closure(&args)).contains("web-time"));
+    let with = closure(&args);
+    let dev = packages(&with);
+    assert!(dev.contains("web-time"));
+    assert!(dev.contains("tracing-core"));
 }
 
 #[test]

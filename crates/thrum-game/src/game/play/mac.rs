@@ -86,7 +86,7 @@ pub(super) fn measure(
 pub(super) fn launch(game: Game) -> Result {
     let options = LaunchOptions::read()?;
     #[cfg(feature = "dev")]
-    options.keep();
+    options.keep(&game.diagnostics);
     check_or_launch(game, options)
 }
 
@@ -654,11 +654,11 @@ impl LaunchOptions {
     /// Keep what the program is at where the tool says. One that plays also keeps its run there, and
     /// tells the tool what the game says.
     #[cfg(feature = "dev")]
-    fn keep(&self) {
+    fn keep(&self, diagnostics: &crate::fault::Diagnostics) {
         let Some(folder) = &self.keep else {
             return;
         };
-        crate::fault::beat(&folder.join(thrum_link::pulse::FILE));
+        diagnostics.beat(&folder.join(thrum_link::pulse::FILE));
         if self.check_candidate.is_none() {
             super::super::recording::kept::keep_in(folder);
         }

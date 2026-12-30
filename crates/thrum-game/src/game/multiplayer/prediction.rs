@@ -104,13 +104,25 @@ pub(super) type Replica = Client<MatchWorld, Wire, Controller>;
 
 pub(super) fn connect(world: MatchWorld, link: thrum_transport::Link, now: u64) -> Replica {
     let wire = world.wire();
-    let rules = world.controller_rules.clone();
+    let rules = world.controller_rules.clone().map(|controller| Rules {
+        controller,
+        #[cfg(feature = "dev")]
+        diagnostics: world.game.session.diagnostics().clone(),
+    });
     Replica::with_controller(world, wire, link, now, None, rules)
+}
+
+/// Prediction borrows the session's diagnostic output, not its world.
+#[derive(Clone)]
+pub(crate) struct Rules {
+    controller: Arc<ControllerRules>,
+    #[cfg(feature = "dev")]
+    diagnostics: crate::fault::Diagnostics,
 }
 
 impl PredictedController<MatchWorld> for Controller {
     type State = Snapshot;
-    type Rules = Arc<ControllerRules>;
+    type Rules = Rules;
 
     fn read(world: &MatchWorld, slot: usize) -> Option<Snapshot> {
         let game = &world.game;
@@ -183,7 +195,9 @@ impl PredictedController<MatchWorld> for Controller {
             );
         }
         if !snapshot.failed {
-            snapshot.failed = rules.step(&mut snapshot).is_err();
+            #[cfg(feature = "dev")]
+            let _silent = rules.diagnostics.silent();
+            snapshot.failed = rules.controller.step(&mut snapshot).is_err();
         }
         snapshot
     }

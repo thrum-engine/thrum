@@ -399,11 +399,13 @@ impl TestGame {
         rows.map(|(from, asked, times, hits)| {
             let met = asked.met.iter().map(|met| {
                 let entity = met.entity;
-                let layer = met.layer.or_else(|| self.layer_of(entity?));
+                let layer = met
+                    .layer
+                    .or_else(|| self.layer_of(entity?).map(Layer::label_key));
                 row([
                     ("entity", json!(entity.map(Resting::id))),
                     ("name", json!(entity.and_then(|who| names.get(&who)))),
-                    ("layer", json!(layer.map(|layer| layer.word(layers)))),
+                    ("layer", json!(layer.map(|key| layers.word(key)))),
                     ("at", numbers(met.at)),
                 ])
             });

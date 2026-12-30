@@ -71,7 +71,14 @@ async fn open_storage(package: &str) -> Option<crate::save::browser::Browser> {
 
 /// A browser tells a panic as "unreachable". The page shows what this keeps instead.
 fn tell_panics() {
-    std::panic::set_hook(Box::new(|panic| {
+    #[cfg(feature = "dev")]
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        #[cfg(feature = "dev")]
+        if crate::fault::here().0.is_some() {
+            before(panic);
+            return;
+        }
         if let Some(window) = web_sys::window() {
             set(&window, "thrumPanic", &panic.to_string().into());
         }
@@ -339,7 +346,8 @@ fn join_tools(
             game.step().map_err(js)?;
         }
     }
-    *game.session.link_mut() = Some(Box::new(crate::dev::Connection::browser()));
+    game.session
+        .set_link(Some(Box::new(crate::dev::Connection::browser())));
     Ok(())
 }
 

@@ -15,7 +15,7 @@ use super::{
     look::{Flash, IdentityHasher, Looks, Shown},
 };
 
-mod asset;
+use crate::definition::clip as asset;
 mod shade;
 mod shape;
 mod surface;

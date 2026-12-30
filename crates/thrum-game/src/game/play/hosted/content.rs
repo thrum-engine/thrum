@@ -12,6 +12,8 @@ pub(super) fn start(
     mut next: crate::Game,
     handoff: ReloadHandoff,
 ) -> crate::Result<(TestGame, ReloadOutcome)> {
+    #[cfg(target_os = "macos")]
+    next.diagnostics.follow(running.session.diagnostics());
     next.description.save_setup = running.session.saves().storage.hand_on();
     next.description.save_setup.options = running.options_now();
     next.start_for_reload(handoff)
@@ -111,7 +113,8 @@ pub(super) fn handoff(
     )))]
     let _ = assets;
     next.__walk_on_from(current);
-    *next.session.link_mut() = current.session.link_mut().take();
+    next.session.diagnostics().often();
+    next.session.set_link(current.session.link_mut().take());
     // It still knows what it holds.
     next.session.services_mut().held_before.clear();
     // The maker's hand is still on what it tuned.

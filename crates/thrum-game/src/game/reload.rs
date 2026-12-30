@@ -533,6 +533,7 @@ impl TestGame {
         setup.options = self.options_now();
         self.definition.start_reloaded(
             super::Launch {
+                diagnostics: crate::fault::Diagnostics::default(),
                 value: self.definition.first(),
                 overrides: Vec::new(),
                 setup,

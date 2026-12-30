@@ -1652,7 +1652,7 @@ impl Batch {
     }
 }
 
-impl crate::game::FrameDriver<'_> {
+impl crate::presentation::FrameDriver<'_> {
     /// The host of this game's figures, made when the first one is seen.
     pub(super) fn walk_figures(
         &mut self,
@@ -1661,7 +1661,7 @@ impl crate::game::FrameDriver<'_> {
         sockets: &[(Handle, Entity, Socket)],
         fallen: &[(Entity, Fell)],
     ) {
-        let figures = &mut self.presentation.viewers_mut()[self.viewer].figures;
+        let figures = &mut self.screen_mut().figures;
         if figures.host.is_none() {
             if found.is_empty() {
                 return;
@@ -1671,7 +1671,7 @@ impl crate::game::FrameDriver<'_> {
         let Some(mut host) = figures.host.take() else {
             return;
         };
-        let rate = self.definition.program().rate();
+        let rate = self.rate();
         #[expect(clippy::cast_precision_loss, reason = "a rate is a small number")]
         let seconds = 1.0 / rate as f32;
         let holding = self.holding(found, sockets);
@@ -1684,7 +1684,7 @@ impl crate::game::FrameDriver<'_> {
             seconds,
             rate,
         });
-        self.presentation.viewers_mut()[self.viewer].figures.host = Some(host);
+        self.screen_mut().figures.host = Some(host);
     }
 
     /// What the figures hold at the tick just committed.
@@ -1693,11 +1693,12 @@ impl crate::game::FrameDriver<'_> {
         found: &[(Handle, Entity, Figure)],
         sockets: &[(Handle, Entity, Socket)],
     ) -> Holding {
-        let picture = self.presentation.published();
+        let picture = self.published();
         if sockets.is_empty() {
             return Holding::default();
         }
-        let page = self.presentation.viewers()[self.viewer]
+        let page = self
+            .screen()
             .standing(&picture.current().context, picture.slots());
         let walks = |entity: Entity| {
             let known = found.binary_search_by_key(&entity, |found| found.1);
@@ -1707,7 +1708,7 @@ impl crate::game::FrameDriver<'_> {
     }
 
     /// Bring every figure to the picture's moment and pose it.
-    pub(in crate::game) fn draw_figures(
+    pub(crate) fn draw_figures(
         &mut self,
         page: &thrum_core::sim::PublicationPage,
         alpha: f32,
@@ -1715,48 +1716,30 @@ impl crate::game::FrameDriver<'_> {
         viewport: Option<[f32; 2]>,
     ) {
         // A world that was handed over whole, as a match hands one, has had no tick here yet.
-        if self.presentation.viewers()[self.viewer].figures.sampled != Some(page.id().tick) {
+        if self.screen().figures.sampled != Some(page.id().tick) {
             self.sample_figures();
         }
-        let Some(mut host) = self.presentation.viewers_mut()[self.viewer]
-            .figures
-            .host
-            .take()
-        else {
+        let Some(mut host) = self.screen_mut().figures.host.take() else {
             return;
         };
         // The renderer lends its gaits from its second picture on. Until then, and in a test, they
         // come from the store.
         #[cfg(not(target_arch = "wasm32"))]
-        host.read_gaits(
-            &self.presentation.viewers()[self.viewer].figures.models,
-            !self.hosted,
-        );
-        let mut turning = std::mem::take(
-            &mut self.presentation.viewers_mut()[self.viewer]
-                .looks
-                .get_mut()
-                .turning,
-        );
-        let seen = self.presentation.viewers()[self.viewer]
-            .view3d
-            .zip(viewport.map(|[_, height]| height));
+        host.read_gaits(&self.screen().figures.models, !self.hosted());
+        let mut turning = std::mem::take(&mut self.screen_mut().looks.get_mut().turning);
+        let seen = self.screen().view3d.zip(viewport.map(|[_, height]| height));
         let picture = Picture {
             showing: self.placed().showing(alpha, None),
             dt,
             seen,
         };
         host.advance(picture, &mut turning);
-        self.presentation.viewers_mut()[self.viewer]
-            .looks
-            .get_mut()
-            .turning = turning;
-        let looks: std::cell::Ref<'_, Looks> =
-            self.presentation.viewers()[self.viewer].looks.borrow();
+        self.screen_mut().looks.get_mut().turning = turning;
+        let looks: std::cell::Ref<'_, Looks> = self.screen().looks.borrow();
         host.pose(self.placed().showing(alpha, Some(&looks)));
         drop(looks);
-        host.export(self.presentation.viewers_mut()[self.viewer].looks.get_mut());
-        self.presentation.viewers_mut()[self.viewer].figures.host = Some(host);
+        host.export(self.screen_mut().looks.get_mut());
+        self.screen_mut().figures.host = Some(host);
     }
 }
 

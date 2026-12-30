@@ -41,6 +41,7 @@ mod logging;
 mod names;
 mod notice;
 mod number;
+mod observation;
 pub mod physics;
 #[cfg(not(thrum_flat))]
 pub mod physics3d;

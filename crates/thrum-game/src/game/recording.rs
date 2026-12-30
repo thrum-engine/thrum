@@ -1276,6 +1276,7 @@ impl ReplaySource for &std::sync::Arc<super::GameDefinition> {
         // Never open the live game's files from the replay. A world image
         // carries its slots, and an entry root carries its starting values.
         let launch = super::Launch {
+            diagnostics: crate::fault::Diagnostics::default(),
             value: self.first(),
             setup: super::save::Setup::replay(starting.unwrap_or_default()),
             crew: Some(thrum_core::sim::CrewPolicy::Serial),

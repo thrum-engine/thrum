@@ -27,7 +27,7 @@ sound = ["dep:thrum-audio", "dep:thrum-hearing"]
 multiplayer = ["dep:thrum-network", "dep:thrum-transport", "dep:sha2", "dep:getrandom", "dep:rustls", "dep:rustls-platform-verifier"]
 # Count pipelines and live GPU objects in `--thrum-costs` records (RENDER-2D's cost account).
 creation-counters = ["play", "thrum-render/creation-counters"]
-dev = ["spatial", "dep:thrum-link", "dep:thrum-playtest", "dep:web-time", "thrum-transport?/conditioner", "thrum-app?/dev-link"]
+dev = ["spatial", "dep:tracing-core", "dep:thrum-link", "dep:thrum-playtest", "dep:web-time", "thrum-transport?/conditioner", "thrum-app?/dev-link"]
 # Choose these independently at export. Both kinds of rules work headlessly.
 weather = ["play", "thrum-render/weather", "dep:thrum-cloud-model", "dep:thrum-clouds"]
 water = ["play", "dep:thrum-sea-model", "dep:thrum-water", "dep:thrum-water-model"]
@@ -60,6 +60,7 @@ glam = { version = "0.33.12", default-features = false, features = ["std"] }
 bytemuck = { version = "1.25.2", features = ["derive"], optional = true }
 miniz_oxide = { version = "0.9.1", optional = true }
 log = "0.4.34"
+tracing-core = { version = "0.1.36", optional = true }
 smallvec = "1.16.4"
 ron = "0.12.2"
 serde = { version = "1.0.228", features = ["derive"] }

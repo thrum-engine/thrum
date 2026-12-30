@@ -8,12 +8,16 @@
 //! rounds of every loop in the game's own code, and calls [`thrum_look`] now and then. That reads the
 //! clock, tells the tool, and at last stops the rule.
 
-use std::{any::Any, cell::Cell, time::Duration};
+use std::{any::Any, time::Duration};
 
 use thrum_link::pulse::Busy;
 use wasm_bindgen::prelude::*;
 
-use super::{AT, CALL, PANIC};
+use super::events::{PageWatch, current};
+
+/// What ended a rule that no panic did, which only a page finds out by itself.
+pub(in crate::fault) const HUNG: &str = "it did not come back for 5 s, so it was stopped";
+pub(in crate::fault) const STACK: &str = "it overflowed its stack";
 
 #[wasm_bindgen(inline_js = r#"
 export function thrumGuard(exports, run) {
@@ -56,34 +60,8 @@ const MOST: u32 = 1 << 12;
 /// leaves standing comes back to one long step, and a rule that hangs takes many short ones.
 const LONGEST: f64 = 250.0;
 
-/// How far the running rule is.
-#[derive(Clone, Copy)]
-struct Watch {
-    /// The call that `taking` belongs to.
-    call: u64,
-    taking: f64,
-    read: f64,
-    rounds: u32,
-    told: bool,
-    stopped: bool,
-}
-
-thread_local! {
-    static WATCH: Cell<Watch> = const {
-        Cell::new(Watch {
-            call: 0,
-            taking: 0.0,
-            read: 0.0,
-            rounds: MOST,
-            told: false,
-            stopped: false,
-        })
-    };
-}
-
 /// Call the game's own code, and come back whatever becomes of it.
 pub(crate) fn guard<O>(run: impl FnOnce() -> O) -> Result<O, Box<dyn Any + Send>> {
-    let (at, call) = (AT.get(), CALL.get());
     let mut run = Some(run);
     let mut out = None;
     let ended = guarded(&wasm_bindgen::exports(), &mut || {
@@ -94,18 +72,23 @@ pub(crate) fn guard<O>(run: impl FnOnce() -> O) -> Result<O, Box<dyn Any + Send>
     let Some(ended) = ended else {
         return Ok(out.expect("it ran"));
     };
-    // Whatever was named inside the call has not been taken back.
-    AT.set(at);
-    CALL.set(call);
-    let panicked = PANIC.with_borrow(|panic| panic.as_ref().map(|panic| panic.words.clone()));
-    let mut watch = WATCH.get();
-    let stopped = std::mem::take(&mut watch.stopped);
-    WATCH.set(watch);
+    // The subscriber lives outside the JavaScript guard. No tracing or
+    // state borrow crosses a call into game code or a deliberate trap.
+    let (panicked, stopped) = current(|event| {
+        (
+            event
+                .observed
+                .panic
+                .as_ref()
+                .map(|panic| panic.words.clone()),
+            std::mem::take(&mut event.watch.stopped),
+        )
+    });
     Err(Box::new(panicked.unwrap_or_else(|| {
         if stopped {
-            super::super::HUNG.to_owned()
+            HUNG.to_owned()
         } else if ended == "stack" || ended.contains("out of bounds") {
-            super::super::STACK.to_owned()
+            STACK.to_owned()
         } else {
             format!("the program was stopped: {ended}")
         }
@@ -121,19 +104,15 @@ pub(crate) fn guard<O>(run: impl FnOnce() -> O) -> Result<O, Box<dyn Any + Send>
 )]
 pub extern "C" fn thrum_look() -> u32 {
     let time = now();
-    let (at, call) = (AT.get(), CALL.get());
-    let mut watch = WATCH.get();
-    let Some(at) = at else {
+    let (here, mut watch) = current(|event| (event.here, event.watch));
+    let (Some(at), call) = here else {
         return MOST;
     };
-    if watch.call != call {
-        watch = Watch {
-            call,
-            taking: 0.0,
+    if watch.rounds == 0 {
+        watch = PageWatch {
             read: time,
-            rounds: watch.rounds,
-            told: false,
-            stopped: false,
+            rounds: MOST,
+            ..PageWatch::default()
         };
     }
     // A loop whose rounds take long is looked at more often.
@@ -162,9 +141,9 @@ pub extern "C" fn thrum_look() -> u32 {
         tell(&line.to_string());
     }
     watch.stopped = taking > STOPS;
-    WATCH.set(watch);
+    current(|event| event.watch = watch);
     if watch.stopped {
-        PANIC.replace(None);
+        current(|event| event.observed.panic = None);
         core::arch::wasm32::unreachable();
     }
     watch.rounds

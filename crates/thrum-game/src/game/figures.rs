@@ -316,9 +316,10 @@ impl TestGame {
         {
             return;
         }
+        let viewers = self.screens.active().viewers().len();
         let mut driver = self.driver();
-        for viewer in 0..driver.presentation.viewers().len() {
-            driver.viewer = viewer;
+        for viewer in 0..viewers {
+            driver.select(viewer);
             driver.sample_figures();
         }
     }
@@ -352,11 +353,10 @@ impl super::Authority {
     }
 }
 
-impl super::FrameDriver<'_> {
+impl crate::presentation::FrameDriver<'_> {
     /// Note what every figure did at the tick just committed.
     pub(super) fn sample_figures(&mut self) {
-        self.presentation.viewers_mut()[self.viewer].figures.sampled =
-            Some(self.presentation.published().current().page.id().tick);
+        self.screen_mut().figures.sampled = Some(self.published().current().page.id().tick);
         let mut found = self.all_with::<crate::Figure>();
         found.sort_unstable_by_key(|row| row.1);
         let sockets = if found.is_empty() {
@@ -381,8 +381,7 @@ impl super::FrameDriver<'_> {
     }
 
     fn fallen(&self) -> Vec<(Entity, crate::physics3d::Shown)> {
-        self.presentation
-            .published()
+        self.published()
             .current()
             .context
             .bodies
@@ -402,21 +401,13 @@ impl super::FrameDriver<'_> {
             let Some(model) = self.placed().read::<Model>(*handle) else {
                 continue;
             };
-            faults.extend(
-                self.presentation.viewers_mut()[self.viewer]
-                    .figures
-                    .fault(&model),
-            );
+            faults.extend(self.screen_mut().figures.fault(&model));
             let named = figure.does().named();
             if !named.is_empty() {
-                faults.extend(
-                    self.presentation.viewers_mut()[self.viewer]
-                        .figures
-                        .stray(&model, &named),
-                );
+                faults.extend(self.screen_mut().figures.stray(&model, &named));
             }
         }
-        let context = std::sync::Arc::clone(&self.presentation.published().current().context);
+        let context = std::sync::Arc::clone(&self.published().current().context);
         for body in &context.bodies {
             let entity = Entity(body.stable);
             let handle = body.handle;
@@ -425,18 +416,10 @@ impl super::FrameDriver<'_> {
                 label: body.label,
             };
             if found.binary_search_by_key(&entity, |row| row.1).is_err() {
-                faults.extend(
-                    self.presentation.viewers_mut()[self.viewer]
-                        .figures
-                        .nobody(limbs),
-                );
+                faults.extend(self.screen_mut().figures.nobody(limbs));
             } else if let Some(model) = self.placed().read::<Model>(handle) {
                 let named = [("LIMBS of a Ragdoll", limbs)];
-                faults.extend(
-                    self.presentation.viewers_mut()[self.viewer]
-                        .figures
-                        .stray(&model, &named),
-                );
+                faults.extend(self.screen_mut().figures.stray(&model, &named));
             }
         }
         for (_, entity, socket) in sockets {
@@ -445,21 +428,15 @@ impl super::FrameDriver<'_> {
             let handle = figure.and_then(|figure| standing.handle(figure));
             if let Some(model) = handle.and_then(|handle| standing.read::<Model>(handle)) {
                 let named = [("socket", socket.name)];
-                faults.extend(
-                    self.presentation.viewers_mut()[self.viewer]
-                        .figures
-                        .stray(&model, &named),
-                );
+                faults.extend(self.screen_mut().figures.stray(&model, &named));
             }
         }
         for fault in faults {
             let line = fault.to_string();
-            if self.hosted {
+            if self.hosted() {
                 crate::notice::say(&line);
             }
-            self.presentation.viewers_mut()[self.viewer]
-                .diagnostics
-                .push(line);
+            self.screen_mut().diagnostics.push(line);
         }
     }
 }

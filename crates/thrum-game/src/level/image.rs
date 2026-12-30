@@ -191,7 +191,7 @@ mod tests {
         let tiles = Tileset::new("original").solid('#', Layer::new("wall"));
         let built = super::super::Built::compile(&copy, &tiles, &content).unwrap();
         assert_eq!(built.bounds, Rect::new(vec2(1, 0), vec2(15, 2)));
-        assert_eq!(built.solids.len(), 2);
+        assert_eq!(built.collision.solids().len(), 2);
 
         #[cfg(all(
             thrum_play,

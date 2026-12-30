@@ -493,6 +493,8 @@ pub(crate) struct PictureAsk {
 
 /// The framed link, and what the game still owes its tools.
 pub(crate) struct Connection {
+    #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+    diagnostics: Option<crate::fault::Diagnostics>,
     pub(crate) edits: super::edits::Edits,
     link: Link,
     /// Pictures that wait for the one before them.
@@ -627,6 +629,8 @@ impl Connection {
 
     pub(crate) fn new(link: Link) -> Self {
         Self {
+            #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+            diagnostics: None,
             edits: super::edits::Edits::default(),
             link,
             pictures: VecDeque::new(),
@@ -717,10 +721,20 @@ impl Connection {
         self.link.take_output()
     }
 
+    #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+    pub(crate) fn observe(&mut self, diagnostics: &crate::fault::Diagnostics) {
+        if let Some(previous) = self.diagnostics.replace(diagnostics.clone()) {
+            diagnostics.before(previous.waiting());
+        }
+    }
+
     /// Pass on what the game said, from a page or a phone, whose output no tool reads.
     #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
     fn send_said(&mut self) {
-        let said = crate::fault::said::waiting();
+        let Some(diagnostics) = &self.diagnostics else {
+            return;
+        };
+        let said = diagnostics.waiting();
         if !said.is_empty() {
             self.link.send(&json!({"event": "said", "rows": said}));
         }

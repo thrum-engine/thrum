@@ -3,15 +3,6 @@ use crate::{TestGame, prelude::*};
 use super::*;
 
 impl Standing {
-    pub(crate) fn of(bodies: impl IntoIterator<Item = Body>) -> Self {
-        let mut standing = Self::default();
-        for (slot, body) in (0..).zip(bodies) {
-            standing.rows.push(None);
-            standing.place(slot, Some(body), CellSize::default(), &|_, _| None);
-        }
-        standing
-    }
-
     /// Hold what was kept from tick to tick against where the family tree says things stand.
     fn assert_fresh(&self, colliders: &Query<'_, (Entity, &Collider2d)>, family: &Family<'_>) {
         let mut count = 0;
@@ -213,4 +204,26 @@ fn colliders_kept_from_tick_to_tick_answer_as_new_ones_do() {
     game.rewind(20).expect("kept ticks");
     game.step_ticks(20).expect("every query holds");
     assert_eq!(game.digest(), later);
+}
+
+#[test]
+fn replacing_a_borrowed_grid_keeps_the_unchanged_colliders() -> Result {
+    fn snapshot(space: Space2d<'_>) -> Arc<Standing> {
+        Arc::clone(&space.view.rows.current)
+    }
+
+    let mut game = Game::new("Snapshots")
+        .scene(|scene: &mut Scene| scene.rules(|_: Space2d<'_>| {}))
+        .test()?;
+    let first = game.spawn((Transform2d::ORIGIN, Collider2d::circle(1)))?;
+    let second = game.spawn((Transform2d::at(5, 6), Collider2d::circle(1)))?;
+    let before = game.run(snapshot)?;
+    assert!(Arc::ptr_eq(&before, &game.run(snapshot)?));
+    game.set(first, Transform2d::at(2, 3))?;
+    let after = game.run(snapshot)?;
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert_eq!(before.body(first).expect("old place").centre, Vec2::ZERO);
+    assert_eq!(after.body(first).expect("new place").centre, vec2(2, 3));
+    assert_eq!(after.body(second).expect("unchanged").centre, vec2(5, 6));
+    Ok(())
 }

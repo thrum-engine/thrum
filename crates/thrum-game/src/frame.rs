@@ -1881,7 +1881,12 @@ impl ViewerScreen {
                 self.notes
                     .time(Work::Frame, || crate::names::presented(callback.name), call)
             };
-            let ran = crate::fault::run(at, call).flatten();
+            let ran = crate::fault::invoke(
+                #[cfg(feature = "dev")]
+                &crate::fault::Diagnostics::here(),
+                at,
+                call,
+            );
             self.cursors[callback.slot] = cursor;
             let fault = self.interface.get_mut().fault.take();
             if let Err(error) = ran.and_then(|()| fault.map_or(Ok(()), Err)) {

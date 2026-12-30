@@ -2,29 +2,93 @@
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
     io::{self, BufRead as _, Write as _},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 use serde_json::{Value, json};
 use thrum::{__derive::SliderField as _, prelude::*};
 
-struct Allocator;
-
-#[global_allocator]
-static ALLOCATOR: Allocator = Allocator;
-
-thread_local! {
-    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+// One command at a time runs on the fixture thread. Neither the stdin reader
+// nor a worker that happens to wake during a measured tick contributes to it.
+struct Allocator {
+    measuring: AtomicUsize,
+    count: AtomicUsize,
 }
 
-fn allocated() {
-    let _observed = ALLOCATIONS.try_with(|count| {
-        if let Some(value) = count.get() {
-            count.set(Some(value + 1));
+#[global_allocator]
+static ALLOCATOR: Allocator = Allocator {
+    measuring: AtomicUsize::new(0),
+    count: AtomicUsize::new(0),
+};
+
+impl Allocator {
+    fn measure<T>(&self, work: impl FnOnce() -> T) -> (T, usize) {
+        struct Stop<'a>(&'a AtomicUsize);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(0, Ordering::Relaxed);
+            }
         }
-    });
+        let owner = caller();
+        self.count.store(0, Ordering::Relaxed);
+        self.measuring.store(owner, Ordering::Relaxed);
+        let _stop = Stop(&self.measuring);
+        let result = work();
+        (result, self.count.load(Ordering::Relaxed))
+    }
+
+    fn allocated(&self) {
+        let owner = self.measuring.load(Ordering::Relaxed);
+        if owner != 0 && owner == caller() {
+            self.count.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A Rust Thread handle can allocate on first use. The allocator can only
+/// ask the OS for the current thread's own identifier.
+#[cfg_attr(
+    any(unix, windows),
+    expect(
+        unsafe_code,
+        reason = "allocation-free thread identity for the fixture allocator"
+    )
+)]
+fn caller() -> usize {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn pthread_self() -> std::os::unix::thread::RawPthread;
+        }
+        // SAFETY: pthread_self takes no arguments and returns a live thread ID.
+        let caller = unsafe { pthread_self() };
+        #[cfg(target_vendor = "apple")]
+        {
+            caller
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            caller as usize
+        }
+    }
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetCurrentThreadId() -> u32;
+        }
+        // SAFETY: GetCurrentThreadId takes no arguments and has no preconditions.
+        unsafe { GetCurrentThreadId() as usize }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        // The link fixture only runs on native hosts.
+        1
+    }
 }
 
 #[expect(
@@ -34,12 +98,12 @@ fn allocated() {
 // SAFETY: Each request is forwarded unchanged to the original allocator.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        allocated();
+        self.allocated();
         // SAFETY: The caller provided this layout to GlobalAlloc.
         unsafe { System.alloc(layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        allocated();
+        self.allocated();
         // SAFETY: The pointer and layout go back to the original allocator.
         unsafe { System.realloc(ptr, layout, size) }
     }
@@ -515,11 +579,7 @@ fn fixture_command(
             twin.step()?;
         }
         "allocations" => {
-            ALLOCATIONS.with(|count| count.set(Some(0)));
-            let result = game.step();
-            let allocations = ALLOCATIONS
-                .with(|count| count.replace(None))
-                .expect("counting");
+            let (result, allocations) = ALLOCATOR.measure(|| game.step());
             result?;
             return Ok(json!({"allocations": allocations}));
         }

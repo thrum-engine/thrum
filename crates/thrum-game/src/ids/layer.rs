@@ -23,6 +23,16 @@ impl LayerNames {
         }
     }
 
+    pub(crate) fn word(&self, key: u128) -> String {
+        if let Some(name) = self.get(key) {
+            return name.to_owned();
+        }
+        if key == schema_id("default", &[]) {
+            return "default".to_owned();
+        }
+        format!("unnamed {:08x}", key >> 96)
+    }
+
     pub(crate) fn get(&self, key: u128) -> Option<&str> {
         self.0.as_ref()?.get(&key).map(String::as_str)
     }

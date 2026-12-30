@@ -245,6 +245,11 @@ pub(super) fn with_crew<T>(
             let (answer, take) = (answer.clone(), &take);
             let builder = thread::Builder::new().stack_size(8 * 1024 * 1024);
             let hands = move || {
+                let _reports = crate::fault::Diagnostics::default().reporting(move |report| {
+                    if let Some(error) = report.words() {
+                        say(&Said::Hangs(error));
+                    }
+                });
                 let known = {
                     let table = table.read().unwrap_or_else(PoisonError::into_inner);
                     Arc::clone(&table.known)

@@ -121,21 +121,28 @@ impl Pulse {
     /// Note what begins now.
     pub fn begin(&self, name: &str, tick: u64, kind: Kind) {
         let words = &self.0;
+        let prior = words[TURN].load(Relaxed);
+        if !prior.is_multiple_of(2) {
+            // A replacement may begin directly, without calling end.
+            words[TURN].store(prior.wrapping_add(1), Release);
+        }
         let name = &name.as_bytes()[name.len().saturating_sub(LONGEST)..];
         for (word, part) in words[NAME..].iter().zip(name.chunks(8)) {
             let mut bytes = [0; 8];
             bytes[..part.len()].copy_from_slice(part);
-            word.store(u64::from_le_bytes(bytes), Relaxed);
+            // An observer that reads any part of a newer call also sees
+            // the end of the previous turn on its final check.
+            word.store(u64::from_le_bytes(bytes), Release);
         }
-        words[TICK].store(tick, Relaxed);
-        words[SHAPE].store(name.len() as u64 | (kind as u64 * KIND), Relaxed);
-        words[TURN].store(words[TURN].load(Relaxed) | 1, Release);
+        words[TICK].store(tick, Release);
+        words[SHAPE].store(name.len() as u64 | (kind as u64 * KIND), Release);
+        words[TURN].store(prior.wrapping_add(1) | 1, Release);
     }
 
     /// It came back.
     pub fn end(&self) {
         let turn = self.0[TURN].load(Relaxed);
-        self.0[TURN].store((turn | 1) + 1, Release);
+        self.0[TURN].store((turn | 1).wrapping_add(1), Release);
     }
 
     /// Name what the program is at while it ends itself, without a new allocation.
@@ -178,9 +185,20 @@ impl Pulse {
         words.flat_map(u64::to_ne_bytes).collect()
     }
 
-    /// What it is at, if it is at anything.
+    /// The current call, without copying its name. Observers take the full
+    /// reading only when this number has stood still for too long.
+    pub fn active_turn(&self) -> Option<u64> {
+        let turn = self.0[TURN].load(Acquire);
+        (!turn.is_multiple_of(2)).then_some(turn)
+    }
+
+    /// What it is at, if a single call spans the whole reading.
     pub fn busy(&self) -> Option<Busy> {
-        let words: Vec<u64> = self.0.iter().map(|word| word.load(Acquire)).collect();
+        let turn = self.active_turn()?;
+        let words: [u64; WORDS] = std::array::from_fn(|index| self.0[index].load(Acquire));
+        if self.active_turn()? != turn {
+            return None;
+        }
         Busy::of(&words)
     }
 }

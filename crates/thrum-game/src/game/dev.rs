@@ -187,10 +187,10 @@ impl TestGame {
         {
             self.retain_inputs()?;
         }
-        *self.session.link_mut() =
-            Some(Box::new(Connection::open(address).map_err(|error| {
-                Error::invalid("dev link", error.to_string())
-            })?));
+        self.session
+            .set_link(Some(Box::new(Connection::open(address).map_err(
+                |error| Error::invalid("dev link", error.to_string()),
+            )?)));
         self.session.world_mut().stop_profiling();
         Ok(())
     }

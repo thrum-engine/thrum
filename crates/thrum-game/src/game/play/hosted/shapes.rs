@@ -2,7 +2,7 @@
 
 use thrum_render::sprite::{EmbeddedSheet, SpriteRect, SpriteRow, SpriteScene};
 
-use crate::{Camera2d, Shape2d, Transform2d, frame::look::Shape};
+use crate::{Camera2d, Shape2d, Transform2d, definition::picture::Shape};
 
 use super::sprite_pose;
 

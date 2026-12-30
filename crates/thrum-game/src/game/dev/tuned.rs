@@ -142,7 +142,7 @@ const DIALS: [Dial; 11] = [
 
 impl Tuned {
     /// Give a scene that has just started what was set in it by hand.
-    pub(in crate::game) fn again(
+    pub(crate) fn again(
         &mut self,
         program: &Program,
         scene: usize,

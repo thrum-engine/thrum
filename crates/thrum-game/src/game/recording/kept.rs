@@ -30,7 +30,7 @@ pub(in crate::game) struct Kept {
 
 /// Keep this session's run in this folder.
 pub(in crate::game) fn keep_in(folder: &Path) {
-    crate::fault::said::to_tool();
+    crate::notice::to_tool();
     let _once = FOLDER.set(folder.to_owned());
 }
 

@@ -1,18 +1,71 @@
 //! Drive a picture to completion while the session and world can be
 //! elsewhere. Presentation holds the only endpoints a frame can read.
 
+use super::Presentation;
 #[cfg(not(thrum_flat))]
 use crate::frame::standing::Standing;
+use crate::game::definition::FrameRecipe;
+mod camera;
+#[cfg(not(thrum_flat))]
+mod camera3d;
+mod labels;
+
+/// The dependencies of one picture. The caller admits completed requests
+/// after all viewers have returned their controllers.
+pub(crate) struct FrameDriver<'a> {
+    viewer: usize,
+    definition: FrameRecipe<'a>,
+    presentation: &'a mut Presentation,
+    hosted: bool,
+}
+
+impl<'a> FrameDriver<'a> {
+    pub(crate) fn new(
+        definition: FrameRecipe<'a>,
+        presentation: &'a mut Presentation,
+        hosted: bool,
+    ) -> Self {
+        Self {
+            viewer: 0,
+            definition,
+            presentation,
+            hosted,
+        }
+    }
+
+    #[cfg(any(test, not(thrum_flat)))]
+    pub(crate) fn select(&mut self, viewer: usize) {
+        assert!(viewer < self.presentation.viewers().len());
+        self.viewer = viewer;
+    }
+}
+
+#[cfg(not(thrum_flat))]
+impl FrameDriver<'_> {
+    pub(crate) fn screen(&self) -> &crate::frame::ViewerScreen {
+        &self.presentation.viewers()[self.viewer]
+    }
+    pub(crate) fn screen_mut(&mut self) -> &mut crate::frame::ViewerScreen {
+        &mut self.presentation.viewers_mut()[self.viewer]
+    }
+    pub(crate) fn hosted(&self) -> bool {
+        self.hosted
+    }
+    pub(crate) fn rate(&self) -> u32 {
+        self.definition.program().rate()
+    }
+    pub(crate) fn published(&self) -> &super::PublishedPair {
+        self.presentation.published()
+    }
+}
+
 use crate::{Frame, Result, data::Stored, frame::events::EventRing};
 
 #[cfg(not(thrum_flat))]
-impl crate::game::FrameDriver<'_> {
+impl FrameDriver<'_> {
     /// A frame can select a new look. Its only sources are the screen
     /// device and the controls that came with this picture.
-    pub(in crate::game) fn camera_turn(
-        &self,
-        camera: Option<&crate::Camera3d>,
-    ) -> Option<[f32; 2]> {
+    fn camera_turn(&self, camera: Option<&crate::Camera3d>) -> Option<[f32; 2]> {
         Self::turn_for(&self.presentation.viewers()[self.viewer], camera)
     }
 
@@ -43,9 +96,9 @@ impl crate::game::FrameDriver<'_> {
     }
 }
 
-impl crate::game::FrameDriver<'_> {
+impl FrameDriver<'_> {
     #[cfg(not(thrum_flat))]
-    pub(in crate::game) fn placed(&self) -> Standing<'_> {
+    pub(crate) fn placed(&self) -> Standing<'_> {
         self.presentation.viewers()[self.viewer].standing(
             &self.presentation.published().current().context,
             self.presentation.published().slots(),
@@ -54,7 +107,7 @@ impl crate::game::FrameDriver<'_> {
 
     #[cfg(not(thrum_flat))]
     /// Bind one published column, then visit only live slots.
-    pub(in crate::game) fn all_with<C: crate::Component>(
+    pub(crate) fn all_with<C: crate::Component>(
         &self,
     ) -> Vec<(thrum_core::Handle, crate::Entity, C)> {
         let page = &self.presentation.published().current().page;
@@ -70,7 +123,7 @@ impl crate::game::FrameDriver<'_> {
         found
     }
 
-    pub(in crate::game) fn render(
+    pub(crate) fn render(
         &mut self,
         dt: f32,
         sample_alpha: Option<f32>,
@@ -85,7 +138,11 @@ impl crate::game::FrameDriver<'_> {
         let entering = self.presentation.viewers()[self.viewer].shown_scene != Some(entry);
         #[cfg(not(thrum_flat))]
         let turn = if entering {
-            self.camera_turn(self.definition.views()[state.stage.scene].camera3d.as_ref())
+            self.camera_turn(
+                self.definition.views()[state.stage.scene]
+                    .camera3d()
+                    .as_ref(),
+            )
         } else {
             self.camera_turn(self.presentation.viewers()[self.viewer].value().as_ref())
         };
@@ -144,7 +201,7 @@ impl crate::game::FrameDriver<'_> {
         let empty = EventRing::default();
         let frame_scene = state.stage.scene;
         #[cfg(feature = "multiplayer")]
-        let frame_scene = if matches!(screen.session.state, crate::SessionState::Closed { .. }) {
+        let frame_scene = if screen.session.is_closed() {
             self.definition
                 .program()
                 .names()
@@ -173,7 +230,7 @@ impl crate::game::FrameDriver<'_> {
         #[cfg(not(thrum_flat))]
         let view = &self.definition.views()[state.stage.scene];
         #[cfg(not(thrum_flat))]
-        let picture3d = view.camera3d.map(|_| crate::game::camera3d::Picture {
+        let picture3d = view.camera3d().map(|_| camera3d::Picture {
             state,
             index: world,
             rate,
@@ -188,7 +245,7 @@ impl crate::game::FrameDriver<'_> {
         });
         #[cfg(thrum_flat)]
         let space = false;
-        let settled = crate::game::camera::settle_before_frame(
+        let settled = camera::settle_before_frame(
             screen,
             state,
             world,
@@ -200,8 +257,8 @@ impl crate::game::FrameDriver<'_> {
             level_bounds,
         );
         #[cfg(not(thrum_flat))]
-        let settled3d = picture3d
-            .and_then(|picture| crate::game::camera3d::settle_before_frame(screen, picture));
+        let settled3d =
+            picture3d.and_then(|picture| camera3d::settle_before_frame(screen, picture));
         screen.draw(
             &self.definition.frames()[frame_scene],
             crate::frame::Picture {
@@ -228,7 +285,7 @@ impl crate::game::FrameDriver<'_> {
         )?;
         // A frame function that edited the rig, cut, retargeted or shook lands
         // in the picture that made the call.
-        crate::game::camera::finish_after_frame(
+        camera::finish_after_frame(
             settled,
             screen,
             state,
@@ -245,12 +302,12 @@ impl crate::game::FrameDriver<'_> {
         if let Some(mut picture) = picture3d {
             // A frame function can name another look.
             picture.turn = Self::turn_for(screen, screen.value().as_ref());
-            crate::game::camera3d::finish_after_frame(settled3d, screen, picture);
+            camera3d::finish_after_frame(settled3d, screen, picture);
         }
         // Before anything that is drawn in a hand or beside one.
         #[cfg(not(thrum_flat))]
         self.draw_figures(&page, alpha, tick.dt().float(), effective_viewport);
-        let max_particles = self.definition.views()[frame_scene].max_particles;
+        let max_particles = self.definition.views()[frame_scene].max_particles();
         #[cfg(not(thrum_flat))]
         self.settle_drawn3d([alpha, dt], effective_viewport, max_particles);
         let (inputs, screens) = self.presentation.frame_inputs();
@@ -298,7 +355,7 @@ impl crate::game::FrameDriver<'_> {
     }
 }
 
-impl crate::game::FrameDriver<'_> {
+impl FrameDriver<'_> {
     /// Gather the picture's ambient colour and lights, at the poses this picture shows, once
     /// its frame functions have dressed and drawn them.
     #[expect(
@@ -328,11 +385,11 @@ impl crate::game::FrameDriver<'_> {
             &crate::frame::light::LightScene {
                 bounds: screen
                     .value::<crate::Camera2d>()
-                    .unwrap_or(view.camera)
+                    .unwrap_or(view.camera())
                     .picture_bounds(),
                 scene: state.stage.scene,
-                label: view.label,
-                declared: view.lighting,
+                label: view.label(),
+                declared: view.lighting(),
                 ambient,
                 page,
                 pose: &pose,
@@ -424,7 +481,7 @@ impl crate::game::FrameDriver<'_> {
         let (inputs, screens) = self.presentation.frame_inputs();
         let state = &inputs.published().current().context;
         if self.definition.views()[state.stage.scene]
-            .camera3d
+            .camera3d()
             .is_none()
         {
             return;
@@ -457,7 +514,7 @@ impl crate::game::FrameDriver<'_> {
         let drawn = looks.drawn3d.as_ref();
         let diagnostic = lamps.gather(
             &crate::frame::light3d::LightScene3d {
-                label: self.definition.views()[state.stage.scene].label,
+                label: self.definition.views()[state.stage.scene].label(),
                 page,
                 eye: screen.view3d.map_or([0.0; 3], |view| view.eye),
                 limit: inputs.look().lamps as usize,
@@ -538,11 +595,7 @@ fn shut_doors(page: &thrum_core::sim::PublicationPage) -> Vec<(crate::doors3d::D
 }
 
 /// Give the speaker what this picture's world and frame functions sound like.
-pub(in crate::game) fn finish_sound(
-    presentation: &mut crate::game::Presentation,
-    [alpha, dt]: [f32; 2],
-    hosted: bool,
-) {
+pub(crate) fn finish_sound(presentation: &mut Presentation, [alpha, dt]: [f32; 2], hosted: bool) {
     use crate::sound::{Ear, Place, Surroundings};
     let (inputs, screens) = presentation.frame_inputs();
     let world = inputs.published().current();
@@ -668,10 +721,10 @@ fn report_sprite_limit(screen: &mut crate::frame::ViewerScreen, hosted: bool) {
     }
 }
 
-impl crate::game::FrameDriver<'_> {
+impl FrameDriver<'_> {
     /// Complete the viewer loop with only the installed definition and the
     /// sealed endpoints. This also runs when the world is with the worker.
-    pub(in crate::game) fn draw_all(
+    pub(crate) fn draw_all(
         &mut self,
         dt: f32,
         sample_alpha: Option<f32>,
@@ -682,7 +735,7 @@ impl crate::game::FrameDriver<'_> {
         let hosted = self.hosted;
         self.presentation
             .draw(viewport, |presentation, viewer, area| {
-                let mut driver = crate::game::FrameDriver {
+                let mut driver = FrameDriver {
                     viewer,
                     definition,
                     presentation,

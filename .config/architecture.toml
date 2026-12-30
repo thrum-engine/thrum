@@ -798,6 +798,12 @@ license = "MIT"
 purpose = "Observe actual wgpu creation calls on both threads in the Metal resize test"
 target_cost = "The renderer uses it directly only in tests"
 
+[external_dependencies.tracing-core]
+requirement = "=0.1.36"
+license = "MIT"
+purpose = "Route rule diagnostics to the current session while preserving the caller's tracing subscriber"
+target_cost = "Optional in developer builds and absent from the shipping game"
+
 [external_dependencies.tracing-subscriber]
 requirement = "=0.3.23"
 license = "MIT"

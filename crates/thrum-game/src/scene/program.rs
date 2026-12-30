@@ -1065,7 +1065,12 @@ impl Program {
             changes: &mut scratch,
             name: invocation.name,
         };
-        let result = fault::run(at, || invocation.call(&mut context, &parts)).flatten();
+        let result = fault::invoke(
+            #[cfg(feature = "dev")]
+            &context.candidate.execution.diagnostics(),
+            at,
+            || invocation.call(&mut context, &parts),
+        );
         scratch.release_directory();
         let result = (|| match result {
             Ok(output) => {
@@ -1176,7 +1181,12 @@ impl Program {
                 ..*parts
             };
             let at = At::rule(function.name, tick);
-            let result = fault::run(at, || function.call(&mut context, &parts)).flatten();
+            let result = fault::invoke(
+                #[cfg(feature = "dev")]
+                &context.candidate.execution.diagnostics(),
+                at,
+                || function.call(&mut context, &parts),
+            );
             context.candidate.placed = None;
             result.map_err(|error| {
                 let mut error = error.failed(at);
@@ -1932,15 +1942,15 @@ impl Program {
                     .get_mut()
                     .expect("tick start space")
                     .begin(
-                        &world,
-                        &call.slot.bindings,
-                        &call.candidate.state.hierarchy.tree,
+                        call.slot
+                            .bindings
+                            .spatial2d(&world, &call.candidate.state.hierarchy.tree),
                         call.candidate
                             .state
                             .environment
                             .space_cell
                             .unwrap_or_default(),
-                        &call.candidate.state.environment.level_built.0,
+                        call.candidate.state.environment.level_built.0.collision(),
                     );
             }
             #[cfg(not(thrum_flat))]

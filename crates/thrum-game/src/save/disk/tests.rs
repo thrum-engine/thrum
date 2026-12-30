@@ -115,8 +115,11 @@ fn exits_with_a_write_under_way() {
     let Some(path) = std::env::var_os("THRUM_TEST_EXIT_WRITE") else {
         return;
     };
-    let disk = Disk::default();
-    disk.write(path.into(), vec![7; 32 * 1024 * 1024]);
+    let first = Disk::default();
+    let second = Disk::default();
+    let path = std::path::PathBuf::from(path);
+    first.write(path.clone(), vec![7; 32 * 1024 * 1024]);
+    second.write(path.with_extension("other"), vec![8; 8 * 1024 * 1024]);
     std::process::exit(0);
 }
 
@@ -136,6 +139,10 @@ fn a_process_that_exits_waits_for_its_writes() {
         .unwrap();
     assert!(status.success());
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 32 * 1024 * 1024);
+    assert_eq!(
+        std::fs::read(path.with_extension("other")).unwrap(),
+        vec![8; 8 * 1024 * 1024]
+    );
 }
 
 #[test]
@@ -146,8 +153,7 @@ fn a_backup_requested_during_io_belongs_to_the_next_write() {
         std::fs::write(&slot, "original").unwrap();
         let disk = Disk::default();
         let first = already.then(|| disk.keep_aside(&slot, Aside::Unreadable));
-        disk.state().running = true;
-        super::in_flight::begin();
+        disk.state().running = Some(super::in_flight::begin());
         disk.write(slot.clone(), b"one".as_slice());
         let mut next = None;
         disk.0.drain_with(|path, bytes, aside| {
@@ -173,8 +179,7 @@ fn a_failed_write_leaves_its_backup_pending() {
     std::fs::write(&slot, "safe").unwrap();
     let disk = Disk::default();
     let kept = disk.keep_aside(&slot, Aside::Unreadable);
-    disk.state().running = true;
-    super::in_flight::begin();
+    disk.state().running = Some(super::in_flight::begin());
     disk.write(slot.clone(), b"no".as_slice());
     disk.0
         .drain_with(|_, _, _| Err(std::io::Error::other("no room")));
@@ -189,8 +194,7 @@ fn superseded_success_is_retained_until_a_failure_is_acknowledged() {
     let folder = Scratch::new("durable-during-write");
     let path = folder.join("current.save");
     let disk = Disk::default();
-    disk.state().running = true;
-    super::in_flight::begin();
+    disk.state().running = Some(super::in_flight::begin());
     disk.write(path.clone(), b"one".as_slice());
     disk.0.drain_with(|name, bytes, aside| {
         if bytes == b"one" {

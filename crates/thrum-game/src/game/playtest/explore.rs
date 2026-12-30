@@ -111,16 +111,28 @@ pub(super) fn explore(name: String, rate: u32, trials: &Arc<Trials>, asked: &str
         let _over = std::io::stdin().lock().read_to_end(&mut Vec::new());
         std::process::exit(0);
     });
-    player::listen_for_panics();
-    crate::fault::tell_hangs(|error| say(&Said::Hangs(error)));
+    let _reports = crate::fault::Diagnostics::default().reporting(|report| {
+        if let Some(error) = report.words() {
+            say(&Said::Hangs(error));
+        }
+    });
+    let alone = Arc::default();
     let (ask, began) = (Arc::new(ask), Instant::now());
     let table = RwLock::new(Table {
         archive: Archive::new(FEWEST),
         known: Arc::new(Known::default()),
         habits: Habits::default(),
     });
-    let recruit =
-        |known, beat| player::Player::new(Arc::clone(trials), Arc::clone(&ask), known, beat, began);
+    let recruit = |known, beat| {
+        player::Player::new(
+            Arc::clone(trials),
+            Arc::clone(&ask),
+            known,
+            beat,
+            began,
+            Arc::clone(&alone),
+        )
+    };
     let explored = crew::with_crew(recruit, &ask, &table, began, say, |crew| {
         let Done::Met(known) = crew.one(Task::Meet(ask.seed))? else {
             unreachable!("a task's own answer")

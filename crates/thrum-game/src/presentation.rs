@@ -11,6 +11,8 @@ use crate::{
     game::save,
 };
 use std::sync::Arc;
+mod driver;
+pub(crate) use driver::{FrameDriver, finish_sound};
 
 /// Two live endpoints and one reverse identity index for every local viewer.
 pub(crate) struct PublishedPair {

@@ -31,6 +31,83 @@ pub(crate) fn engine(name: &str) -> bool {
 /// when its type appears inside another type. Keep both paths qualified
 /// as a game spells them. The type's schema has its own explicit origin.
 const MOVED: &[(&str, &str)] = &[
+    ("thrum::observation::Place", "thrum::sketch::Place"),
+    (
+        "thrum::definition::picture::SpriteAsset",
+        "thrum::frame::look::SpriteAsset",
+    ),
+    (
+        "thrum::definition::picture::ClipAsset",
+        "thrum::frame::look::ClipAsset",
+    ),
+    (
+        "thrum::definition::picture::TileAsset",
+        "thrum::frame::look::TileAsset",
+    ),
+    (
+        "thrum::definition::picture::TilesAsset",
+        "thrum::frame::look::TilesAsset",
+    ),
+    (
+        "thrum::definition::picture::EffectAsset",
+        "thrum::frame::look::EffectAsset",
+    ),
+    (
+        "thrum::definition::picture::SoundAsset",
+        "thrum::frame::look::SoundAsset",
+    ),
+    (
+        "thrum::definition::picture::Color",
+        "thrum::frame::look::Color",
+    ),
+    (
+        "thrum::definition::picture::Sprite",
+        "thrum::frame::look::Sprite",
+    ),
+    (
+        "thrum::definition::picture::Shape2d",
+        "thrum::frame::look::Shape2d",
+    ),
+    (
+        "thrum::definition::picture::Shape",
+        "thrum::frame::look::Shape",
+    ),
+    (
+        "thrum::definition::clip::Name",
+        "thrum::frame::model::asset::Name",
+    ),
+    (
+        "thrum::definition::clip::ModelClip",
+        "thrum::frame::model::asset::ModelClip",
+    ),
+    (
+        "thrum::definition::clip::Play",
+        "thrum::frame::model::asset::Play",
+    ),
+    (
+        "thrum::definition::clip::Moment",
+        "thrum::frame::model::asset::Moment",
+    ),
+    (
+        "thrum::definition::clip::Playing",
+        "thrum::frame::model::asset::Playing",
+    ),
+    (
+        "thrum::definition::clip::PlayedPose",
+        "thrum::frame::model::asset::PlayedPose",
+    ),
+    (
+        "thrum::definition::clip::Acting",
+        "thrum::frame::model::asset::Acting",
+    ),
+    (
+        "thrum::definition::clip::Played",
+        "thrum::frame::model::asset::Played",
+    ),
+    (
+        "thrum::definition::clip::geometry::ModelAsset",
+        "thrum::frame::model::asset::geometry::ModelAsset",
+    ),
     ("thrum::ids::entity::Entity", "thrum::entity::Entity"),
     ("thrum::player::identity::Player", "thrum::player::Player"),
     ("thrum::number::Rect", "thrum::space::Rect"),
@@ -129,6 +206,7 @@ mod tests {
     #[test]
     fn the_engines_items_have_the_names_a_game_gives_them() {
         assert_eq!(type_name::<u8>(), "u8");
+        assert_eq!(type_name::<crate::sketch::Place>(), "thrum::sketch::Place");
         let key = registered::<Vec<Entity>>();
         let named = type_name::<Vec<Entity>>();
         assert!(named.starts_with("alloc::vec::Vec<thrum::"), "{named}");

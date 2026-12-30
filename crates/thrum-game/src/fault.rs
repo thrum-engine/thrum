@@ -7,34 +7,51 @@
 //! Only a game built with `dev` keeps the line and the entity.
 
 #[cfg(feature = "dev")]
-use crate::{Entity, dev::seen};
+use crate::Entity;
 use std::any::Any;
 use std::panic;
 pub(crate) mod report;
 pub(crate) use report::At;
-#[cfg(feature = "dev")]
-pub(crate) use report::Kind;
 use report::{Fault, Written, words};
 
 use crate::{Error, error::Diagnostic, ids::location::Made};
 #[cfg(feature = "dev")]
-pub(crate) use dev::{Hand, hand, here, refused};
+pub(crate) use dev::events::Diagnostics;
+#[cfg(all(feature = "dev", any(test, all(thrum_play, target_arch = "wasm32"))))]
+pub(crate) use dev::here;
+#[cfg(feature = "dev")]
+pub(crate) use dev::{Hand, hand, refused};
 
 #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
-pub(crate) use dev::{beat, tell_hangs};
+pub(crate) use dev::{attempt, watch::Hang};
 
 #[cfg(feature = "dev")]
 mod dev;
 #[cfg(feature = "dev")]
 pub(crate) mod said;
+#[cfg(feature = "dev")]
+pub(crate) mod seen;
 #[cfg(all(test, feature = "dev"))]
 mod tests;
 
-/// Run a rule or a frame function. A panic in it becomes the error that says where.
-pub(crate) fn run<O>(at: At, function: impl FnOnce() -> O) -> Result<O, Error> {
+/// Capture the diagnostic while its invocation still owns the observations.
+/// Both a returned refusal and a panic must name the entities of this call.
+pub(crate) fn invoke<O>(
+    #[cfg(feature = "dev")] owner: &Diagnostics,
+    at: At,
+    function: impl FnOnce() -> Result<O, Error>,
+) -> Result<O, Error> {
     #[cfg(feature = "dev")]
-    let _scope = dev::Scope::enter(at, said::ended);
-    caught(function).map_err(|error| error.failed(at))
+    let _scope = dev::invocation(owner, at);
+    let result = caught(function).flatten().map_err(|error| error.failed(at));
+    #[cfg(feature = "dev")]
+    said::ended(at);
+    result
+}
+
+#[cfg(all(test, feature = "dev"))]
+pub(crate) fn run<O>(at: At, function: impl FnOnce() -> O) -> Result<O, Error> {
+    invoke(&Diagnostics::here(), at, || Ok(function()))
 }
 
 /// Run rules again that ran before, so that nobody hears twice what they say.
@@ -66,9 +83,9 @@ fn panicked(payload: &(dyn Any + Send)) -> Error {
     )]
     let mut cause = format!("panicked: {words}");
     #[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
-    if words == HUNG {
+    if words == dev::page::HUNG {
         return Error::refused(thrum_link::pulse::HANGS, "", words, thrum_link::pulse::LOOP);
-    } else if words == STACK {
+    } else if words == dev::page::STACK {
         return Error::refused("T0307", "", words, thrum_link::pulse::DEEP);
     }
     #[cfg(feature = "dev")]
@@ -86,12 +103,6 @@ fn panicked(payload: &(dyn Any + Send)) -> Error {
     }
     error
 }
-
-/// What ended a rule that no panic did, which only a page finds out by itself.
-#[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
-const HUNG: &str = "it did not come back for 5 s, so it was stopped";
-#[cfg(all(feature = "dev", thrum_play, target_arch = "wasm32"))]
-const STACK: &str = "it overflowed its stack";
 
 /// What the standard library says of an `unwrap` or an `expect` of nothing.
 const NOTHING: &str = "on a `None` value";
@@ -184,26 +195,21 @@ pub(crate) fn missing(entity: Entity) {
 
 #[cfg(feature = "dev")]
 /// The context of the invocation that owns a batch of query rows.
-pub(crate) struct Lent {
-    at: Option<At>,
-    call: u64,
-    ear: said::Lent,
-    seen: Option<std::sync::Arc<seen::Seen>>,
-}
+pub(crate) struct Lent(Option<dev::events::Loan>);
 
 #[cfg(feature = "dev")]
 /// The executor chooses one failure after joining the workers. Keep the
 /// exact observations with that payload, even when two panic texts match.
 struct WorkerFailure {
     original: Box<dyn Any + Send>,
-    observed: dev::Observations,
+    observed: dev::events::Observations,
 }
 
 #[cfg(feature = "dev")]
 /// Deliver the selected failure on the rule's thread with its original
 /// payload, so even a caller catching a typed panic receives the same value.
 pub(crate) fn lend(run: impl FnOnce(&Lent)) {
-    let lent = Lent::here();
+    let lent = Lent(dev::events::Loan::here());
     if let Err(payload) = panic::catch_unwind(panic::AssertUnwindSafe(|| run(&lent))) {
         match payload.downcast::<WorkerFailure>() {
             Ok(failure) => {
@@ -217,36 +223,14 @@ pub(crate) fn lend(run: impl FnOnce(&Lent)) {
 
 #[cfg(feature = "dev")]
 impl Lent {
-    fn here() -> Self {
-        let (at, call) = here();
-        Self {
-            at,
-            call,
-            ear: said::Lent::here(),
-            seen: seen::here(),
-        }
-    }
-
-    fn install(&self) {
-        dev::install(self.at, self.call);
-        self.ear.take();
-        seen::stay(self.seen.clone());
-    }
-
-    /// A serial share already has the rule's context. A worker borrows it
-    /// only for this batch and returns to the context it had on entry.
+    /// A serial share already owns the invocation. Other workers receive a
+    /// separate observation buffer and restore their caller even on unwind.
     pub(crate) fn batch(&self, run: impl FnOnce()) {
-        if here().1 == self.call {
+        let Some(_scope) = self.0.as_ref().and_then(dev::events::Loan::take) else {
             return run();
-        }
-        let before = Self::here();
-        let saved = dev::Observations::take();
-        self.install();
-        let result = panic::catch_unwind(panic::AssertUnwindSafe(run));
-        let observed = dev::Observations::take();
-        before.install();
-        saved.restore();
-        if let Err(original) = result {
+        };
+        if let Err(original) = panic::catch_unwind(panic::AssertUnwindSafe(run)) {
+            let observed = dev::events::Observations::take();
             panic::resume_unwind(Box::new(WorkerFailure { original, observed }));
         }
     }

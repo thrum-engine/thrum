@@ -91,6 +91,8 @@ impl GameDefinition {
         entry: &restart::Entry,
     ) -> Result<Started> {
         let Launch {
+            #[cfg(feature = "dev")]
+            diagnostics,
             value,
             overrides,
             setup,
@@ -144,6 +146,8 @@ impl GameDefinition {
             seat_limit: self.multiplayer().map(Multiplayer::seat_limit),
             ..Candidate::for_program(&authority.program, self.capacity())
         };
+        #[cfg(feature = "dev")]
+        candidate.execution.observe(diagnostics);
         let mut initial_image: Option<reload::ReloadImage> = None;
         let mut reload_outcome: Option<reload::ReloadOutcome> = None;
         let mut installed_image = false;

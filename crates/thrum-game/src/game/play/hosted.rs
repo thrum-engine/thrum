@@ -287,10 +287,10 @@ impl LiveHost {
         assets: Assets,
         cooked: Option<CookedSource>,
     ) -> crate::Result<Self> {
+        #[cfg(feature = "dev")]
+        game.session.diagnostics().often();
         #[cfg(feature = "multiplayer")]
         let game = RunningGame::Solo(Box::new(game));
-        #[cfg(feature = "dev")]
-        crate::fault::said::often();
         Self::with_game(game, assets, cooked)
     }
 

@@ -565,3 +565,59 @@ fn segment_rays_report_the_entered_face_in_either_endpoint_order() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn replacing_fixed_shapes_preserves_the_start_view_through_replay() -> Result {
+    fn replace(mut level: LevelMut2d<'_>, tick: Tick) {
+        level.clear();
+        let layers = if tick.number() == Tick::test(1).number() {
+            [WALL, LEDGE]
+        } else {
+            [LEDGE, CEILING]
+        };
+        level.add_rect(Rect::new(vec2(1, -1), vec2(2, 1)), layers[0]);
+        level.add_segment(vec2(4, -1), vec2(4, 1), layers[1]);
+    }
+
+    fn inspect(space: Space2d<'_>, level: Level2d<'_>, tick: Tick) {
+        if tick.number() != Tick::test(2).number() {
+            return;
+        }
+        let (from, to) = (Vec2::ZERO, vec2(6, 0));
+        let layers = |view: Space2d<'_>| {
+            view.ray(from, to)
+                .hits()
+                .map(|hit| hit.layer)
+                .collect::<Vec<_>>()
+        };
+        let before = space.at_tick_start();
+        assert_eq!(layers(before), [WALL, LEDGE]);
+        assert_eq!(layers(space), [LEDGE, CEILING]);
+        let earlier = before
+            .sweep_circle(from, to, 0.25)
+            .on(LEDGE)
+            .first_hit()
+            .unwrap();
+        let now = space
+            .sweep_circle(from, to, 0.25)
+            .on(LEDGE)
+            .first_hit()
+            .unwrap();
+        assert_eq!(
+            Some(now),
+            level.sweep_circle(from, to, 0.25).on(LEDGE).first_hit()
+        );
+        assert_eq!(earlier.point.x - now.point.x, num(3.0));
+    }
+
+    let mut game = Game::new("Fixed snapshots")
+        .scene(|scene: &mut Scene| scene.rules((replace, inspect)))
+        .test()?;
+    game.step()?;
+    game.step()?;
+    let after = game.digest();
+    game.rewind(1)?;
+    assert!(game.replay_next()?);
+    assert_eq!(game.digest(), after);
+    Ok(())
+}
