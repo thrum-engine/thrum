@@ -1,6 +1,7 @@
 //! Declare scene resources and compile the draw and readback variants.
 //! Only the retained target inputs participate. Live recording is bound later.
 
+mod attachment;
 mod cameras;
 mod features;
 mod geometry;
@@ -10,14 +11,12 @@ pub(super) mod observation;
 
 use super::lamp_shadows;
 use super::{
-    AUX_BYTES, CaptureSource, DEPTH_FORMAT, DIRECTIONAL_BYTES, ExposureResolve,
-    ForwardObservationMode, MOTION_FORMAT, PreToneInput, RenderError, SCENE_FORMAT, VIEW_BYTES,
-    air_shadow, exposure, history_gpu, shadow,
+    AUX_BYTES, CaptureSource, DIRECTIONAL_BYTES, ExposureResolve, ForwardObservationMode,
+    PreToneInput, RenderError, VIEW_BYTES, air_shadow, exposure, history_gpu, shadow,
     variants::{CompiledScene, SceneGraphs, TargetResources},
 };
 use crate::capabilities::LampShadowMethod;
 use crate::features::effect::after_opaque::AfterOpaqueKind;
-use crate::features::effect::declaration::EffectGraph;
 use crate::graph::PassBody;
 use crate::graph::{
     Access, AccessKind, CompiledGraph, FrameGraph, GraphError, PassScope, PipelineKey,
@@ -93,16 +92,6 @@ impl SceneGraphs<CompiledGraph> {
     }
 }
 
-/// Role of a cleared full-view attachment in the forward pass.
-#[derive(Clone, Copy)]
-enum AttachmentUse {
-    Depth,
-    Scene,
-    Motion,
-    Reactive,
-    AmbientReceiver,
-}
-
 impl super::SyntheticTargetInputs {
     fn append_forward_epilogues(
         &self,
@@ -131,75 +120,6 @@ impl super::SyntheticTargetInputs {
         )
     }
     /// Declares one cleared full-view attachment and its forward access.
-    fn view_attachment(
-        (width, height, graph, accesses): (u32, u32, &mut FrameGraph, &mut Vec<Access>),
-        format: wgpu::TextureFormat,
-        role: AttachmentUse,
-        sampled_depth: bool,
-        copy_depth: bool,
-        capture_source: CaptureSource,
-        native: bool,
-    ) -> Result<ResourceId, RenderError> {
-        let usage = match role {
-            AttachmentUse::Depth => {
-                let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-                if sampled_depth {
-                    usage |= wgpu::TextureUsages::TEXTURE_BINDING;
-                }
-                if copy_depth {
-                    usage |= wgpu::TextureUsages::COPY_SRC;
-                }
-                usage
-            }
-            AttachmentUse::Scene => {
-                wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | if capture_source == CaptureSource::SceneLinear || native {
-                        wgpu::TextureUsages::COPY_SRC
-                    } else {
-                        wgpu::TextureUsages::empty()
-                    }
-            }
-            AttachmentUse::Reactive => {
-                wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | if sampled_depth {
-                        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC
-                    } else {
-                        wgpu::TextureUsages::empty()
-                    }
-            }
-            AttachmentUse::AmbientReceiver => {
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
-            }
-            AttachmentUse::Motion => {
-                wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-            }
-        };
-        let resource = graph.resource(
-            ResourceDescriptor::Texture {
-                dimension: crate::graph::TextureKind::D2,
-                width,
-                height,
-                layers: 1,
-                mips: 1,
-                samples: 1,
-                format,
-                usage,
-            },
-            ResourceScope::Transient,
-        )?;
-        accesses.push(Access {
-            view: None,
-            resource: resource.clone(),
-            range: 0..1,
-            kind: AccessKind::AttachmentClear,
-            store: !matches!(role, AttachmentUse::Depth | AttachmentUse::Reactive),
-        });
-        Ok(resource)
-    }
-
     fn instance_material_resources(
         &self,
         graph: &mut FrameGraph,
@@ -424,13 +344,14 @@ impl super::SyntheticTargetInputs {
             )?),
             None => None,
         };
-        let [depth, scene, motion, reactive] = self.forward_attachments(
+        let attachments = self.forward_attachments(
             &mut graph,
             &mut accesses,
             [width, height],
             capture_source,
             observation,
         )?;
+        let targets = attachments.targets();
         let mut camera = self.append_camera_visibility(
             &mut graph,
             view.clone(),
@@ -450,16 +371,12 @@ impl super::SyntheticTargetInputs {
                 receiver_accesses.extend(camera.draw.iter().flatten().cloned());
                 receiver_accesses.extend([
                     Access::new(view, 0..VIEW_BYTES as u64, AccessKind::UniformRead),
-                    Access::new(depth.clone(), 0..1, AccessKind::DepthAttachmentRead),
+                    Access::new(targets.depth.clone(), 0..1, AccessKind::DepthAttachmentRead),
                 ]);
-                let receiver = Self::view_attachment(
-                    (width, height, &mut graph, &mut receiver_accesses),
-                    super::raytrace::ambient::RECEIVER_FORMAT,
-                    AttachmentUse::AmbientReceiver,
-                    false,
-                    false,
-                    capture_source,
-                    false,
+                let receiver = attachment::Attachment::AmbientReceiver.clear(
+                    &mut graph,
+                    &mut receiver_accesses,
+                    [width, height],
                 )?;
                 let key = PipelineRole::AmbientReceiver.key(self.key);
                 prepared_keys.insert(key);
@@ -579,7 +496,7 @@ impl super::SyntheticTargetInputs {
                     &mut prepared_keys,
                     &mut accesses,
                     [width, height],
-                    [&depth, &motion, receiver],
+                    [&targets.depth, &targets.motion, receiver],
                     ray_structure.as_ref(),
                 )
             })
@@ -594,7 +511,7 @@ impl super::SyntheticTargetInputs {
                     &mut prepared_keys,
                     &mut accesses,
                     [width, height],
-                    [&depth, &motion, &directional],
+                    [&targets.depth, &targets.motion, &directional],
                     ray_structure.as_ref(),
                     ambient
                         .as_mut()
@@ -635,49 +552,28 @@ impl super::SyntheticTargetInputs {
                 &mut accesses,
             )?;
         }
-        let identity_reads = if observation.has_identity() {
-            accesses
-                .iter()
-                .filter(|access| {
-                    !matches!(
-                        access.kind,
-                        AccessKind::AttachmentClear
-                            | AccessKind::AttachmentLoad
-                            | AccessKind::DepthAttachmentRead
-                    )
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let forward = graph.declare(
-            PassKey::Opaque,
-            PassBody {
-                scope: PassScope::View(1),
-                pipeline: Some(self.key),
-                accesses,
-                external_side_effect: true,
-            },
-        );
-        let (identity, last_opaque, obs_copy) = wire_forward_observation(
+        let observed = attachments.declare_opaque(
             &mut graph,
             &mut prepared_keys,
             self.key,
-            [width, height],
             self.capabilities.limits(),
-            forward,
-            [&depth, &scene, &motion, &reactive],
-            identity_reads,
-            observation,
+            accesses,
         )?;
+        let forward = observed.forward();
+        let last_opaque = observed.last_opaque();
         let screen_occlusion = if let Some((resources, params, history)) = screen_occlusion {
             let ends = resources.append(
                 &mut graph,
                 &mut prepared_keys,
                 self.key,
-                (last_opaque, &depth, &motion, params, history),
-                &scene,
+                (
+                    last_opaque,
+                    &targets.depth,
+                    &targets.motion,
+                    params,
+                    history,
+                ),
+                &targets.scene,
             )?;
             Some((resources, ends))
         } else {
@@ -701,10 +597,10 @@ impl super::SyntheticTargetInputs {
                 return Ok(None);
             };
             let inputs = super::stars::StarInputs {
-                depth: &depth,
-                scene: &scene,
-                motion: &motion,
-                reactive: &reactive,
+                depth: &targets.depth,
+                scene: &targets.scene,
+                motion: &targets.motion,
+                reactive: &targets.reactive,
                 exposure: &exposure_sample,
                 transmittance,
                 observer,
@@ -731,7 +627,7 @@ impl super::SyntheticTargetInputs {
         let late = self.append_after_opaque(
             &mut graph,
             &mut prepared_keys,
-            [&depth, &scene, &motion, &reactive],
+            targets,
             [width, height],
             &effect_resources,
             &late_uniforms,
@@ -745,7 +641,12 @@ impl super::SyntheticTargetInputs {
                 last_opaque,
                 late.colour,
                 late.depth_producer(last_opaque),
-                [&scene, &depth, &motion, &exposure_sample],
+                [
+                    &targets.scene,
+                    &targets.depth,
+                    &targets.motion,
+                    &exposure_sample,
+                ],
             )?)
         } else {
             None
@@ -782,11 +683,10 @@ impl super::SyntheticTargetInputs {
         .append(
             &mut graph,
             &mut prepared_keys,
-            [&depth, &motion, &reactive],
+            [&targets.depth, &targets.motion, &targets.reactive],
             &exposure_sample,
             [width, height],
         )?;
-        let attachments = [&scene, &depth, &motion, &reactive];
         let use_native_reconstruction = self.view_sample.requests_metalfx();
         let mut reconstruction = self
             .taau
@@ -795,7 +695,7 @@ impl super::SyntheticTargetInputs {
                 taau.declare(
                     &mut graph,
                     &mut prepared_keys,
-                    attachments,
+                    targets,
                     (&exposure_sample, exposure_history.as_ref()),
                     [width, height],
                     super::taau::TaauPlan {
@@ -817,7 +717,7 @@ impl super::SyntheticTargetInputs {
                 provider.declare(
                     &mut graph,
                     crate::resources::native::NativeGraphInputs {
-                        attachments,
+                        attachments: targets,
                         exposure: &temporal.exposure,
                         reconstruction_twin: if use_native_reconstruction {
                             reconstruction.take()
@@ -850,7 +750,7 @@ impl super::SyntheticTargetInputs {
             ],
         )?;
         let pre_tone = self.pre_tone_input(
-            (&scene, &motion, &exposure_sample),
+            (&targets.scene, &targets.motion, &exposure_sample),
             &temporal,
             taau.as_ref(),
             native.as_ref(),
@@ -928,7 +828,7 @@ impl super::SyntheticTargetInputs {
                     &mut prepared_keys,
                     self.key,
                     [width, height],
-                    &depth,
+                    &targets.depth,
                 )?;
                 late.order_consumers(&mut graph, [Some(pass)])?;
                 Some(marks)
@@ -937,7 +837,7 @@ impl super::SyntheticTargetInputs {
         };
         if self.display.made() {
             pre_tone.made = Some(super::display::MadeReads {
-                depth: depth.clone(),
+                depth: targets.depth.clone(),
                 marks: marks.as_ref().map(|marks| marks.seen.clone()),
             });
         }
@@ -974,7 +874,7 @@ impl super::SyntheticTargetInputs {
             graph.select_producer(pre_tone_last, display_pass, &pre_tone.colour)?;
         }
         late.order_consumers(&mut graph, [Some(display_pass), temporal.witness_pass])?;
-        if let Some(copy) = obs_copy {
+        if let Some(copy) = observed.copy_pass() {
             for consumer in [
                 early_stars,
                 late.first,
@@ -1039,7 +939,7 @@ impl super::SyntheticTargetInputs {
         } else {
             None
         };
-        let source = Self::capture_input(capture_source, &output, &scene, native.as_ref())?;
+        let source = Self::capture_input(capture_source, &output, &targets.scene, native.as_ref())?;
         let Some(ResourceDescriptor::Texture { width, height, .. }) = graph.descriptor(source)
         else {
             return Err(RenderError::GraphPassMismatch);
@@ -1059,12 +959,7 @@ impl super::SyntheticTargetInputs {
             profile,
             interface_reads.as_deref().unwrap_or_default(),
         )?;
-        finalize_observation_day_producers(
-            &mut graph,
-            observation,
-            last_opaque,
-            [&depth, &scene, &motion, &reactive],
-        )?;
+        observed.resolve_day(&mut graph)?;
         graph.validate_capabilities(&self.capabilities)?;
         let day = SceneGraphs::compile(
             &mut graph,
@@ -1073,7 +968,7 @@ impl super::SyntheticTargetInputs {
             &prepared_keys,
             match capture_source {
                 CaptureSource::SceneLinear
-                    if scene == pre_tone.colour && pre_tone_last != colour_producer =>
+                    if targets.scene == pre_tone.colour && pre_tone_last != colour_producer =>
                 {
                     Some(pre_tone_last)
                 }
@@ -1096,13 +991,9 @@ impl super::SyntheticTargetInputs {
                 graph.dependency(stars, *pass)?;
             }
         }
-        finalize_observation_night_producers(
+        observed.resolve_night(
             &mut graph,
-            observation,
-            last_opaque,
-            obs_copy,
             stars,
-            [&depth, &scene, &motion, &reactive],
             [
                 native.as_ref().map(|native| native.pass),
                 Some(display_pass),
@@ -1112,6 +1003,8 @@ impl super::SyntheticTargetInputs {
                     .map(|taau| taau.pass),
             ],
         )?;
+        let identity = observed.into_identity();
+        let targets = attachments.into_targets();
         let night = SceneGraphs::compile_night(
             &mut graph,
             stars,
@@ -1143,10 +1036,10 @@ impl super::SyntheticTargetInputs {
                 pre_tone,
                 temporal,
                 taau,
-                depth,
-                scene,
-                motion,
-                reactive,
+                depth: targets.depth,
+                scene: targets.scene,
+                motion: targets.motion,
+                reactive: targets.reactive,
                 identity,
                 ambient_receiver: ambient_receiver.map(|(id, _)| id),
                 surfaces,
@@ -1221,24 +1114,22 @@ impl super::SyntheticTargetInputs {
         [width, height]: [u32; 2],
         source: CaptureSource,
         observation: ForwardObservationMode,
-    ) -> Result<[ResourceId; 4], RenderError> {
-        forward_attachments_for(
-            &self.effect_graph,
-            self.stars.is_some()
+    ) -> Result<observation::ForwardAttachments, RenderError> {
+        observation::ForwardView {
+            extent: [width, height],
+            source,
+            mode: observation,
+            sampled_depth: self.stars.is_some()
                 || self.display.made()
                 || self.temporal_inputs
                 || self.soft_sun.is_some()
                 || self.ambient.is_some()
                 || self.screen_occlusion.is_some()
                 || self.screen_reflection.is_some(),
-            self.temporal_inputs,
-            self.native.is_some(),
-            graph,
-            accesses,
-            [width, height],
-            source,
-            observation,
-        )
+            temporal_inputs: self.temporal_inputs,
+            native: self.native.is_some(),
+        }
+        .declare(&self.effect_graph, graph, accesses)
     }
 
     fn surface_pass(
@@ -1646,132 +1537,4 @@ impl super::SyntheticTargetInputs {
             })
             .transpose()
     }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "shared by SyntheticTargetInputs and CPU scene-graph observation guards"
-)]
-pub(super) fn forward_attachments_for(
-    effect_graph: &EffectGraph,
-    sampled_depth_base: bool,
-    temporal_inputs: bool,
-    native: bool,
-    graph: &mut FrameGraph,
-    accesses: &mut Vec<Access>,
-    [width, height]: [u32; 2],
-    source: CaptureSource,
-    observation: ForwardObservationMode,
-) -> Result<[ResourceId; 4], RenderError> {
-    let copy_depth = observation.copies_depth();
-    let source = if effect_graph.after_opaque.iter().any(|pass| pass.refraction) {
-        CaptureSource::SceneLinear
-    } else {
-        source
-    };
-    let mut attachment = |format, role, sampled| {
-        super::SyntheticTargetInputs::view_attachment(
-            (width, height, graph, accesses),
-            format,
-            role,
-            sampled,
-            copy_depth && matches!(role, AttachmentUse::Depth),
-            source,
-            native,
-        )
-    };
-    Ok([
-        attachment(
-            DEPTH_FORMAT,
-            AttachmentUse::Depth,
-            sampled_depth_base || effect_graph.after_opaque.iter().any(|pass| pass.depth),
-        )?,
-        attachment(SCENE_FORMAT, AttachmentUse::Scene, false)?,
-        attachment(MOTION_FORMAT, AttachmentUse::Motion, false)?,
-        attachment(
-            super::REACTIVE_FORMAT,
-            AttachmentUse::Reactive,
-            temporal_inputs,
-        )?,
-    ])
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "shared by SyntheticTargetInputs and CPU scene-graph observation guards"
-)]
-pub(super) fn wire_forward_observation(
-    graph: &mut FrameGraph,
-    prepared_keys: &mut BTreeSet<PipelineKey>,
-    base_key: PipelineKey,
-    extent: [u32; 2],
-    limits: &wgpu::Limits,
-    forward: usize,
-    attachments: [&ResourceId; 4],
-    identity_reads: Vec<Access>,
-    observation: ForwardObservationMode,
-) -> Result<(Option<ResourceId>, usize, Option<usize>), RenderError> {
-    let (identity, last_opaque) = if observation.has_identity() {
-        let (identity, pass) = observation::append_forward_identity_pass(
-            graph,
-            prepared_keys,
-            base_key,
-            extent,
-            forward,
-            attachments,
-            identity_reads,
-        )?;
-        (Some(identity), pass)
-    } else {
-        (None, forward)
-    };
-    let obs_copy = if observation.copies_depth() {
-        Some(observation::append_forward_observation_copy_pass(
-            graph,
-            extent,
-            limits,
-            last_opaque,
-            attachments[0],
-            identity.as_ref(),
-        )?)
-    } else {
-        None
-    };
-    Ok((identity, last_opaque, obs_copy))
-}
-
-pub(super) fn finalize_observation_day_producers(
-    graph: &mut FrameGraph,
-    observation: ForwardObservationMode,
-    last_opaque: usize,
-    attachments: [&ResourceId; 4],
-) -> Result<(), RenderError> {
-    if observation.has_identity() {
-        graph.resolve_latest_producers(last_opaque, last_opaque + 1, &attachments)?;
-    }
-    Ok(())
-}
-
-pub(super) fn finalize_observation_night_producers(
-    graph: &mut FrameGraph,
-    observation: ForwardObservationMode,
-    last_opaque: usize,
-    obs_copy: Option<usize>,
-    stars: Option<usize>,
-    attachments: [&ResourceId; 4],
-    consumers: impl IntoIterator<Item = Option<usize>>,
-) -> Result<(), RenderError> {
-    if let (Some(copy), Some(stars_pass)) = (obs_copy, stars) {
-        graph.dependency(copy, stars_pass)?;
-    }
-    if observation.has_identity()
-        && let Some(stars_pass) = stars
-    {
-        let [_, scene, motion, reactive] = attachments;
-        graph.resolve_latest_producers(last_opaque, stars_pass, &attachments)?;
-        for consumer in consumers.into_iter().flatten() {
-            graph.replace_producers_if_read(stars_pass, consumer, &[scene, motion, reactive])?;
-        }
-    }
-    Ok(())
 }

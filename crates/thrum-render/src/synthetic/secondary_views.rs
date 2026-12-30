@@ -75,18 +75,6 @@ impl PreparedSynthetic {
         if maps && limits.max_bindings_per_bind_group <= shadow::FILTER_SAMPLER_BINDING {
             return Err(SecondaryViewError::RecordLimit);
         }
-        let [uniforms, textures] = secondary::shader_input_counts(
-            maps,
-            self.air_shadow.is_some(),
-            self.forward_weather.mapped,
-            self.surfaces.is_some(),
-        );
-        if limits.max_uniform_buffers_per_shader_stage < uniforms {
-            return Err(SecondaryViewError::RecordLimit);
-        }
-        if limits.max_sampled_textures_per_shader_stage < textures {
-            return Err(SecondaryViewError::ShaderLimit);
-        }
         let geometry = match self.bucket_route.as_ref() {
             Some(route) if self.visibility.is_some() && maps => {
                 Some(secondary::sun::CasterGeometry {
@@ -102,7 +90,8 @@ impl PreparedSynthetic {
             _ => None,
         };
         let raster = self.secondary_raster(queue);
-        let programs = secondary::Programs::new(&raster, maps);
+        let programs =
+            secondary::Programs::new(&raster, maps, self.forward_weather.mapped, limits)?;
         let prepared = slots
             .iter()
             .zip(0_u32..)
@@ -174,7 +163,7 @@ impl PreparedSynthetic {
                 .surfaces
                 .as_ref()
                 .map(super::surfaces::Prepared::lighting),
-            material_layout: &self.surface.material_layout,
+            material_layout: &self.scene_material_layout,
             instance_layout: self.pipeline.get_bind_group_layout(3),
             visibility: self.visibility.as_ref(),
             route: self.bucket_route.as_ref(),

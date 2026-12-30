@@ -115,6 +115,24 @@ fn lit_pipeline<const N: usize>(
     })
 }
 
+/// The secondary view checks this same group before constructing the resolve pipeline.
+pub(super) fn lighting_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
+    let uint = |binding, sample_type| {
+        binding::texture(
+            binding,
+            wgpu::ShaderStages::FRAGMENT,
+            sample_type,
+            wgpu::TextureViewDimension::D2,
+        )
+    };
+    [
+        uint(0, wgpu::TextureSampleType::Uint),
+        uint(1, wgpu::TextureSampleType::Float { filterable: false }),
+        uint(2, wgpu::TextureSampleType::Depth),
+        binding::uniform(3, wgpu::ShaderStages::FRAGMENT, 16),
+    ]
+}
+
 impl Prepared {
     pub(super) fn stage(&self) -> &SurfaceStage {
         &self.stage
@@ -149,22 +167,9 @@ impl Prepared {
         in_shadow: bool,
         [view, light]: [&wgpu::BindGroupLayout; 2],
     ) -> Self {
-        let uint = |binding, sample_type| {
-            binding::texture(
-                binding,
-                wgpu::ShaderStages::FRAGMENT,
-                sample_type,
-                wgpu::TextureViewDimension::D2,
-            )
-        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shaded surfaces"),
-            entries: &[
-                uint(0, wgpu::TextureSampleType::Uint),
-                uint(1, wgpu::TextureSampleType::Float { filterable: false }),
-                uint(2, wgpu::TextureSampleType::Depth),
-                binding::uniform(3, wgpu::ShaderStages::FRAGMENT, 16),
-            ],
+            entries: &lighting_entries(),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("light on shaded surfaces"),

@@ -1,5 +1,8 @@
 //! One preparation transaction for the primary scene's resources and pipelines.
 
+mod lighting;
+use lighting::{LightFeatures, fit_lights};
+
 use super::forward::CameraDraw;
 use super::lamp_shadows::LampShadows;
 use super::live_materials::LiveMaterials;
@@ -17,15 +20,13 @@ use super::{
     mesh_rows, native_witness, pack_frame_lighting, packed_light_direction, raytrace, taau,
     temporal, upload::storage_buffer,
 };
-use crate::abi::AbiError;
 use crate::abi::light::{DIRECTIONAL_BYTES, ENVIRONMENT_BYTES};
-use crate::atmosphere::{AtmospherePrepared, CloudPrepared, ground_band};
+use crate::atmosphere::{AtmospherePrepared, CloudPrepared};
 use crate::binding;
 use crate::capabilities::{GlobalIlluminationFallback, LampShadowMethod, RayProvider};
 use crate::features::effect::declaration::EffectGraph;
 use crate::features::effect::state::EffectTime;
 use crate::pass_key::PipelineRole;
-use crate::records::{CloudField, ClusterHead, LocalSource};
 use std::sync::Arc;
 
 /// Each eye has its own view-dependent atmosphere charts and sky bindings.
@@ -98,7 +99,7 @@ impl PreparedSynthetic {
         };
         let device = self.capabilities.site();
         if grains.follow(device, queue, self.live_materials.needs_grains()) {
-            let layout = &self.surface.material_layout;
+            let layout = &self.scene_material_layout;
             self.materials = grains.group(device, layout, self.live_materials.buffer());
             if let Some(surfaces) = &self.surfaces {
                 surfaces.follow_materials(&self.materials);
@@ -273,7 +274,7 @@ impl PreparedSynthetic {
         // does not change the reach of the other.
         let standing = scene.rain.as_ref().map(super::rain::Standing::new);
         let shelter = shadow_enabled || standing.is_some();
-        let mut features = LightFeatures {
+        let features = LightFeatures {
             atmosphere: atmosphere_lit,
             overlay: scene.sky_overlay,
             cloud: crate::shaders::CloudVariant::from_provider(scene.sun_optical_depth.as_ref()),
@@ -292,14 +293,15 @@ impl PreparedSynthetic {
             probes: probes_enabled,
             reflections: reflections.screen(),
         };
-        let requested = features;
-        let (forward_weather, light_entries, mapped) = fit_lights(
+        let plan = fit_lights(
             limits,
             shelter,
             shadow_enabled && atmosphere_lit && !view_volume,
-            &mut features,
+            features,
         )?;
-        let reductions = requested.reductions(features);
+        let features = plan.features();
+        let forward_weather = plan.weather();
+        let light_entries = plan.primary();
         if !features.ambient_enabled {
             ambient_selection.method = None;
             ambient_selection.radius = None;
@@ -323,17 +325,6 @@ impl PreparedSynthetic {
         let reflections_enabled = features.reflections;
         if !reflections_enabled {
             reflections.method = None;
-        }
-        if light_entries
-            .iter()
-            .any(|entry| entry.binding >= limits.max_bindings_per_bind_group)
-            || atmosphere_lit
-                && limits.max_samplers_per_shader_stage
-                    < 3 + u32::from(shelter)
-                        + u32::from(receiver.is_some())
-                        + u32::from(probes_enabled)
-        {
-            return Err(AbiError::DeviceLimits.into());
         }
         let sun_path = receiver
             .map(|provider| {
@@ -489,7 +480,7 @@ impl PreparedSynthetic {
         });
         let map_light_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("synthetic directional and clustered sources"),
-            entries: &light_entries[..mapped],
+            entries: plan.secondary(),
         });
         let ambient = ambient_selection
             .traced_radius()
@@ -520,11 +511,11 @@ impl PreparedSynthetic {
                 super::screen_reflection::Pipelines::new(device, false),
             )
         });
-        let extended_light_layout = light_entries.len() > mapped;
+        let extended_light_layout = plan.extended();
         let light_layout = if extended_light_layout {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("synthetic forward light effects"),
-                entries: &light_entries,
+                entries: light_entries,
             })
         } else {
             map_light_layout.clone()
@@ -1240,6 +1231,24 @@ impl PreparedSynthetic {
         let eye = camera_chain
             .eye
             .then(|| super::camera_eye::EyePipelines::new(capabilities.site(), &exposure_resolve));
+        // SceneShaderConfig::for_draw omits the monitor sheet for contributions.
+        // Lend them matching layouts in the main view and every secondary view.
+        let (surface_pipeline, surface_material) = if monitors.is_some() {
+            let material = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("contributed material"),
+                entries: &binding::scene_material_entries(),
+            });
+            let mut groups = bind_group_layouts;
+            groups[2] = Some(&material);
+            let pipeline = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("contributed forward"),
+                bind_group_layouts: &groups,
+                immediate_size: 0,
+            });
+            (pipeline, material)
+        } else {
+            (layout, material_layout.clone())
+        };
         let mut pipeline_error = None;
         for scope in [Some(validation_scope), memory_scope, internal_scope]
             .into_iter()
@@ -1344,7 +1353,7 @@ impl PreparedSynthetic {
             frame_revision: 0,
             cloud,
             forward_weather,
-            reductions,
+            reductions: plan.into_reductions(),
             wetness,
             sun_path,
             directional_buffer: directional,
@@ -1356,6 +1365,7 @@ impl PreparedSynthetic {
             cluster_compute,
             light,
             map_light_layout,
+            scene_material_layout: material_layout,
             materials,
             laid,
             surfaces,
@@ -1391,9 +1401,9 @@ impl PreparedSynthetic {
                 shader_config,
                 shader_source,
                 dry_shader_source,
-                pipeline_layout: layout,
+                pipeline_layout: surface_pipeline,
                 light_layout,
-                material_layout,
+                material_layout: surface_material,
                 fragment_entry,
             },
             contribution_passes: ContributionPasses::default(),
@@ -1455,315 +1465,11 @@ fn run_pipeline_worker<T>(
     error.map_or(Ok(result), |error| Err(RenderError::Gpu(error)))
 }
 
-fn admit_forward_textures(
-    limits: &wgpu::Limits,
-    base: u32,
-    lighting: binding::StageBindings,
-) -> Result<(), RenderError> {
-    if limits.max_sampled_textures_per_shader_stage < base + lighting.sampled_textures {
-        return Err(AbiError::DeviceLimits.into());
-    }
-    Ok(())
-}
-
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent optional light resources"
-)]
-#[derive(Clone, Copy)]
-struct LightFeatures {
-    atmosphere: bool,
-    overlay: bool,
-    cloud: crate::shaders::CloudVariant,
-    sun_path: bool,
-    columns_only: bool,
-    view_sheet: bool,
-    wetness: bool,
-    trace_lights: bool,
-    ambient_enabled: bool,
-    soft_sun: bool,
-    lamp_shadows: Option<LampShadowMethod>,
-    /// The bounce's bindings; `Some(true)` when its frame is bound apart.
-    bounce: Option<bool>,
-    /// LIGHTING's probe volume read bindings (slots 35..=37).
-    probes: bool,
-    /// LIGHTING's screen-space reflection bindings (slots 40..=43).
-    reflections: bool,
-}
-
-impl LightFeatures {
-    fn reductions(self, fitted: Self) -> Vec<crate::capabilities::LightReduction> {
-        use crate::capabilities::LightReduction as Loss;
-        [
-            (
-                self.bounce.is_some() && fitted.bounce.is_none(),
-                Loss::Bounce,
-            ),
-            (self.reflections && !fitted.reflections, Loss::Reflections),
-            (
-                self.cloud.ground() && !fitted.cloud.ground(),
-                Loss::GroundBand,
-            ),
-            (
-                self.ambient_enabled && !fitted.ambient_enabled,
-                Loss::AmbientOcclusion,
-            ),
-            (self.sun_path && fitted.columns_only, Loss::Caustics),
-            (self.probes && !fitted.probes, Loss::Probes),
-        ]
-        .into_iter()
-        .filter_map(|(lost, what)| lost.then_some(what))
-        .collect()
-    }
-
-    /// The order is part of the look. Repack buffers before losing any image.
-    fn give_way(&mut self) -> bool {
-        if self.bounce.take().is_some() || std::mem::take(&mut self.reflections) {
-            return true;
-        }
-        if self.cloud.ground() {
-            self.cloud = self.cloud.without_ground();
-            return true;
-        }
-        if std::mem::take(&mut self.ambient_enabled) {
-            return true;
-        }
-        if self.sun_path && !self.columns_only {
-            self.columns_only = true;
-            return true;
-        }
-        std::mem::take(&mut self.probes)
-    }
-}
-
-/// Admit the same material for the main camera and for the mapped prefix
-/// of a secondary view. Ground ownership survives shedding the light ladder.
-fn fit_lights(
-    limits: &wgpu::Limits,
-    shadows: bool,
-    air_shadow: bool,
-    features: &mut LightFeatures,
-) -> Result<(forward::Weather, Vec<wgpu::BindGroupLayoutEntry>, usize), RenderError> {
-    loop {
-        match forward_layout(limits, shadows, air_shadow, *features) {
-            Err(_) if features.give_way() => {}
-            result => return result,
-        }
-    }
-}
-
-// Four material arrays and the two shadow fields are shared with cooked
-// forward draws. The secondary view trades the AO input for a height map.
-// Count the actual light group so adding an effect also updates admission.
-fn forward_layout(
-    limits: &wgpu::Limits,
-    shadows: bool,
-    air_shadow: bool,
-    features: LightFeatures,
-) -> Result<(forward::Weather, Vec<wgpu::BindGroupLayoutEntry>, usize), RenderError> {
-    use crate::atmosphere::overlay::{ChartBindings, LENT};
-    let mut charts = ChartBindings::for_ground(features.cloud.ground());
-    let (mut entries, mut mapped) = light_layout_entries(features, charts);
-    let count = |entries: &[wgpu::BindGroupLayoutEntry]| {
-        binding::StageBindings::count([entries], wgpu::ShaderStages::FRAGMENT)
-    };
-    let textures = |entries: &[wgpu::BindGroupLayoutEntry], mapped: usize| {
-        let shared =
-            4 + u32::from(features.view_sheet) + u32::from(shadows) * (1 + u32::from(air_shadow));
-        admit_forward_textures(limits, shared, count(entries))?;
-        admit_forward_textures(
-            limits,
-            shared + u32::from(shadows),
-            count(&entries[..mapped]),
-        )
-    };
-    textures(&entries, mapped)?;
-    // WebGPU gives a stage twelve uniform buffers, and one more leaves the whole page black. The view
-    // and auxiliary records, the shadow and the lights take most of them. A draw brings one: a ground's
-    // frame or a cooked material's clock. A plant brings two, which are left free where that takes
-    // nothing else from the picture. A mirror has a clip record too, and a material's table is in storage.
-    let mut fits = || {
-        [2, 1].into_iter().any(|spare| {
-            let ways = [ChartBindings::Uniform, ChartBindings::Storage].into_iter();
-            let ways = ways.chain((1..=LENT.len()).map(ChartBindings::Lent));
-            // Weather near the ground always reads the charts from storage.
-            ways.skip(usize::from(features.cloud.ground())).any(|way| {
-                charts = way;
-                (entries, mapped) = light_layout_entries(features, way);
-                let (all, mirror) = (count(&entries), count(&entries[..mapped]));
-                let uniforms = all.uniform_buffers.max(mirror.uniform_buffers + 1);
-                2 + u32::from(shadows) + spare + uniforms
-                    <= limits.max_uniform_buffers_per_shader_stage
-                    && all.storage_buffers < limits.max_storage_buffers_per_shader_stage
-                    && all.samplers + 1 + u32::from(shadows) <= limits.max_samplers_per_shader_stage
-                    && all.storage_textures <= limits.max_storage_textures_per_shader_stage
-            })
-        })
-    };
-    if !fits() {
-        return Err(AbiError::DeviceLimits.into());
-    }
-    Ok((
-        forward::Weather {
-            cloud: features.cloud,
-            charts,
-            mapped: count(&entries[..mapped]),
-        },
-        entries,
-        mapped,
-    ))
-}
-
-// Secondary views use the mapped prefix. Primary views may append traced effects.
-fn light_layout_entries(
-    LightFeatures {
-        atmosphere,
-        overlay,
-        cloud,
-        sun_path,
-        columns_only,
-        view_sheet: _,
-        wetness,
-        trace_lights,
-        ambient_enabled,
-        soft_sun,
-        lamp_shadows,
-        bounce,
-        probes,
-        reflections,
-    }: LightFeatures,
-    charts: crate::atmosphere::overlay::ChartBindings,
-) -> (Vec<wgpu::BindGroupLayoutEntry>, usize) {
-    use crate::light_group as slots;
-    let mut light_entries = vec![
-        binding::uniform(
-            slots::LIGHT,
-            wgpu::ShaderStages::VERTEX_FRAGMENT,
-            DIRECTIONAL_BYTES,
-        ),
-        binding::storage(
-            slots::LOCAL_LIGHTS,
-            wgpu::ShaderStages::FRAGMENT,
-            true,
-            size_of::<LocalSource>() as u64,
-        ),
-        binding::storage(
-            slots::CLUSTER_HEADS,
-            wgpu::ShaderStages::FRAGMENT,
-            true,
-            size_of::<ClusterHead>() as u64,
-        ),
-        binding::storage(
-            slots::CLUSTER_INDICES,
-            wgpu::ShaderStages::FRAGMENT,
-            true,
-            size_of::<u32>() as u64,
-        ),
-        binding::uniform(
-            slots::ENVIRONMENT_LIGHT,
-            wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ENVIRONMENT_BYTES,
-        ),
-    ];
-    if atmosphere {
-        if overlay {
-            light_entries.extend(charts.layout(wgpu::ShaderStages::FRAGMENT));
-        }
-        for (binding, dimension) in [
-            (slots::AERIAL_SCATTER, wgpu::TextureViewDimension::D2Array),
-            (
-                slots::AERIAL_TRANSMITTANCE,
-                wgpu::TextureViewDimension::D2Array,
-            ),
-            (slots::SKY_REFLECTION, wgpu::TextureViewDimension::Cube),
-            (slots::SKY_DFG, wgpu::TextureViewDimension::D2),
-            (slots::SURFACE_TRANSMITTANCE, wgpu::TextureViewDimension::D2),
-        ] {
-            light_entries.push(binding::texture(
-                binding,
-                wgpu::ShaderStages::FRAGMENT,
-                wgpu::TextureSampleType::Float { filterable: true },
-                dimension,
-            ));
-        }
-        for binding in [slots::AERIAL_SAMPLER, slots::SKY_REFLECTION_SAMPLER] {
-            light_entries.push(binding::sampler(
-                binding,
-                wgpu::ShaderStages::FRAGMENT,
-                wgpu::SamplerBindingType::Filtering,
-            ));
-        }
-        light_entries.push(binding::uniform(
-            slots::AERIAL_FRAME,
-            wgpu::ShaderStages::FRAGMENT,
-            crate::records::ATMOSPHERE_BYTES,
-        ));
-    }
-    light_entries.push(binding::uniform(
-        slots::SCENE_EXPOSURE,
-        wgpu::ShaderStages::FRAGMENT,
-        size_of::<[f32; 4]>() as u64,
-    ));
-    if cloud.present() {
-        light_entries.push(binding::texture(
-            slots::CLOUD_OPTICAL_DEPTH,
-            wgpu::ShaderStages::FRAGMENT,
-            wgpu::TextureSampleType::Float { filterable: true },
-            wgpu::TextureViewDimension::D2,
-        ));
-        light_entries.push(binding::uniform(
-            slots::CLOUD_FIELD,
-            wgpu::ShaderStages::FRAGMENT,
-            if cloud.gpu() {
-                size_of::<crate::atmosphere::GpuSunMapping>() as u64
-            } else {
-                size_of::<CloudField>() as u64
-            },
-        ));
-    }
-    if cloud.ground() {
-        light_entries.extend(ground_band::GroundBandPrepared::layout(
-            wgpu::ShaderStages::FRAGMENT,
-        ));
-    }
-    if sun_path {
-        light_entries.extend(crate::sun_path::SunPathTarget::layouts(!columns_only));
-    }
-    if wetness {
-        light_entries.push(crate::wetness::PreparedWetness::forward_layout());
-    }
-    let mapped = light_entries.len();
-    if trace_lights {
-        light_entries.push(binding::acceleration_structure(
-            slots::SCENE_STRUCTURE,
-            wgpu::ShaderStages::FRAGMENT,
-        ));
-    }
-    if ambient_enabled {
-        light_entries.extend(raytrace::ambient::Ambient::light_entries());
-    }
-    if soft_sun {
-        light_entries.extend(raytrace::soft::SoftPipelines::light_entries());
-    }
-    if let Some(method) = lamp_shadows {
-        light_entries.extend(LampShadows::layout_entries(method));
-    }
-    if let Some(frame) = bounce {
-        light_entries.extend(super::screen_occlusion::bounce_light_entries(frame));
-    }
-    if probes {
-        light_entries.extend(super::probe_volume::forward_layout_entries());
-    }
-    if reflections {
-        light_entries.extend(super::screen_reflection::light_layout_entries());
-    }
-    charts.lend(&mut light_entries);
-    (light_entries, mapped)
-}
-
 #[cfg(test)]
 mod ambient_occlusion_selection {
+    use super::lighting::admit_forward_textures;
     use super::*;
+    use crate::abi::AbiError;
     use crate::capabilities::{
         AmbientOcclusionMethod, AmbientOcclusionRequest, AmbientOcclusionSelection,
     };

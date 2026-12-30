@@ -164,7 +164,16 @@ impl StageBindings {
         groups: impl IntoIterator<Item = &'a [wgpu::BindGroupLayoutEntry]>,
         stage: wgpu::ShaderStages,
     ) -> Self {
-        let mut counts = Self::default();
+        Self::default().including(groups, stage)
+    }
+
+    /// Continue a stage count when a shared group has already been measured.
+    pub(crate) fn including<'a>(
+        self,
+        groups: impl IntoIterator<Item = &'a [wgpu::BindGroupLayoutEntry]>,
+        stage: wgpu::ShaderStages,
+    ) -> Self {
+        let mut counts = self;
         for entry in groups.into_iter().flatten() {
             if !entry.visibility.intersects(stage) {
                 continue;

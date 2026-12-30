@@ -10,8 +10,8 @@ use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
 use crate::visibility::secondary::SecondaryVisibility;
 use crate::{
     features::views::{
-        SecondarySceneSurface, SecondaryView, SecondaryViewFrame, SecondaryViewRecord,
-        SecondaryViewRequest, SecondaryViewSlot, ViewAir,
+        SecondarySceneSurface, SecondaryView, SecondaryViewError, SecondaryViewFrame,
+        SecondaryViewRecord, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
     },
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, GraphDepthAttachment,
@@ -26,20 +26,35 @@ const RECORD_BYTES: u64 = size_of::<SecondaryViewRecord>() as u64;
 pub(super) mod lighting;
 pub(super) mod sun;
 
-pub(super) fn shader_input_counts(
-    shadows: bool,
-    air_shadow: bool,
+/// Both pipelines see the clipped view and the mapped light group. The resolve
+/// replaces the material group, so each layout has its own stage budget.
+fn shader_inputs(
+    view: &[wgpu::BindGroupLayoutEntry],
     lights: binding::StageBindings,
+    view_sheet: bool,
     surfaces: bool,
-) -> [u32; 2] {
-    let shadows = u32::from(shadows);
-    // View, auxiliary and clip uniforms, material arrays and shadow inputs
-    // plus the actual mapped light group, including wetness and Sun path.
-    // The resolve trades four material arrays for three images and a glow uniform.
-    [
-        3 + shadows + lights.uniform_buffers + u32::from(surfaces),
-        4 + shadows * (2 + u32::from(air_shadow)) + lights.sampled_textures,
-    ]
+) -> (binding::StageBindings, Option<binding::StageBindings>) {
+    let stage = wgpu::ShaderStages::FRAGMENT;
+    let shared = lights.including([view], stage);
+    let materials = binding::scene_material_entries();
+    let sheet = view_sheet.then(super::monitor_sheet::Sheet::entry);
+    let opaque = shared.including([materials.as_slice(), sheet.as_slice()], stage);
+    let resolve =
+        surfaces.then(|| shared.including([super::surfaces::lighting_entries().as_slice()], stage));
+    (opaque, resolve)
+}
+
+fn admit_fragment(
+    counts: binding::StageBindings,
+    limits: &wgpu::Limits,
+) -> Result<(), SecondaryViewError> {
+    if counts.uniform_buffers > limits.max_uniform_buffers_per_shader_stage {
+        return Err(SecondaryViewError::RecordLimit);
+    }
+    if !counts.fits(limits) {
+        return Err(SecondaryViewError::ShaderLimit);
+    }
+    Ok(())
 }
 
 pub(super) use crate::pass_key::SecondaryStage as Stage;
@@ -162,32 +177,62 @@ pub(super) struct Programs {
     source: Arc<str>,
 }
 
+pub(super) fn view_entries(
+    meshes: bool,
+    mode: crate::capabilities::culling::CullMode,
+    maps: bool,
+    air_shadow: bool,
+) -> Vec<wgpu::BindGroupLayoutEntry> {
+    let mut entries = super::forward::view_entries(
+        meshes,
+        mode,
+        maps.then_some(wgpu::ShaderStages::FRAGMENT),
+        air_shadow,
+    );
+    entries.push(binding::uniform(
+        6,
+        wgpu::ShaderStages::FRAGMENT,
+        RECORD_BYTES,
+    ));
+    if maps {
+        let mut height = *entries
+            .iter()
+            .find(|entry| entry.binding == 3)
+            .expect("shadow layout includes its map array");
+        height.binding = 7;
+        entries.push(height);
+    }
+    entries
+}
+
 impl Programs {
-    pub(super) fn new(raster: &RasterInputs<'_>, maps: bool) -> Self {
+    pub(super) fn new(
+        raster: &RasterInputs<'_>,
+        maps: bool,
+        lights: binding::StageBindings,
+        limits: &wgpu::Limits,
+    ) -> Result<Self, SecondaryViewError> {
         let device = raster.device;
         let variant = raster.variant;
         let shadowed = variant.shadows == crate::render_config::SunShadows::Enabled;
-        let mut entries = super::forward::view_entries(
+        let entries = view_entries(
             raster.route.is_some(),
             raster.visibility.map_or(
                 crate::capabilities::culling::CullMode::Direct,
                 crate::visibility::VisibilityPrepared::mode,
             ),
-            maps.then_some(wgpu::ShaderStages::FRAGMENT),
+            maps,
             raster.air_shadow,
         );
-        entries.push(binding::uniform(
-            6,
-            wgpu::ShaderStages::FRAGMENT,
-            RECORD_BYTES,
-        ));
-        if maps {
-            let mut height = *entries
-                .iter()
-                .find(|entry| entry.binding == 3)
-                .expect("shadow layout includes its map array");
-            height.binding = 7;
-            entries.push(height);
+        let (opaque, resolve) = shader_inputs(
+            &entries,
+            lights,
+            variant.view_sheet,
+            raster.surfaces.is_some(),
+        );
+        admit_fragment(opaque, limits)?;
+        if let Some(inputs) = resolve {
+            admit_fragment(inputs, limits)?;
         }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(PASS),
@@ -252,14 +297,14 @@ impl Programs {
         let resolve = raster.surfaces.map(|lighting| {
             lighting.secondary_pipeline(device, [&layout, raster.light_layout], &source, shadowed)
         });
-        Self {
+        Ok(Self {
             layout,
             pipelines,
             resolve,
             shader_config: crate::render_config::SceneShaderConfig::for_draw(variant, true),
             fragment_entry: secondary_fragment(shadowed),
             source: source.into(),
-        }
+        })
     }
 }
 

@@ -287,18 +287,20 @@ fn mask_entry(slot: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-fn sample_entry(slot: u32) -> wgpu::BindGroupLayoutEntry {
-    binding::uniform(
-        slot,
-        wgpu::ShaderStages::VERTEX_FRAGMENT,
-        size_of::<Sample>() as u64,
-    )
+fn sample_entry(slot: u32, stages: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    binding::uniform(slot, stages, size_of::<Sample>() as u64)
 }
 
+// Only the coverage replay and the Sun cutout read the wind sample in
+// the fragment stage. A lit plant spends its one fragment uniform on time.
 fn material_layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
+    layout_with_wind(wgpu::ShaderStages::VERTEX)
+}
+
+fn layout_with_wind(wind: wgpu::ShaderStages) -> Vec<wgpu::BindGroupLayoutEntry> {
     let mut entries = Vec::from(binding::scene_material_entries());
     entries.extend([
-        sample_entry(6),
+        sample_entry(6, wind),
         mask_entry(7),
         binding::uniform(
             crate::material::CLOCK_BINDING,
@@ -430,7 +432,7 @@ impl Pipelines {
         let shadow_group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("foliage Sun caster wind and cutout"),
             entries: &[
-                sample_entry(0),
+                sample_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 mask_entry(1),
                 binding::texture(
                     2,

@@ -13,7 +13,7 @@ use crate::graph::{
     ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
 };
 use crate::pass_key::{PassKey, PipelineRole};
-use crate::render_config::SCENE_FORMAT;
+use crate::render_config::{DEPTH_FORMAT, MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT};
 use crate::runtime::FrameError;
 use crate::synthetic::{CaptureSource, after_opaque, scene_graph};
 use crate::{
@@ -78,58 +78,30 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
         .unwrap();
     accesses.extend_from_slice(&effect_resources.opaque_reads);
 
-    let [depth, scene, motion, reactive] = scene_graph::forward_attachments_for(
-        &options.effect_graph,
-        options.sampled_night || options.temporal_inputs || options.reconstruction_reader,
-        options.temporal_inputs || options.reconstruction_reader,
-        false,
-        &mut graph,
-        &mut accesses,
+    let attachments = scene_graph::observation::ForwardView {
         extent,
-        options.capture_source,
-        options.mode,
-    )
+        source: options.capture_source,
+        mode: options.mode,
+        sampled_depth: options.sampled_night
+            || options.temporal_inputs
+            || options.reconstruction_reader,
+        temporal_inputs: options.temporal_inputs || options.reconstruction_reader,
+        native: false,
+    }
+    .declare(&options.effect_graph, &mut graph, &mut accesses)
     .unwrap();
-
-    let identity_reads = if options.mode.has_identity() {
-        accesses
-            .iter()
-            .filter(|access| {
-                !matches!(
-                    access.kind,
-                    AccessKind::AttachmentClear
-                        | AccessKind::AttachmentLoad
-                        | AccessKind::DepthAttachmentRead
-                )
-            })
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let forward = graph.declare(
-        PassKey::Opaque,
-        PassBody {
-            scope: PassScope::View(1),
-            pipeline: Some(base_key),
+    let targets = attachments.targets();
+    let observed = attachments
+        .declare_opaque(
+            &mut graph,
+            &mut keys,
+            base_key,
+            &wgpu::Limits::default(),
             accesses,
-            external_side_effect: true,
-        },
-    );
-
-    let (identity, last_opaque, obs_copy) = scene_graph::wire_forward_observation(
-        &mut graph,
-        &mut keys,
-        base_key,
-        extent,
-        &wgpu::Limits::default(),
-        forward,
-        [&depth, &scene, &motion, &reactive],
-        identity_reads,
-        options.mode,
-    )
-    .unwrap();
+        )
+        .unwrap();
+    let forward = observed.forward();
+    let last_opaque = observed.last_opaque();
 
     // Production epilogue ordering: simulate -> forward (Opaque), last_opaque -> History.
     for &pass in &effect_resources.simulate {
@@ -166,10 +138,10 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
                 scope: PassScope::View(1),
                 pipeline: Some(stars_key),
                 accesses: vec![
-                    Access::new(depth.clone(), 0..1, AccessKind::SampledRead),
-                    Access::new(scene.clone(), 0..1, AccessKind::AttachmentLoad),
-                    Access::new(motion.clone(), 0..1, AccessKind::AttachmentLoad),
-                    Access::new(reactive.clone(), 0..1, AccessKind::AttachmentLoad),
+                    Access::new(targets.depth.clone(), 0..1, AccessKind::SampledRead),
+                    Access::new(targets.scene.clone(), 0..1, AccessKind::AttachmentLoad),
+                    Access::new(targets.motion.clone(), 0..1, AccessKind::AttachmentLoad),
+                    Access::new(targets.reactive.clone(), 0..1, AccessKind::AttachmentLoad),
                 ],
                 external_side_effect: false,
             },
@@ -185,7 +157,7 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
         base_key,
         &mut graph,
         &mut keys,
-        [&depth, &scene, &motion, &reactive],
+        targets,
         extent,
         &effect_resources,
         &[],
@@ -216,10 +188,10 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
                 scope: PassScope::View(1),
                 pipeline: Some(taau_key),
                 accesses: vec![
-                    Access::new(scene.clone(), 0..1, AccessKind::SampledRead),
-                    Access::new(depth.clone(), 0..1, AccessKind::SampledRead),
-                    Access::new(motion.clone(), 0..1, AccessKind::SampledRead),
-                    Access::new(reactive.clone(), 0..1, AccessKind::SampledRead),
+                    Access::new(targets.scene.clone(), 0..1, AccessKind::SampledRead),
+                    Access::new(targets.depth.clone(), 0..1, AccessKind::SampledRead),
+                    Access::new(targets.motion.clone(), 0..1, AccessKind::SampledRead),
+                    Access::new(targets.reactive.clone(), 0..1, AccessKind::SampledRead),
                     Access::new(taau_out.clone(), 0..1, AccessKind::StorageWrite),
                 ],
                 external_side_effect: false,
@@ -235,7 +207,7 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
 
     let display_colour = taau
         .as_ref()
-        .map_or_else(|| scene.clone(), |(out, _)| out.clone());
+        .map_or_else(|| targets.scene.clone(), |(out, _)| out.clone());
     let output = graph
         .resource(
             ResourceDescriptor::Texture {
@@ -258,14 +230,14 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
             pipeline: Some(display_key),
             accesses: vec![
                 Access::new(display_colour, 0..1, AccessKind::SampledRead),
-                Access::new(motion.clone(), 0..1, AccessKind::SampledRead),
+                Access::new(targets.motion.clone(), 0..1, AccessKind::SampledRead),
                 Access::new(output.clone(), 0..1, AccessKind::AttachmentClear),
             ],
             external_side_effect: true,
         },
     );
     late.order_consumers(&mut graph, [Some(display)]).unwrap();
-    if let Some(copy) = obs_copy {
+    if let Some(copy) = observed.copy_pass() {
         for consumer in [
             early_stars,
             late.first,
@@ -280,7 +252,7 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
     }
 
     let readback_src = match options.capture_source {
-        CaptureSource::SceneLinear => &scene,
+        CaptureSource::SceneLinear => &targets.scene,
         _ => &output,
     };
     let readback_dst = graph
@@ -302,13 +274,7 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
         external_side_effect: true,
     };
 
-    scene_graph::finalize_observation_day_producers(
-        &mut graph,
-        options.mode,
-        last_opaque,
-        [&depth, &scene, &motion, &reactive],
-    )
-    .unwrap();
+    observed.resolve_day(&mut graph).unwrap();
 
     let day_producer = match options.capture_source {
         CaptureSource::SceneLinear => Some(late.colour),
@@ -334,10 +300,10 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
                 scope: PassScope::View(1),
                 pipeline: Some(stars_key),
                 accesses: vec![
-                    Access::new(depth.clone(), 0..1, AccessKind::SampledRead),
-                    Access::new(scene.clone(), 0..1, AccessKind::AttachmentLoad),
-                    Access::new(motion.clone(), 0..1, AccessKind::AttachmentLoad),
-                    Access::new(reactive.clone(), 0..1, AccessKind::AttachmentLoad),
+                    Access::new(targets.depth.clone(), 0..1, AccessKind::SampledRead),
+                    Access::new(targets.scene.clone(), 0..1, AccessKind::AttachmentLoad),
+                    Access::new(targets.motion.clone(), 0..1, AccessKind::AttachmentLoad),
+                    Access::new(targets.reactive.clone(), 0..1, AccessKind::AttachmentLoad),
                 ],
                 external_side_effect: false,
             },
@@ -348,17 +314,16 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
         None
     };
 
-    scene_graph::finalize_observation_night_producers(
-        &mut graph,
-        options.mode,
-        last_opaque,
-        obs_copy,
-        late_stars,
-        [&depth, &scene, &motion, &reactive],
-        [Some(display), taau.as_ref().map(|(_, pass)| *pass)],
-    )
-    .unwrap();
+    observed
+        .resolve_night(
+            &mut graph,
+            late_stars,
+            [Some(display), taau.as_ref().map(|(_, pass)| *pass)],
+        )
+        .unwrap();
 
+    let identity = observed.into_identity();
+    let targets = attachments.into_targets();
     let night = late_stars.map(|stars| {
         for consumer in [Some(display), taau.as_ref().map(|(_, pass)| *pass)]
             .into_iter()
@@ -371,14 +336,27 @@ fn compile_cpu_scene_graph(options: &CpuSceneGraphOptions) -> SyntheticGraphFixt
             .unwrap()
     });
 
+    // Check the binding order against the allocated resources in every graph variant.
+    let formats = targets.reconstruction().map(|id| {
+        let ResourceDescriptor::Texture { format, .. } = day.resource_descriptor(id).unwrap()
+        else {
+            panic!("a reconstruction input must be a texture");
+        };
+        *format
+    });
+    assert_eq!(
+        formats,
+        [SCENE_FORMAT, DEPTH_FORMAT, MOTION_FORMAT, REACTIVE_FORMAT]
+    );
+
     SyntheticGraphFixture {
         day,
         day_readback,
         night,
-        depth,
-        scene,
-        motion,
-        reactive,
+        depth: targets.depth,
+        scene: targets.scene,
+        motion: targets.motion,
+        reactive: targets.reactive,
         identity,
     }
 }

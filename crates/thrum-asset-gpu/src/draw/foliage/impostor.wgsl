@@ -233,6 +233,14 @@ fn impostor_material(albedo: vec3<f32>, packed_colour: f32) -> MaterialRecord {
     return mat;
 }
 
+// Crown materials have no screen and use the same opaque white 1×1 default
+// for base colour, ORM and emissive. Only the two crown atlases carry data.
+fn shade_impostor(input: VertexOutput, receiver: ShadowReceiver, shadowed: bool,
+                  material: MaterialRecord, normal: vec3<f32>) -> vec4<f32> {
+    let white = vec4<f32>(1.0);
+    return shade_texels(input, receiver, true, shadowed, material, normal, white, white, white);
+}
+
 @fragment fn impostor_fragment(input: ImpostorVarying) -> OpaqueFragmentOutput {
     if plant_dissolved(input.position.xy, unpack2x16unorm(input.view_indices.w)) { discard; }
     let surf = impostor_evaluate(input);
@@ -240,7 +248,7 @@ fn impostor_material(albedo: vec3<f32>, packed_colour: f32) -> MaterialRecord {
     if surf.coverage < cutoff { discard; }
     let vout = impostor_vertex_output(input, surf);
     let receiver = unshadowed_receiver(vout);
-    let colour = shade_material(vout, receiver, true, false, impostor_material(surf.albedo, input.view_weights.w), surf.world_normal);
+    let colour = shade_impostor(vout, receiver, false, impostor_material(surf.albedo, input.view_weights.w), surf.world_normal);
     return opaque_fragment_output(vout, colour);
 }
 
@@ -251,6 +259,6 @@ fn impostor_material(albedo: vec3<f32>, packed_colour: f32) -> MaterialRecord {
     if surf.coverage < cutoff { discard; }
     let vout = impostor_vertex_output(input, surf);
     let receiver = forward_shadow_receiver(vout);
-    let colour = shade_material(vout, receiver, true, true, impostor_material(surf.albedo, input.view_weights.w), surf.world_normal);
+    let colour = shade_impostor(vout, receiver, true, impostor_material(surf.albedo, input.view_weights.w), surf.world_normal);
     return opaque_fragment_output(vout, colour);
 }

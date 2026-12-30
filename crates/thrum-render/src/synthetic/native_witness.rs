@@ -131,7 +131,7 @@ impl NativeProvider for Factory {
         inputs: NativeGraphInputs<'_>,
         extent: [u32; 2],
     ) -> Result<NativeGraph, RenderError> {
-        graph::append(graph, inputs.attachments[0], extent)
+        graph::append(graph, &inputs.attachments.scene, extent)
     }
 
     #[cfg_attr(

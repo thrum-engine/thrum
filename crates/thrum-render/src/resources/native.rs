@@ -35,7 +35,7 @@ pub(crate) struct NativeGraph {
 
 /// Scene inputs and the portable reconstruction pass, when it supplies a twin.
 pub(crate) struct NativeGraphInputs<'a> {
-    pub(crate) attachments: [&'a ResourceId; 4],
+    pub(crate) attachments: &'a crate::graph::ViewAttachments,
     pub(crate) exposure: &'a ResourceId,
     pub(crate) reconstruction_twin: Option<(ResourceId, PassBody)>,
 }

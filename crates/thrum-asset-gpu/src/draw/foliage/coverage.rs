@@ -10,7 +10,7 @@ use std::{
 
 use thrum_render::{binding, contribution::SceneSurface};
 
-use super::{ALPHA_CUTOFF, material_layout_entries, vertices};
+use super::{ALPHA_CUTOFF, layout_with_wind, vertices};
 use crate::{IDLE, MAPPED, MAPPING};
 
 const MAX_WIDTH: u32 = 1920;
@@ -38,7 +38,7 @@ impl Probe {
             return None;
         }
         let device = surface.device;
-        let mut layout_entries = material_layout_entries();
+        let mut layout_entries = layout_with_wind(wgpu::ShaderStages::VERTEX_FRAGMENT);
         layout_entries.push(binding::storage(11, wgpu::ShaderStages::FRAGMENT, false, 8));
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("foliage raster coverage"),
@@ -48,7 +48,9 @@ impl Probe {
             label: Some("foliage raster coverage"),
             bind_group_layouts: &[
                 Some(surface.view_layout),
-                Some(surface.light_layout),
+                // Coverage counts unlit alpha. Do not bind the scene's lights
+                // alongside the additional writable counters.
+                None,
                 Some(&layout),
             ],
             immediate_size: 0,

@@ -21,7 +21,7 @@ impl PreparedSynthetic {
             materials.record(
                 rows,
                 self.capabilities.device(),
-                &self.surface.material_layout,
+                &self.scene_material_layout,
             );
         }
         // A colour-only switch still resets history, but its instance table
@@ -114,11 +114,7 @@ impl PreparedSynthetic {
             .as_mut()
             .zip(previous.row_materials.as_ref())
         {
-            next.inherit(
-                old,
-                self.capabilities.device(),
-                &self.surface.material_layout,
-            );
+            next.inherit(old, self.capabilities.device(), &self.scene_material_layout);
         }
         if !self.mesh_arena.traced_alike(&previous.mesh_arena) {
             return Ok(false);

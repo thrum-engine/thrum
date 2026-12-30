@@ -428,7 +428,7 @@ fn metal_native_submission_failure_loss_native_recording_refused_and_extent_repl
         ) else {
             return;
         };
-        assert_native_recording_refused(&test_gpu).await;
+        Box::pin(assert_native_recording_refused(&test_gpu)).await;
         let (first, queue) = gpu(&test_gpu, 7).await;
         let mut host = host(
             &first,

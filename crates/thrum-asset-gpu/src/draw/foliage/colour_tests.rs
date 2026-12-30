@@ -297,12 +297,34 @@ fn foliage_colour_shaders_validate_and_multiply_after_the_material_read() {
         for (path, text) in [("mesh", forward), ("impostor", far)] {
             let module = naga::front::wgsl::parse_str(&text)
                 .unwrap_or_else(|error| panic!("{name} {path}: {}", error.emit_to_string(&text)));
-            naga::valid::Validator::new(
+            let info = naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),
                 naga::valid::Capabilities::all(),
             )
             .validate(&module)
             .unwrap_or_else(|error| panic!("{name} {path}: {}", error.emit_to_string(&text)));
+            for (index, entry) in module.entry_points.iter().enumerate() {
+                if entry.stage != naga::ShaderStage::Fragment {
+                    continue;
+                }
+                for (handle, global) in module.global_variables.iter() {
+                    let Some(slot) = &global.binding else {
+                        continue;
+                    };
+                    if slot.group != 2 || info.get_entry_point(index)[handle].is_empty() {
+                        continue;
+                    }
+                    if path == "mesh" {
+                        assert_ne!(slot.binding, 6, "wind read in {}", entry.name);
+                    } else if entry.name.starts_with("impostor_") {
+                        assert!(
+                            matches!(slot.binding, 0 | 6..=8),
+                            "{} used {slot:?}",
+                            entry.name
+                        );
+                    }
+                }
+            }
         }
     }
 }

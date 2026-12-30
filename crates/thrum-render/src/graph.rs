@@ -27,6 +27,21 @@ mod resource;
 pub(crate) use resource::validate_storage_textures;
 pub use resource::{Access, AccessKind, ResourceDescriptor, ResourceScope, TextureKind};
 
+/// The four outputs of an opaque view, named independently of shader binding order.
+pub(crate) struct ViewAttachments {
+    pub(crate) depth: ResourceId,
+    pub(crate) scene: ResourceId,
+    pub(crate) motion: ResourceId,
+    pub(crate) reactive: ResourceId,
+}
+
+impl ViewAttachments {
+    /// Portable and native reconstruction both bind colour first.
+    pub(crate) fn reconstruction(&self) -> [&ResourceId; 4] {
+        [&self.scene, &self.depth, &self.motion, &self.reactive]
+    }
+}
+
 /// Pass ownership is distinct from a quality/profile identifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PassScope {

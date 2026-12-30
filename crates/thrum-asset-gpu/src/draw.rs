@@ -1226,14 +1226,12 @@ impl Pipelines {
             });
             self.queue
                 .write_buffer(&material_buffer, 0, bytemuck::bytes_of(&record));
-            let material =
-                self.material_entries(&material_buffer, &self.defaults[1], &self.defaults[0], None);
             let bound_impostor = impostor_pipelines.bind(
                 self,
                 batch_cfg,
                 &set.leased[colour_lease].3.view,
                 &set.leased[data_lease].3.view,
-                &material,
+                &material_buffer,
                 &config.foliage_colours,
             );
             if let Some(bounds) = bound_impostor.caster_bounds() {

@@ -54,7 +54,7 @@ fn layout_and_shaders_match_table() {
         lamp_maps lamp_map_distances lamp_map_sampler bounce_history bounce_frame
         probe_volume probe_atlas probe_sampler
         reflection_frame reflection_image reflection_exposure";
-    let (layout, mapped) = super::light_layout_entries(
+    let (layout, mapped) = super::lighting::light_layout_entries(
         super::LightFeatures {
             atmosphere: true,
             overlay: true,
@@ -129,7 +129,7 @@ fn view_volume_with_all_providers_stays_within_webgpu_texture_limit() {
     };
     const WEBGPU_MAX_SAMPLED_TEXTURES: u32 = 16;
 
-    let (layout, mapped) = super::light_layout_entries(
+    let (layout, mapped) = super::lighting::light_layout_entries(
         super::LightFeatures {
             atmosphere: true,
             overlay: true,
@@ -220,13 +220,69 @@ fn view_volume_with_all_providers_stays_within_webgpu_texture_limit() {
     let admitted = 9 + 2 + 1 + 1 + 1 + 2;
     assert_eq!(admitted, WEBGPU_MAX_SAMPLED_TEXTURES);
     assert!(
-        super::admit_forward_textures(
+        super::lighting::admit_forward_textures(
             &limits,
             6,
             crate::binding::StageBindings::count([layout.as_slice()], wgpu::ShaderStages::FRAGMENT)
         )
         .is_ok()
     );
+}
+
+/// A slot index and a sampler count can each force a different concession.
+#[test]
+fn the_light_plan_owns_both_the_last_slot_and_the_last_sampler() {
+    use crate::{capabilities::LightReduction, shaders::CloudVariant};
+
+    let mut features = super::LightFeatures {
+        atmosphere: true,
+        overlay: false,
+        cloud: CloudVariant::Absent,
+        sun_path: false,
+        columns_only: false,
+        view_sheet: false,
+        wetness: false,
+        trace_lights: false,
+        ambient_enabled: false,
+        soft_sun: false,
+        lamp_shadows: None,
+        bounce: None,
+        probes: true,
+        reflections: false,
+    };
+    let mut limits = wgpu::Limits {
+        max_bindings_per_bind_group: crate::light_group::PROBE_SAMPLER + 1,
+        ..wgpu::Limits::default()
+    };
+    let fit = |limits: &wgpu::Limits, features| super::fit_lights(limits, false, false, features);
+    let whole = fit(&limits, features).expect("the last probe slot fits");
+    assert!(whole.features().probes);
+    assert_eq!(whole.into_reductions(), []);
+
+    limits.max_bindings_per_bind_group -= 1;
+    let fewer = fit(&limits, features).expect("the sky fits without probes");
+    assert!(
+        fewer
+            .primary()
+            .iter()
+            .all(|e| e.binding < limits.max_bindings_per_bind_group)
+    );
+    assert_eq!(fewer.into_reductions(), [LightReduction::Probes]);
+    limits.max_bindings_per_bind_group = 0;
+    assert!(fit(&limits, features).is_err());
+
+    // A column-only Sun path keeps the water depth without the caustic sampler.
+    features.probes = false;
+    features.sun_path = true;
+    limits = wgpu::Limits {
+        max_samplers_per_shader_stage: 3,
+        ..wgpu::Limits::default()
+    };
+    let columns = fit(&limits, features).expect("two sky samplers and one material sampler");
+    assert!(columns.features().columns_only);
+    assert_eq!(columns.into_reductions(), [LightReduction::Caustics]);
+    limits.max_samplers_per_shader_stage -= 1;
+    assert!(fit(&limits, features).is_err());
 }
 
 /// A page gives up images in order. A native device can retain all of them.
@@ -243,7 +299,7 @@ fn the_look_gives_way_where_a_device_reads_no_more_images() {
         ..wgpu::Limits::default()
     };
     let fitted = |limits: &wgpu::Limits, probes, (cloud, wetness, sun_path)| {
-        let mut features = super::LightFeatures {
+        let features = super::LightFeatures {
             atmosphere: true,
             overlay: true,
             cloud,
@@ -259,7 +315,9 @@ fn the_look_gives_way_where_a_device_reads_no_more_images() {
             probes,
             reflections: true,
         };
-        super::fit_lights(limits, true, true, &mut features).expect("a layout that fits");
+        let features = super::fit_lights(limits, true, true, features)
+            .expect("a layout that fits")
+            .features();
         (features.bounce.is_some(), features.reflections)
     };
     let (clouds, clear) = (CloudVariant::GpuGround, CloudVariant::Absent);
@@ -276,6 +334,67 @@ fn the_look_gives_way_where_a_device_reads_no_more_images() {
     let lake = (CloudVariant::Gpu, false, true);
     assert_eq!(fitted(&portable, true, lake), (false, false));
     assert_eq!(fitted(&roomy, true, lake), (true, true));
+}
+
+/// A cooked draw can spend four textures and one fragment uniform on the
+/// material. With a clipped sky and full Sun path it can need all of them.
+#[test]
+fn cooked_draws_fit_the_selected_sky_for_every_camera_layout() {
+    use crate::{
+        binding::{self, StageBindings},
+        shaders::CloudVariant,
+        synthetic::{CullMode, forward, secondary},
+    };
+    use wgpu::ShaderStages as Stages;
+    let limits = StageBindings::portable_limits();
+    let mut material = binding::scene_material_entries().to_vec();
+    material.push(binding::uniform(12, Stages::FRAGMENT, 16));
+    let mut peaks = [[0; 2]; 2];
+    for (maps, air) in [(false, false), (true, false), (true, true)] {
+        for probes in [false, true] {
+            for cloud in [CloudVariant::SampledGround, CloudVariant::GpuGround] {
+                let features = super::LightFeatures {
+                    atmosphere: true,
+                    overlay: true,
+                    cloud,
+                    sun_path: true,
+                    columns_only: false,
+                    view_sheet: false,
+                    wetness: false,
+                    trace_lights: false,
+                    ambient_enabled: false,
+                    soft_sun: false,
+                    lamp_shadows: Some(LampShadowMethod::Drawn),
+                    bounce: probes.then_some(false),
+                    probes,
+                    reflections: true,
+                };
+                let plan = super::fit_lights(&limits, maps, air, features).expect("a portable sky");
+                for mode in [CullMode::Direct, CullMode::Frustum, CullMode::Occlusion] {
+                    for meshes in [false, true] {
+                        let view = forward::view_entries(
+                            meshes,
+                            mode,
+                            maps.then_some(Stages::FRAGMENT),
+                            air,
+                        );
+                        let mirror = secondary::view_entries(meshes, mode, maps, air);
+                        for (peak, (camera, lamps)) in peaks.iter_mut().zip([
+                            (view.as_slice(), plan.primary()),
+                            (mirror.as_slice(), plan.secondary()),
+                        ]) {
+                            let groups = [camera, lamps, material.as_slice()];
+                            let counts = StageBindings::count(groups, Stages::FRAGMENT);
+                            assert!(StageBindings::portable(&groups), "{counts:?}");
+                            peak[0] = peak[0].max(counts.sampled_textures);
+                            peak[1] = peak[1].max(counts.uniform_buffers);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(peaks, [[16, 12], [16, 12]]);
 }
 
 #[test]
@@ -300,18 +419,11 @@ fn connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws() {
         ..portable
     };
     let mut surface = binding::scene_material_entries().to_vec();
-    // Two fragment uniforms on foliage, one on rigid cooked meshes.
+    // This look can still leave a second fragment uniform free.
     surface.push(binding::uniform(6, Stages::VERTEX_FRAGMENT, 16));
     surface.push(binding::uniform(8, Stages::FRAGMENT, 16));
     let view = forward::view_entries(false, CullMode::Direct, Some(Stages::FRAGMENT), true);
-    let mut mirror = view.clone();
-    mirror.push(binding::uniform(6, Stages::FRAGMENT, 16));
-    mirror.push(binding::texture(
-        7,
-        Stages::FRAGMENT,
-        wgpu::TextureSampleType::Depth,
-        wgpu::TextureViewDimension::D2Array,
-    ));
+    let mirror = crate::synthetic::secondary::view_entries(false, CullMode::Direct, true, true);
     for cloud in [
         CloudVariant::GpuGround,
         CloudVariant::SampledGround,
@@ -333,16 +445,16 @@ fn connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws() {
             probes: false,
             reflections: false,
         };
-        let (weather, light, cut) =
-            super::fit_lights(&portable, true, true, &mut { f }).expect("Portable");
+        let plan = super::fit_lights(&portable, true, true, f).expect("Portable");
+        let weather = plan.weather();
         assert!(weather.cloud.present() && !weather.cloud.ground());
         assert_eq!(weather.cloud.gpu(), cloud.gpu());
         assert!(matches!(weather.charts, ChartBindings::Storage));
         assert_eq!(
             weather.mapped,
-            StageBindings::count([&light[..cut]], Stages::FRAGMENT)
+            StageBindings::count([plan.secondary()], Stages::FRAGMENT)
         );
-        for (lights, camera) in [(light.as_slice(), &view), (&light[..cut], &mirror)] {
+        for (lights, camera) in [(plan.primary(), &view), (plan.secondary(), &mirror)] {
             let groups = [camera.as_slice(), lights, surface.as_slice()];
             let counts = StageBindings::count(groups, Stages::FRAGMENT);
             assert_eq!(counts.sampled_textures, 16);
@@ -350,8 +462,9 @@ fn connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws() {
             assert!(counts.uniform_buffers + counts.storage_buffers <= 20);
             assert!(StageBindings::fit_every_stage(&groups, &portable));
         }
-        let (native, _, _) = super::forward_layout(&roomy, true, true, f).expect("native");
-        assert_eq!(native.cloud.ground(), cloud.ground());
+        let native = super::fit_lights(&roomy, true, true, f).expect("native");
+        assert_eq!(native.weather().cloud.ground(), cloud.ground());
+        assert_eq!(native.into_reductions(), []);
         let mut scene = crate::features::programs::light_variants()[4];
         scene.cloud = weather.cloud;
         scene.charts = weather.charts;
@@ -396,20 +509,13 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
     use wgpu::ShaderStages as Stages;
     let page = wgpu::Limits::default();
     let view = forward::view_entries(false, CullMode::Direct, Some(Stages::FRAGMENT), true);
-    let mut mirror = view.clone();
-    mirror.push(binding::uniform(6, Stages::FRAGMENT, 16));
+    let mirror = crate::synthetic::secondary::view_entries(false, CullMode::Direct, true, true);
     let mut material = binding::scene_material_entries().to_vec();
-    material.push(binding::uniform(8, Stages::FRAGMENT, 16));
-    mirror.push(binding::texture(
-        7,
-        Stages::FRAGMENT,
-        wgpu::TextureSampleType::Depth,
-        wgpu::TextureViewDimension::D2Array,
-    ));
+    material.push(binding::uniform(12, Stages::FRAGMENT, 16));
     for case in 0..32 {
         let view_sheet = case & 16 != 0;
         let [probes, sun_path, wetness, ground] = [1, 2, 4, 8].map(|bit| case & bit != 0);
-        let mut features = super::LightFeatures {
+        let features = super::LightFeatures {
             atmosphere: true,
             overlay: true,
             cloud: if ground {
@@ -429,22 +535,12 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
             probes,
             reflections: true,
         };
-        let request = features;
-        let (weather, light, cut) =
-            super::fit_lights(&page, true, true, &mut features).expect("a page");
+        let plan = super::fit_lights(&page, true, true, features).expect("a page");
+        let features = plan.features();
+        let weather = plan.weather();
+        let light = plan.primary();
         if case == 31 {
             use crate::capabilities::LightReduction as Loss;
-            let lost = request.reductions(features);
-            assert_eq!(
-                lost,
-                [
-                    Loss::Bounce,
-                    Loss::Reflections,
-                    Loss::GroundBand,
-                    Loss::AmbientOcclusion,
-                    Loss::Caustics
-                ]
-            );
             assert!(
                 light
                     .iter()
@@ -457,9 +553,8 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
             );
             assert!(features.probes);
             let mut last = features;
-            assert!(last.give_way());
-            assert_eq!(request.reductions(last).last(), Some(&Loss::Probes));
-            assert!(!last.give_way());
+            assert_eq!(last.give_way(), Some(Loss::Probes));
+            assert_eq!(last.give_way(), None);
         }
         let mut material = material.clone();
         if view_sheet {
@@ -477,7 +572,7 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
                 "Ground precedes contact shading and follows reflections"
             );
         }
-        for (lights, camera) in [(light.as_slice(), &view), (&light[..cut], &mirror)] {
+        for (lights, camera) in [(plan.primary(), &view), (plan.secondary(), &mirror)] {
             let groups = [camera.as_slice(), lights, material.as_slice()];
             let counts = StageBindings::count(groups, Stages::FRAGMENT);
             assert!(counts.fits(&page), "{case}: {counts:?}");
@@ -511,6 +606,19 @@ fn a_page_has_room_for_its_ground_whatever_the_weather() {
                     assert_eq!(uniform, ty == wgpu::BufferBindingType::Uniform, "{name:?}");
                 }
             }
+        }
+        if case == 31 {
+            use crate::capabilities::LightReduction as Loss;
+            assert_eq!(
+                plan.into_reductions(),
+                [
+                    Loss::Bounce,
+                    Loss::Reflections,
+                    Loss::GroundBand,
+                    Loss::AmbientOcclusion,
+                    Loss::Caustics
+                ]
+            );
         }
     }
 }

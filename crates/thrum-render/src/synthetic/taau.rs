@@ -296,7 +296,7 @@ impl Taau {
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
-        inputs: [&ResourceId; 4],
+        inputs: &crate::graph::ViewAttachments,
         (exposure, previous_exposure): (&ResourceId, Option<&ResourceId>),
         extent: [u32; 2],
         plan: TaauPlan,
@@ -330,6 +330,7 @@ impl Taau {
             },
         )?;
         let mut accesses: Vec<_> = inputs
+            .reconstruction()
             .into_iter()
             .take(if self.reference { 1 } else { 4 })
             .map(|id| Access::new(id.clone(), 0..1, AccessKind::SampledRead))

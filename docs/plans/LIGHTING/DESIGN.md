@@ -323,7 +323,7 @@ shown. [C08](../../design/CONTRACTS.md#c08-light-materials-and-transport--v3-wit
 - **Count sampled textures.** WebGPU promises 16, and the standard look takes 15. Clouds and wet ground take one each and
   water's Sun path two, so a lake under clouds asks for too many. A page asks for as many as its browser offers
   (`DeviceProfile::Page`), 48 in Chrome on a Mac, and has room for them all. Where there are only 16 the mist's ground band gives way first, then the bounce,
-  then the reflections (`fit_lights` in `synthetic/preparation.rs`), and the probes only where that is not enough. The
+  then the reflections (`fit_lights` in `synthetic/preparation/lighting.rs`), and the probes only where that is not enough. The
   look says so.
 - **Off means absent.** An unselected feature adds no text, pass or resource, and draws the same bytes.
 - **Refuse history honestly.** A cut, a reset or a depth mismatch falls back to this frame's answer.

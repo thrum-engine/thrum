@@ -167,6 +167,7 @@ impl NativeProvider for Factory {
         let pass = graph.declare_native(PassKey::MetalFx, body);
         let bindings = inputs
             .attachments
+            .reconstruction()
             .into_iter()
             .chain([inputs.exposure])
             .cloned()

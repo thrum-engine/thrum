@@ -219,6 +219,16 @@ impl Fixture<'_> {
     /// One host looking through `view`, which can observe scene after scene without compiling
     /// the renderer's own pipelines again.
     pub(super) fn stage(&self, view: &SyntheticView, side: u32, light: FrameLighting) -> Stage<'_> {
+        self.stage_with(view, side, light, |_| {})
+    }
+
+    pub(super) fn stage_with(
+        &self,
+        view: &SyntheticView,
+        side: u32,
+        light: FrameLighting,
+        configure: impl FnOnce(&mut SyntheticScene),
+    ) -> Stage<'_> {
         let mut scene = SyntheticScene::grid(1).expect("scene");
         scene.view = *view;
         scene.sun_shadows = true;
@@ -229,6 +239,7 @@ impl Fixture<'_> {
             candela: [180.0, 22.0, 5.0],
             ..SyntheticPointLight::DARK
         });
+        configure(&mut scene);
         let light = Arc::new(Mutex::new(light));
         let host = pollster::block_on(RenderWorld::new(
             self.caps,

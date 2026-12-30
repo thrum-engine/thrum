@@ -139,7 +139,9 @@ fn instance_layout() -> [Option<wgpu::VertexBufferLayout<'static>>; 1] {
 }
 
 fn forward_layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
-    let mut entries = Vec::from(binding::scene_material_entries());
+    // Crowns carry their own atlas pair. The neutral material contributes
+    // just the record at binding zero, with no arrays or sampler.
+    let mut entries = vec![binding::scene_material_entries()[0]];
     entries.extend([
         binding::uniform(
             6,
@@ -373,7 +375,7 @@ impl ImpostorPipelines {
         batch: &CrownImpostorBatch,
         colour_view: &wgpu::TextureView,
         data_view: &wgpu::TextureView,
-        material: &[wgpu::BindGroupEntry<'_>; 6],
+        material: &wgpu::Buffer,
         colours: &PlantColours,
     ) -> BoundImpostorBatch {
         let device = &cooked.device;
@@ -382,8 +384,11 @@ impl ImpostorPipelines {
             size_of::<ImpostorTableGpu>() as u64,
             wgpu::BufferUsages::UNIFORM,
         );
-        let mut forward_entries = Vec::from(material.clone());
-        forward_entries.extend([
+        let forward_entries = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: material.as_entire_binding(),
+            },
             wgpu::BindGroupEntry {
                 binding: 6,
                 resource: table_buffer.as_entire_binding(),
@@ -396,7 +401,7 @@ impl ImpostorPipelines {
                 binding: 8,
                 resource: wgpu::BindingResource::TextureView(data_view),
             },
-        ]);
+        ];
         let forward = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("crown impostor"),
             layout: &self.forward_group,
@@ -1002,6 +1007,26 @@ fn build_table_gpu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foliage_materials_fit_the_forward_reservation() {
+        use binding::StageBindings;
+        let counts = [
+            super::super::material_layout_entries(),
+            forward_layout_entries(),
+        ]
+        .map(|group| StageBindings::count([group.as_slice()], wgpu::ShaderStages::FRAGMENT));
+        assert!(
+            counts.iter().all(|count| {
+                count.uniform_buffers <= 1
+                    && count.sampled_textures <= 4
+                    && count.storage_buffers <= 1
+                    && count.storage_textures == 0
+                    && count.samplers <= 1
+            }),
+            "mesh and impostor fragment layouts {counts:?}"
+        );
+    }
 
     #[test]
     fn impostor_uniform_layout_matches_wgsl() {

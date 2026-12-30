@@ -312,6 +312,8 @@ pub struct PreparedSynthetic {
     cluster_compute: Option<ClusterCompute>,
     light: [wgpu::BindGroup; 2],
     map_light_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
+    /// Only the scene's own surfaces may read the sheet of in-world cameras.
+    scene_material_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     materials: wgpu::BindGroup,
     laid: Option<laid::grains::Grains>,
     /// For a scene whose things may wear a game's own shaders.

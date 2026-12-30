@@ -67,7 +67,7 @@ impl SyntheticTargetInputs {
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
-        targets: [&ResourceId; 4],
+        targets: &crate::graph::ViewAttachments,
         extent: [u32; 2],
         resources: &EffectResources,
         uniforms: &[Access],
@@ -96,13 +96,18 @@ pub(super) fn append_after_opaque_passes(
     base_key: PipelineKey,
     graph: &mut FrameGraph,
     keys: &mut BTreeSet<PipelineKey>,
-    targets: [&ResourceId; 4],
+    targets: &crate::graph::ViewAttachments,
     extent: [u32; 2],
     resources: &EffectResources,
     uniforms: &[Access],
     (forward, colour): (usize, usize),
 ) -> Result<LateGraph, RenderError> {
-    let [depth, scene, motion, reactive] = targets;
+    let crate::graph::ViewAttachments {
+        depth,
+        scene,
+        motion,
+        reactive,
+    } = targets;
     let refracts = effect_graph.after_opaque.iter().any(|pass| pass.refraction);
     let mut first = None;
     let mut last = colour;

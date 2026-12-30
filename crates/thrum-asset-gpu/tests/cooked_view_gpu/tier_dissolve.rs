@@ -171,11 +171,106 @@ pub(super) fn prove(caps: &DeviceContext, device: &wgpu::Device, queue: &wgpu::Q
         device,
         queue,
     };
+    clipped_crowns_under_cloud(&fixture);
     complementary_pair(&fixture);
     coarse_sun_on_the_impostor(&fixture);
     terminal_root_sink(&fixture);
     terminal_motion(caps, device, queue);
     planting_colours(&fixture);
+}
+
+/// A clipped view with low cloud and a Sun path leaves four texture slots
+/// for the material. The forward draw with lamp shadows leaves one uniform.
+fn clipped_crowns_under_cloud(fixture: &Fixture<'_>) {
+    use thrum_render::{
+        atmosphere::{AtmosphereFrame, GroundBand, GroundBandMapping, SunOpticalDepth},
+        contribution::ViewClipPlane,
+        sun_path::SunPathProvider,
+        synthetic::CullMode,
+    };
+    const RECEIVER: &str = "
+fn sun_path(point: vec3<f32>, toward_sun: vec3<f32>) -> SunPathSample {
+    let uv = point.xz * sun_path_mapping.window.w + vec2<f32>(0.5);
+    let column = textureLoad(sun_path_columns, vec2<i32>(0), 0);
+    let field = textureSampleLevel(sun_path_field, sun_path_sampler, uv, 0, 0.0);
+    return SunPathSample(point, 0.75 + field.x, point.y <= column.x);
+}";
+    let view = camera([0.0, 1.5, 4.2], [0.0, 0.95, 0.0]);
+    let light = FrameLighting::Atmosphere(
+        AtmosphereFrame::new([0., 1., 0.], 4000., [1.; 3], 40., 1).expect("daylight"),
+    );
+    let mut stage = fixture.stage_with(&view, SIDE, light, |scene| {
+        scene.camera_culling = CullMode::Occlusion;
+        scene.sky_overlay = true;
+        scene.lamp_shadows = true;
+        scene.reflections = thrum_render::capabilities::ReflectionsRequest::Screen;
+        scene.sun_path = Some(SunPathProvider::new(RECEIVER, 4, 2));
+        let region = [-100., -100., 100., 100.];
+        let band = GroundBand::new(
+            [2; 3],
+            GroundBandMapping {
+                region,
+                top_m: 80.,
+                border_m: 5.,
+                padding: [0.; 2],
+            },
+            &[[0.4, 0., 1.]; 8],
+        )
+        .expect("ground fog");
+        scene.sun_optical_depth = Some(
+            SunOpticalDepth::new([2; 2], &[0.4; 4], 1500., region, 0.1, 1)
+                .expect("overhead clouds")
+                .with_ground_band(band),
+        );
+    });
+    let mut draw = |clip, air| {
+        let mirror = SecondaryViewRequest::new(
+            &view,
+            [MIRROR; 2],
+            Some(ViewClipPlane::new(clip).expect("clip plane")),
+            air,
+        )
+        .expect("mirror request")
+        .with_shadows(2, 64.0)
+        .expect("mirror shadows");
+        let trees = MeshPlacement::new("meshes/rock", "textures/white").foliage(FoliageBatch {
+            instances: neighbours(0),
+            ..plants(true)
+        });
+        let frame = stage.observe(
+            Witness::View(Box::new(mirror)),
+            Scene {
+                placements: vec![trees],
+                configure: &|config| {
+                    config.observe_foliage_coverage();
+                    config.crown_impostors.push(CrownImpostorBatch {
+                        instances: neighbours(3),
+                        max_proj_px: 200.0,
+                        ..crown_impostor(false, (0.0, 0.0))
+                    });
+                },
+                light,
+                settle: 2,
+            },
+        );
+        assert!(frame.coverage.expect("coverage").covered_pixels > 0);
+        assert!(frame.foliage.expect("trees").impostor_instances > 0);
+        // The clipped billboard must leave both colour and depth empty.
+        assert!(
+            frame
+                .pixels
+                .iter()
+                .all(|pixel| (pixel[3] > 0.) == (pixel[4] > 0.))
+        );
+        frame.pixels.iter().filter(|pixel| pixel[4] > 0.).count()
+    };
+    let empty = draw([0., 1., 0., -10.], ViewAir::Plane);
+    let both = draw([0., 1., 0., 10.], ViewAir::Plane);
+    let right = draw([1., 0., 0., 0.], ViewAir::Camera);
+    let left = draw([-1., 0., 0., 0.], ViewAir::Camera);
+    assert!(right > 0 && left > 0);
+    assert_eq!(both, right + left);
+    assert_eq!(empty, 0);
 }
 
 /// How each quarter of the WP13 view draws its two neighbours: left and right below, then above.
