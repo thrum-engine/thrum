@@ -21,12 +21,11 @@ mod tests;
 use super::definition::progress::Owner;
 #[cfg(feature = "multiplayer")]
 pub(super) use super::definition::progress::profiles;
-pub(super) use super::definition::{
-    capture::{Capture, check_captures},
-    progress::{Persisted, check_progress},
-};
+pub(super) use super::definition::progress::{Persisted, check_progress};
+mod capture;
 use crate::definition::restore::SaveRequest;
 use crate::run::assembly::PIECE_BYTES;
+pub(super) use capture::{Capture, Captured, check_captures};
 #[derive(Default)]
 pub(super) struct Setup {
     pub(super) backend: Backend,
@@ -675,7 +674,7 @@ impl SaveCoordinator {
     pub(super) fn stage(
         &mut self,
         actions: &mut Vec<crate::input::frame::session::Sample>,
-        program: &crate::scene::Program,
+        program: &crate::execution::program::Program,
     ) {
         use crate::input::frame::session::Sample;
         let Some(restore) = self.restore.as_mut() else {

@@ -1,18 +1,18 @@
 //! Coordinate the viewer's local controls with shared edits at admission.
 use serde_json::Value as Json;
 
-use crate::game::{TestGame, TestScreen};
 use crate::{
     Result,
     runtime::ValueRef,
     save::file::KeptFile,
     settings::{self, Chosen, Owner, Panel, SettingValue},
 };
+use crate::{TestGame, TestScreen};
 
 #[cfg(test)]
 mod tests;
 
-impl crate::game::Game {
+impl crate::Game {
     /// Have the world begin with the options its player keeps in this file. What cannot be read is
     /// reported once the game has the file, in [`TestGame::use_settings`].
     pub(crate) fn begin_with(&mut self, file: &KeptFile) {

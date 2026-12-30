@@ -29,6 +29,7 @@ mod quick;
 mod script_suites;
 mod selection;
 mod shader_cache;
+mod shape_syntax;
 mod slow_tests;
 
 pub(crate) type TaskResult = Result<(), Box<dyn Error>>;
@@ -531,6 +532,7 @@ fn dispatch() -> Result<u8, Box<dyn Error>> {
     }
     match args.first().map_or("help", String::as_str) {
         "help" | "--help" | "-h" => println!("{}", help::text(args.get(1).map(String::as_str))?),
+        "shape-syntax" => shape_syntax::run()?,
         "check-docs" => {
             python(&["scripts/repo_check.py"])?;
             // The website shows how far Thrum is from README.md and what comes next from the roadmap.

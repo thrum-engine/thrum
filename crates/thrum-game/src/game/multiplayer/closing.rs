@@ -103,26 +103,26 @@ impl Word {
 }
 
 const FULL: &str = "The match is full. Try again when a seat is free.";
-pub(super) const OVER: &str = "This match has ended. Host a new one, or join another.";
-pub(super) const HOST_ENDED: &str = "The host ended the match.";
-pub(super) const REPLACED: &str =
+pub(in crate::game) const OVER: &str = "This match has ended. Host a new one, or join another.";
+pub(in crate::game) const HOST_ENDED: &str = "The host ended the match.";
+pub(in crate::game) const REPLACED: &str =
     "You joined this match again from somewhere else, so it closed here.";
 #[cfg(any(thrum_play, test))]
-pub(super) const NOT_A_TICKET: &str =
+pub(in crate::game) const NOT_A_TICKET: &str =
     "That is not a whole join ticket. Copy it again from the host's lobby.";
 #[cfg(any(thrum_play, test))]
-pub(super) const NO_NETWORK: &str =
+pub(in crate::game) const NO_NETWORK: &str =
     "This machine could not open a network connection. Check its network, then try again.";
 #[cfg(any(target_os = "macos", test))]
-pub(super) const NO_SOCKET: &str =
+pub(in crate::game) const NO_SOCKET: &str =
     "This machine could not open the match to the network. Check its network, then host again.";
 /// A lost player's screen while it asks for its seat again.
-pub(super) const RETURNING: &str = "The connection was lost. Returning to the match";
+pub(in crate::game) const RETURNING: &str = "The connection was lost. Returning to the match";
 /// What it says instead once more than one of those questions went unanswered.
-pub(super) const UNANSWERED: &str =
+pub(in crate::game) const UNANSWERED: &str =
     "The host does not answer. It may have ended the match. Still trying to return to it";
 
-pub(super) const fn refused(reason: Refusal) -> &'static str {
+pub(in crate::game) const fn refused(reason: Refusal) -> &'static str {
     match reason {
         Refusal::Full => FULL,
         Refusal::Ended => OVER,
@@ -131,7 +131,7 @@ pub(super) const fn refused(reason: Refusal) -> &'static str {
     }
 }
 
-pub(super) const fn ended(reason: EndReason) -> &'static str {
+pub(in crate::game) const fn ended(reason: EndReason) -> &'static str {
     match reason {
         EndReason::Stopped => HOST_ENDED,
         EndReason::AuthorityStep => {
@@ -141,7 +141,7 @@ pub(super) const fn ended(reason: EndReason) -> &'static str {
 }
 
 /// `seated` is whether the player had been given a seat.
-pub(super) const fn closed(reason: &LinkClose, seated: bool) -> &'static str {
+pub(in crate::game) const fn closed(reason: &LinkClose, seated: bool) -> &'static str {
     const LOST: &str =
         "The connection to the match was lost. Check your network, then join it again.";
     const UNCLEAR: &str = "The host and this machine could not understand each other. Update both games, then join again.";
@@ -187,7 +187,7 @@ pub(super) const fn closed(reason: &LinkClose, seated: bool) -> &'static str {
 /// Keep the protocol disposition until the lobby has chosen its action.
 /// Localized text is an output and never determines whether to offer Retry.
 #[derive(Clone, Debug)]
-pub(super) enum CloseReason {
+pub(in crate::game) enum CloseReason {
     Transport(LinkClose, bool),
     Refused(Refusal),
     Ended(EndReason),
@@ -201,7 +201,7 @@ pub(super) enum CloseReason {
 }
 
 impl CloseReason {
-    pub(super) fn message(&self) -> &str {
+    pub(in crate::game) fn message(&self) -> &str {
         match self {
             Self::Transport(why, seated) => closed(why, *seated),
             Self::Refused(why) => refused(*why),
@@ -216,7 +216,7 @@ impl CloseReason {
         }
     }
 
-    pub(super) fn retry_helps(&self) -> bool {
+    pub(in crate::game) fn retry_helps(&self) -> bool {
         match self {
             Self::Refused(reason) => matches!(reason, Refusal::Full),
             Self::Transport(LinkClose::Peer(code), _) => {

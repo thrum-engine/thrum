@@ -45,7 +45,10 @@ pub(crate) use crate::input::orders::{PauseAsk, PauseRequest};
 pub(crate) use crate::ids::LiveDirectory;
 
 impl Candidate {
-    pub(crate) fn for_program(program: &crate::scene::Program, capacity: usize) -> Self {
+    pub(crate) fn for_program(
+        program: &crate::execution::program::Program,
+        capacity: usize,
+    ) -> Self {
         let staging = if program.prefabs.is_empty() {
             crate::prefab::staging::Staging::default()
         } else {
@@ -74,7 +77,7 @@ pub(crate) enum Operation {
     Tick,
     Start(usize, ValueRef),
     Transition(Transition),
-    Manual(crate::rule::Invocation<()>),
+    Manual(crate::execution::Invocation<()>),
     #[cfg(feature = "dev")]
     Edit(WorldEdit),
     /// Build the level that entering the running scene makes, and refuse the rest: the world stays
@@ -90,7 +93,7 @@ pub(crate) struct Authority {
     pub(crate) profile: Option<crate::dev::Profile>,
     pub(crate) state: AuthorityState,
     pub(crate) operation: Operation,
-    pub(crate) program: Arc<crate::scene::Program>,
+    pub(crate) program: Arc<crate::execution::program::Program>,
     pub(crate) bound: crate::run::bindings::WorldBindings,
     pub(crate) inputs: TickInputs,
 }

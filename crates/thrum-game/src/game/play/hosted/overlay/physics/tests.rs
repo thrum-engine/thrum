@@ -1,7 +1,7 @@
 use thrum_nav_overlay::OverlayMark;
 
 use super::*;
-use crate::{prelude::*, scene::Scene};
+use crate::{Scene, prelude::*};
 
 const YARD: Layer = Layer::new("yard");
 

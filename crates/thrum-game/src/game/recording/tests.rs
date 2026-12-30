@@ -292,3 +292,46 @@ mod model_command {
         Ok(())
     }
 }
+
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+#[test]
+fn the_recovery_file_belongs_to_the_admitted_session() -> crate::Result {
+    let a = thrum_test_support::Scratch::new("recover-a");
+    let b = thrum_test_support::Scratch::new("recover-b");
+    let file = a.join("run.thrum-rec");
+    let mut one = laps::game().test()?;
+    one.session.record_mut().keep_in(Some(a.path().to_owned()));
+    one.retain_inputs()?;
+    one.step_ticks(2)?;
+    let admitted = std::fs::read(&file).expect("a committed prefix");
+
+    // A replacement may prepare its own history and then fail to install.
+    let mut candidate = laps::game().test()?;
+    candidate.retain_inputs()?;
+    assert_eq!(
+        std::fs::read(&file).expect("same run").len(),
+        admitted.len()
+    );
+    assert_eq!(std::fs::read(&file).expect("same run"), admitted);
+    let mut two = laps::game().test()?;
+    two.session.record_mut().keep_in(Some(b.path().to_owned()));
+    two.retain_inputs()?;
+    two.step()?;
+    one.step()?;
+    assert_eq!(
+        crate::Recording::read(b.join("run.thrum-rec"))?
+            .0
+            .ticks
+            .len(),
+        1
+    );
+    assert_eq!(crate::Recording::read(&file)?.0.ticks.len(), 3);
+    let _ended = one.finish_recording_at_reload();
+    candidate
+        .session
+        .record_mut()
+        .take_recovery(one.session.record_mut());
+    candidate.step_ticks(2)?;
+    assert_eq!(crate::Recording::read(file)?.0.ticks.len(), 2);
+    Ok(())
+}

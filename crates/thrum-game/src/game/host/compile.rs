@@ -7,25 +7,31 @@ use crate::game::definition::MatchPlan;
 use crate::game::dev_string;
 #[cfg(not(thrum_flat))]
 use crate::game::screen::recipe::Art;
-use crate::game::{
-    GameDefinition,
-    definition::{Build, ViewPlan, WorldPlan},
-    screen::recipe::{Finish, FrameSchedule, SceneView},
+use {
+    crate::game::definition::{Build, ViewPlan, WorldPlan},
+    crate::game::host::handle::GameDefinition,
+    crate::game::screen::recipe::{Finish, FrameSchedule, SceneView},
 };
 mod program;
-use crate::game::{Description, Game, Launch, RulesModule, save};
 #[cfg(feature = "multiplayer")]
 use crate::game::{Multiplayer, multiplayer};
 use crate::{
     Error, Result,
+    execution::program::Program,
     frame::{FrameTable, ViewerScreen},
+    game::host::scene::definition::Definition,
     prefab::Catalog,
     rule::access::Column,
     runtime::ValueRef,
-    scene::{Definition, Names, Program},
+    scene::Names,
     settings::For,
 };
 use std::{any::TypeId, sync::Arc};
+use {
+    crate::game::host::description::{Description, Launch},
+    crate::game::save,
+    crate::{Game, RulesModule},
+};
 
 impl Game {
     #[expect(
@@ -47,7 +53,7 @@ impl Game {
             .description
             .multiplayer
             .as_ref()
-            .map(|_| multiplayer::identity::describe(&self))
+            .map(|_| super::matches::identity::describe(&self))
             .transpose()?;
         let Description {
             labels,
@@ -111,29 +117,29 @@ impl Game {
         let scenes = scenes.into_iter().collect::<Result<Vec<_>>>()?;
         settings.into_iter().collect::<Result<()>>()?;
         for (_, scene) in &scenes {
-            scene.tiles.validate()?;
-            if scene.camera.is_some_and(crate::Camera2d::follows_level) && !scene.has_level() {
+            scene.plan.tiles.validate()?;
+            if scene.camera.is_some_and(crate::Camera2d::follows_level) && !scene.plan.has_level() {
                 return Err(Error::refused(
                     "T0214",
-                    scene.label,
+                    scene.plan.label,
                     "the camera says .inside_level() and the scene has no level",
                     "Give the scene a level with scene.tiles(..), or name the camera's rectangle with .inside(rect).",
                 ));
             }
         }
-        crate::scene::check::kind::scenes(&scenes, look.is_some())?;
-        crate::scene::check::unread::accepted(&scenes)?;
+        crate::game::host::scene::check::kind::scenes(&scenes, look.is_some())?;
+        crate::game::host::scene::check::unread::accepted(&scenes)?;
         save::check_progress(
             &persisted,
             resources
                 .iter()
-                .chain(scenes.iter().flat_map(|(_, scene)| &scene.resources)),
+                .chain(scenes.iter().flat_map(|(_, scene)| &scene.plan.resources)),
         )?;
         let characters = scenes
             .iter()
-            .try_for_each(|(_, scene)| crate::scene::check::kind::characters(scene));
+            .try_for_each(|(_, scene)| crate::game::host::scene::check::kind::characters(scene));
         #[cfg(not(thrum_flat))]
-        let files = || scenes.iter().flat_map(|(_, scene)| &scene.files);
+        let files = || scenes.iter().flat_map(|(_, scene)| &scene.plan.files);
         #[cfg(not(thrum_flat))]
         let shaped = |prefab: u128| files().any(|file| file.shapes(prefab));
         #[cfg(thrum_flat)]
@@ -149,7 +155,7 @@ impl Game {
         let initial_values = std::iter::once(value.as_ref()).chain(
             resources
                 .iter()
-                .chain(scenes.iter().flat_map(|(_, scene)| &scene.resources))
+                .chain(scenes.iter().flat_map(|(_, scene)| &scene.plan.resources))
                 .chain(scenes.iter().flat_map(|(scene, _)| &scene.phase_values))
                 .map(Arc::as_ref),
         );
@@ -175,7 +181,11 @@ impl Game {
                 initial_values,
                 &prefabs,
                 library_set,
-                |glyph| scenes.iter().any(|(_, scene)| scene.tiles.names(glyph)),
+                |glyph| {
+                    scenes
+                        .iter()
+                        .any(|(_, scene)| scene.plan.tiles.names(glyph))
+                },
             )
         };
         let content = compile_content()?;
@@ -235,7 +245,7 @@ impl Game {
                 lines: scene.lines,
                 #[cfg(feature = "dev")]
                 setters: scene.setters(),
-                ground: scene.ground.clone(),
+                ground: scene.plan.ground.clone(),
                 acoustics: scene.acoustics.clone().unwrap_or_default(),
                 lens: scene.lens,
                 finish: Finish {
@@ -249,18 +259,18 @@ impl Game {
                 background: scene.background.unwrap_or(crate::Color::NIGHT),
                 context: scene.context.unwrap_or_default(),
                 lighting: scene.lighting,
-                players: scene.players,
+                players: scene.plan.players,
                 split: scene.split.unwrap_or_else(crate::Split::shared),
                 max_particles: scene
                     .max_particles
                     .unwrap_or(crate::frame::particle::DEFAULT_MAX_PARTICLES),
                 has_max_particles: scene.max_particles.is_some(),
-                label: scene.label,
+                label: scene.plan.label,
                 models: scene.models.clone(),
                 leads: names
                     .iter()
                     .enumerate()
-                    .filter(|(_, known)| scene.accepts.contains_key(&known.id))
+                    .filter(|(_, known)| scene.plan.accepts.contains_key(&known.id))
                     .map(|(index, _)| index)
                     .collect(),
             })
@@ -285,7 +295,7 @@ impl Game {
                 }
             }
         }
-        let party = crate::scene::check::together::Party::of(&scenes, local_players)?;
+        let party = crate::game::host::scene::check::together::Party::of(&scenes, local_players)?;
         let mut frames: Vec<_> = scenes
             .iter_mut()
             .map(|scene| std::mem::take(&mut scene.frames))
@@ -355,7 +365,7 @@ impl Game {
             });
         let (mut program, mut registry, systems) = Program::compile(
             Names(names),
-            scenes,
+            scenes.into_iter().map(|scene| scene.plan),
             epoch,
             columns,
             &global,
@@ -372,7 +382,7 @@ impl Game {
         )?;
         characters?;
         for (scene, frames) in frames.iter().enumerate() {
-            crate::scene::check::frames(&program, scene, frames, &global)?;
+            crate::game::host::scene::check::frames(&program, scene, frames, &global)?;
         }
         #[cfg(feature = "multiplayer")]
         let match_seats = multiplayer.as_ref().map(Multiplayer::seat_limit);

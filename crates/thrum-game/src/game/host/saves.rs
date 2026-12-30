@@ -1,19 +1,19 @@
 //! Connect authored capture callbacks and the screen to the run's save coordinator.
-use crate::{
-    Error, Loaded, PerPlayer, Player, Resource, Result, SaveStatus, SaveType, SceneType, Slot,
-    definition::restore::SaveRequest,
-    game::{
-        Game, NewGame, TestGame, TestSetup,
-        definition::{capture::Captured, progress::Owner},
-        save::{Capture, Persisted, Target},
-    },
-    names::type_name,
-    rule::{Invocation, ReadFunction},
-    save::SlotBytes,
-};
 use std::{
     any::{Any, TypeId},
     sync::Arc,
+};
+use {
+    crate::definition::restore::SaveRequest,
+    crate::execution::{Invocation, ReadFunction},
+    crate::game::definition::progress::Owner,
+    crate::game::save::{Capture, Captured, Persisted, Target},
+    crate::names::type_name,
+    crate::save::SlotBytes,
+    crate::{
+        Error, Game, Loaded, NewGame, PerPlayer, Player, Resource, Result, SaveStatus, SaveType,
+        SceneType, Slot, TestGame, TestSetup,
+    },
 };
 macro_rules! progress {
     ($game:ty, $description:tt) => {

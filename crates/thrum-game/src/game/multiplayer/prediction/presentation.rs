@@ -9,7 +9,7 @@ pub(super) struct Motion<'a, T> {
     pub(super) to: &'a T,
 }
 
-pub(in crate::game::multiplayer) struct Character<'a> {
+pub(in crate::game) struct Character<'a> {
     pub(super) entity: Entity,
     pub(super) scene_entry: u64,
     pub(super) tick: u64,
@@ -101,11 +101,7 @@ pub(crate) struct Run {
 }
 
 impl Presentation {
-    pub(in crate::game::multiplayer) fn update(
-        &mut self,
-        view: Option<Character<'_>>,
-        corrected: bool,
-    ) {
+    pub(in crate::game) fn update(&mut self, view: Option<Character<'_>>, corrected: bool) {
         let Some(view) = view else {
             *self = Self {
                 whole: std::mem::take(&mut self.whole),
@@ -137,7 +133,7 @@ impl Presentation {
     }
 
     /// All of the world is played ahead from this tick on.
-    pub(in crate::game::multiplayer) fn play_whole(&mut self, tick: u64, rate: u32) {
+    pub(in crate::game) fn play_whole(&mut self, tick: u64, rate: u32) {
         self.update(None, false);
         self.whole.start(tick, rate);
     }

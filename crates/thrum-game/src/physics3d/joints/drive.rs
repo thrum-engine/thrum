@@ -39,7 +39,7 @@ pub struct Joints<'t> {
     pub(in super::super) bodied:
         Query<'t, (Entity, &'t mut Ragdoll, Option<&'t crate::Model>), crate::With<Body3d>>,
     broken: Emit<'t, Broke3d>,
-    pub(in super::super) workers: crate::rule::workers::Workers,
+    pub(in super::super) workers: crate::execution::workers::Workers,
 }
 
 /// What the step keeps of the joints between calls: work, and nothing a later tick depends on.

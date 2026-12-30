@@ -132,7 +132,7 @@ pub(super) fn launch(game: Game) -> Result {
             let match_join = canvas
                 .get_attribute("data-join")
                 .map(|ticket| {
-                    use super::super::multiplayer::live::MatchTicket;
+                    use super::super::host::matches::live::MatchTicket;
                     game.require_multiplayer()?;
                     MatchTicket::read(&ticket)
                 })
@@ -229,7 +229,7 @@ pub(super) fn launch(game: Game) -> Result {
                 reload_warning.or_else(|| game.session.services().restart_warning.clone());
             #[cfg(feature = "multiplayer")]
             let mut hosted = if let Some(ticket) = match_join {
-                use super::super::multiplayer::live::RunningGame;
+                use super::super::host::matches::live::RunningGame;
                 let identity = game.match_identity().map_err(js)?;
                 let running = RunningGame::join(game, identity, &ticket).map_err(js)?;
                 LiveHost::with_game(running, assets, source).map_err(js)?

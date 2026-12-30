@@ -406,14 +406,24 @@ impl EntryCounts {
     }
 
     pub(crate) fn restore(self, state: &mut AuthorityState) {
+        let Self {
+            entity,
+            piece,
+            scene,
+            stays,
+            #[cfg(not(thrum_flat))]
+            piece3d,
+            #[cfg(thrum_flat)]
+                piece3d: _,
+        } = self;
         state.entry_counts = Some(self);
         // Installation advances the count for the entry that is being rebuilt.
-        state.stage.scene_entry = self.scene.saturating_sub(1);
-        state.next_entity = self.entity;
-        Arc::make_mut(&mut state.environment.level).restore_identity_count(self.piece);
+        state.stage.scene_entry = scene.saturating_sub(1);
+        state.next_entity = entity;
+        Arc::make_mut(&mut state.environment.level).restore_identity_count(piece);
         #[cfg(not(thrum_flat))]
-        Arc::make_mut(&mut state.environment.level3d.recipe).restore_identity_count(self.piece3d);
-        state.players.roster = crate::player::Roster::restarting(self.stays);
+        Arc::make_mut(&mut state.environment.level3d.recipe).restore_identity_count(piece3d);
+        state.players.roster = crate::player::Roster::restarting(stays);
     }
 }
 impl EntryCounts {

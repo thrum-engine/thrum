@@ -339,6 +339,25 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(repo_check.check_script_imports(Path(folder), [user]),
                              ["scripts/user.py:4: imports gone, which does not exist"])
 
+    def test_contributor_examples_survive_only_while_their_sources_exist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = root / ".agents/skills/thrum-engineering"
+            refs = skill / "references"
+            refs.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("---\nname: thrum-engineering\ndescription: Help contributors\n---\n")
+            page = refs / "patterns.md"
+            source = root / "crates/render/src/view.rs"
+            source.parent.mkdir(parents=True)
+            source.touch()
+            (root / "history.md").write_text("FrameHost")
+            page.write_text("Copy from `crates/render/src/view.rs`.\n```rust\nlet a: RenderView;\n```\n")
+            self.assertEqual(repo_check.check_skills(root), [])
+            source.unlink()
+            self.assertIn("missing example source crates/render/src/view.rs", " ".join(repo_check.check_skills(root)))
+            page.write_text("```rust\nlet a: FrameHost;\n```\n")
+            self.assertIn("patterns.md:2: example uses retired engine type FrameHost", " ".join(repo_check.check_skills(root)))
+
     def test_rust_layout_rejects_test_items_in_production_and_bare_ignore(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -490,7 +509,10 @@ class RepositoryChecks(unittest.TestCase):
                         self.assertNotIn("--edges", flags)
                     else:
                         self.assertIn("--no-default-features", flags)
-                        self.assertIn("normal", flags)
+                        if name in {"headless-tests", "multiplayer-tests"}:
+                            self.assertNotIn("--edges", flags)
+                        else:
+                            self.assertIn("normal", flags)
                         web = name in {"flat-shell", "flat"}
                         self.assertIn("wasm32-unknown-unknown" if web else "all", flags)
                         if features:
@@ -506,6 +528,29 @@ class RepositoryChecks(unittest.TestCase):
             if "wgpu" not in full:
                 for offender in ("wgpu", "wgpu-hal", "winit", "cpal", "thrum-audio", "thrum-render"):
                     self.assertIn(f"device dependency {offender}", check(full | {offender}))
+
+    def test_headless_tests_reject_a_device_pulled_only_by_a_dev_dependency(self):
+        profiles = {row[0]: row for row in repo_check.FEATURE_TREES}
+        for name, features in (("headless", ""), ("multiplayer", "multiplayer")):
+            runtime, tests = profiles[name], profiles[f"{name}-tests"]
+            self.assertEqual(tests[1:3], ("thrum-game", features))
+            self.assertEqual(tests[3], runtime[3] | {"thrum-named", "thrum-test-support", "thrum-transport"})
+
+            def resolve(command, **_kwargs):
+                self.assertIn("--no-default-features", command)
+                self.assertEqual(command[command.index("--target") + 1], "all")
+                if features:
+                    self.assertEqual(command[command.index("--features") + 1], features)
+                else:
+                    self.assertNotIn("--features", command)
+                # A headless game links no devices. A test helper can still enable
+                # wgpu/noop through its own features in the same resolution.
+                tree = runtime[3] if "--edges" in command else tests[3] | {"wgpu"}
+                output = "\n".join(f"{p} v0.1.0" for p in tree)
+                return subprocess.CompletedProcess(command, 0, output, "")
+
+            errors = repo_check.check_feature_trees(".", "stable", [runtime, tests], read=resolve)
+            self.assertEqual(errors, [f"{name}-tests: device dependency wgpu"])
 
     def test_independent_web_profiles_are_present_and_disjoint(self):
         profiles = {label: (set(features.split(",")), set(packages))
@@ -711,6 +756,159 @@ class RepositoryChecks(unittest.TestCase):
             (tests / "soak.rs").write_text("#[test]\n#[ignore = \"measurement\"]\nfn timing() {}\n")
             self.assertIn("ignored test timing is in core it::soak",
                           "".join(check(root, metadata, "core it::soak release\n")))
+
+    def test_source_file_reachability_follows_the_changed_parent_and_cfg_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            package = root / "crates/engine"
+            src = package / "src"
+            (src / "rules").mkdir(parents=True)
+            (src / "platform").mkdir()
+            (src / "entry.rs").write_text('mod rules;\nmod platform;\ninclude!("constants.rs");\n')
+            (src / "constants.rs").write_text("const TWO: usize = 2;")
+            parent = src / "rules.rs"
+            parent.write_text("#[cfg(test)]\nmod tests;\n")
+            child = src / "rules/tests.rs"
+            child.write_text("#[test]\nfn a_rule_runs() {}")
+            (src / "platform.rs").write_text(
+                '#[cfg_attr(all(target_arch = "aarch64", target_feature = "neon"),\n'
+                '    path = "platform/neon.rs")]\n'
+                '#[cfg_attr(target_arch = "wasm32", path = "platform/web.rs")]\n'
+                '#[cfg_attr(not(any(target_arch = "aarch64", target_arch = "wasm32")), '
+                'path = "platform/other.rs")]\npub(crate) mod register;\n')
+            for name in ("neon", "web", "other"):
+                (src / "platform" / f"{name}.rs").write_text("")
+            metadata = {"workspace_members": ["engine"], "packages": [{
+                "id": "engine", "name": "engine", "manifest_path": str(package / "Cargo.toml"),
+                "targets": [{"src_path": str(src / "entry.rs"), "kind": ["lib"]}]}]}
+            check = repo_check.check_source_modules
+            self.assertEqual(check(root, metadata), [])
+            parent.write_text('// mod tests;\nconst SAMPLE: &str = "mod tests;";\n')
+            self.assertEqual(check(root, metadata, only=["crates/other/src/lib.rs"]), [])
+            for paths in (None, ["crates/engine/src/rules.rs"], ["crates/engine/Cargo.toml"]):
+                errors = check(root, metadata, only=paths)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("crates/engine/src/rules/tests.rs", errors[0])
+            parent.write_text('#[path = "rules/tests.rs"]\nmod contract;\n')
+            self.assertEqual(check(root, metadata), [])
+            (src / "rules/contract.rs").write_text("")
+            (src / "ignored.rs").write_text('r#"include!("ignored.rs");"#')
+            self.assertEqual(len(check(root, metadata)), 2)
+
+    def test_source_links_use_rustc_directories_and_ignore_strings_and_comments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            files = {
+                "entry.rs": 'mod /* comment */ r#type; #[path = r"other/side.rs"] mod alias; '
+                            'include!(r#"generated/constants.rs"#); '
+                            'const LENGTH: usize = include!("generated/length.rs"); '
+                            '#[path="nested"] mod wrapper { mod child; } '
+                            'const TEXT: &str = "mod phantom;"; // mod leftover;',
+                "type.rs": "mod child;", "type/child.rs": "",
+                "other/side.rs": "mod leaf;", "other/leaf.rs": "",
+                "generated/constants.rs": "mod leaf;", "generated/leaf.rs": "", "generated/length.rs": "7",
+                "nested/child.rs": "mod deep;", "nested/child/deep.rs": "",
+            }
+            for name, text in {**files, "phantom.rs": "", "leftover.rs": "", "other/side/leaf.rs": ""}.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            reached = repo_check.module_files(root / "entry.rs")
+            self.assertEqual(set(reached), {root / name for name in files})
+            selected = repo_check.module_files(root / "entry.rs", "alias")
+            self.assertEqual(set(selected), {root / "other/side.rs", root / "other/leaf.rs"})
+
+    def test_only_cargo_inputs_and_the_source_inventory_authorize_target_reuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "target").mkdir()
+            (root / "src").mkdir()
+            manifest = root / "Cargo.toml"
+            manifest.write_text("[package]")
+            entry = "src/lib.rs"
+            (root / entry).write_text("mod main;")
+            known = ["Cargo.toml", entry]
+            package = {"id": "p", "name": "p", "manifest_path": str(manifest),
+                       "targets": [{"src_path": str(root / entry), "kind": ["lib"]}]}
+            metadata = {"workspace_members": ["p"], "packages": [package]}
+            with patch.object(repo_check, "workspace_metadata", return_value=(metadata, None)) as cargo:
+                def check(expected):
+                    self.assertEqual(repo_check.source_targets(root, known), metadata)
+                    self.assertEqual(cargo.call_count, expected)
+
+                check(1)
+                (root / entry).write_text("mod game;")
+                check(1)
+                (root / "src/main.rs").write_text("fn main() {}")
+                known.append("src/main.rs")
+                check(2)
+                (root / known.pop()).unlink()
+                check(3)
+                before = manifest.stat()
+                manifest.write_text("[profile]")
+                os.utime(manifest, ns=(before.st_atime_ns, before.st_mtime_ns))
+                check(4)
+                (root / ".cargo").mkdir()
+                (root / ".cargo/config.toml").write_text("[build]")
+                check(5)
+                with patch.dict(os.environ, {"CARGO_BUILD_TARGET": "test-target"}):
+                    check(6)
+                    check(6)
+                    (root / "target/source-targets.json").write_text("truncated")
+                    check(7)
+
+    def test_targets_outside_the_inventory_force_cargo_to_recheck(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "target").mkdir()
+            package = {"id": "p", "name": "p", "manifest_path": str(root / "Cargo.toml"), "targets": []}
+            metadata = {"workspace_members": ["p"], "packages": [package]}
+            with patch.object(repo_check, "workspace_metadata", return_value=(metadata, None)) as cargo:
+                for _ in range(2):
+                    self.assertEqual(repo_check.source_targets(root, ["src/lib.rs"]), metadata)
+                self.assertEqual(cargo.call_count, 2)
+
+    def test_untracked_sources_and_deleted_parent_edges_share_the_changed_file_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "target").mkdir()
+            package = root / "crates/thrum-game"
+            source = package / "src"
+            source.mkdir(parents=True)
+            meta = {"workspace_members": ["game"], "packages": [{
+                "id": "game", "name": "game", "manifest_path": str(package / "Cargo.toml"),
+                "targets": [{"src_path": str(source / "lib.rs"), "kind": ["lib"]}]}]}
+            only = ["crates/thrum-game/src/lib.rs"]
+
+            def check():
+                paths = repo_check.shape_rules.files_in(root)
+                sources = repo_check.rust_imports.Sources(root)
+                sites = list(repo_check.rust_imports.scan(root, paths, only, sources=sources))
+                modules = repo_check.module_reader(root, meta, sources, paths, only)
+                return sites, repo_check.check_source_modules(root, meta, modules, only)
+
+            parent = source / "lib.rs"
+            parent.write_text("#[cfg(test)] mod definition; mod host;")
+            (source / "host.rs").write_text("pub struct H;")
+            (source / "definition.rs").write_text("use crate::host::H;")
+            self.assertEqual(check(), ([], []))
+            parent.write_text("mod definition; mod host;")
+            self.assertEqual(check(), ([("module-direction", "crates/thrum-game/src/definition.rs", 1)], []))
+            parent.write_text("mod host;")
+            self.assertIn("definition.rs: no Cargo target", " ".join(check()[1]))
+            (source / "definition.rs").unlink()
+            self.assertEqual(check(), ([], []))
+
+    def test_shared_inventory_covers_untracked_licence_files_in_engine_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / ".config").mkdir()
+            (root / ".config/ported.toml").write_text("work = []")
+            for folder in ("crates", "tools", "examples"):
+                (root / folder).mkdir()
+                (root / folder / "LICENSE-new").touch()
+            errors = repo_check.ported.check(root, repo_check.shape_rules.files_in(root))
+            self.assertEqual({e.split()[0] for e in errors}, {"crates/LICENSE-new", "tools/LICENSE-new"})
 
     def test_test_file_no_target_compiles_fails_and_names_where_to_declare_it(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -64,7 +64,7 @@ two tables drift, the graph drops a barrier the shader needs (H05, H08, H17).
 Rule: `device-request` counts adapter and device requests outside the capabilities module and the test-support package.
 
 `DeviceRecipe` selects features and limits by profile and returns the device, queue, capabilities and fault watch.
-Pipelines are created through `DeviceSite::render` and `compute` (`runtime/creation.rs`), which record each one.
+Pipelines are created through `PipelineDevice::render` and `compute` (`device/pipeline.rs`), which record each one.
 
 ## Tests
 
@@ -172,9 +172,17 @@ to the engine, not to a game's public library (H20).
 
 ## Runtime ownership
 
-`module-direction` and `module-cycle` follow grouped imports and re-exports in the game and renderer. Values go from
-definition to run to session to presentation to host. Device contracts support the graph, resource pools, lighting,
-features and host in that order. Name all fields in state codecs and capability declarations (`exhaustive-owner`).
+Give each new game or renderer module root a rank in `scripts/rust_imports.py`. Name each item a module re-exports
+(`module-reexport`). The `module-direction` and `module-cycle` guards follow grouped imports, re-exports, inline
+modules and child references across production builds. Use `#[cfg(test)]` for a test module. The filename grants
+no exemption. Run `python3 scripts/rust_imports.py game` or `python3 scripts/rust_imports.py render` to see both
+ends of each offending dependency. Each count must stay at or below its lowest recorded value globally and
+in each crate. When a file splits, review the sites that `python3 scripts/shape_rules.py tighten` reports
+under new paths.
+
+Values go from definition to run to session to presentation to host. Device contracts support the graph,
+resource pools, lighting, features and host in that order. Name all fields in state
+codecs and capability declarations (`exhaustive-owner`).
 When a feature gains a hook, implement it on `FeatureTable` too. A default belongs to an individual feature. The table
 must forward even an optional hook to the right member. `feature-forwarding` checks both sides of that change.
 

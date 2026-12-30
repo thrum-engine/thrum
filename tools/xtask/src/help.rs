@@ -103,6 +103,15 @@ ground in Chrome too. Ends in a table of what changed, with the old picture, the
 difference side by side in target/pictures/changes. ./dev slow pictures is the same run.",
     },
     Entry {
+        usage: "shape-syntax",
+        line: "Read Rust syntax for the repository guard",
+        detail: "\
+shape-syntax
+
+Reads one JSON source string per line. Writes the parser digest followed by one syntax record
+per input. Run python3 scripts/shape_rules.py check for the checks that use these records.",
+    },
+    Entry {
         usage: "selection",
         line: "Show what ./dev check would run for this change, and why",
         detail: "\

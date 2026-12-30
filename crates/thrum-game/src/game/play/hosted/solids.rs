@@ -311,7 +311,7 @@ const GROUND: usize = 0;
 
 impl Solids {
     pub(super) fn new(
-        setup: crate::game::RenderSetup<'_>,
+        setup: crate::game::host::handle::RenderSetup<'_>,
         capacity: u32,
         device: &DeviceContext,
         cooked: Option<CookedSource>,
@@ -335,7 +335,7 @@ impl Solids {
     #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn reloaded(
         &self,
-        setup: crate::game::RenderSetup<'_>,
+        setup: crate::game::host::handle::RenderSetup<'_>,
         capacity: u32,
         device: &DeviceContext,
     ) -> Self {
@@ -369,7 +369,10 @@ impl Solids {
     /// Whether these rows hold everything another build of the game can put in a level, and its
     /// cars.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn holds_levels_of(&self, setup: crate::game::RenderSetup<'_>) -> bool {
+    pub(super) fn holds_levels_of(
+        &self,
+        setup: crate::game::host::handle::RenderSetup<'_>,
+    ) -> bool {
         let game = setup.view;
         let retained = self.retained.borrow();
         self.layout.override_base.is_some()
@@ -384,7 +387,10 @@ impl Solids {
 
     /// Whether these hills, or none, are what another build of the game needs.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn holds_lands_of(&self, game: crate::game::PublishedView<'_>) -> bool {
+    pub(super) fn holds_lands_of(
+        &self,
+        game: crate::game::screen::published::PublishedView<'_>,
+    ) -> bool {
         self.retained.borrow().lands.is_some() == Lands::needed(game)
     }
 
@@ -399,7 +405,7 @@ impl Solids {
     /// Tell the grass of a picture what blows over it and who walks through it.
     pub(super) fn show_grass(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) {
@@ -415,7 +421,7 @@ impl Solids {
 
     /// Whether `game` asks for the look this scene was prepared with.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn draws(&self, game: crate::game::PublishedView<'_>) -> bool {
+    pub(super) fn draws(&self, game: crate::game::screen::published::PublishedView<'_>) -> bool {
         // The exposure is read for each picture.
         self.asked.exposure(0.0) == game.presentation.look().exposure(0.0)
             && self.lens.is_some() == glass(game).is_some()
@@ -453,7 +459,7 @@ impl Solids {
     }
 
     fn of(
-        setup: crate::game::RenderSetup<'_>,
+        setup: crate::game::host::handle::RenderSetup<'_>,
         capacity: u32,
         reconstruction: Reconstruction,
         binding: u64,
@@ -657,7 +663,7 @@ impl Solids {
     /// Write the table rows whose material or light changed: the world's, then this screen's.
     pub(super) fn materials(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         assets: &AssetReader,
         table: thrum_render::runtime::MaterialRows<'_>,
     ) {
@@ -745,7 +751,10 @@ impl Solids {
     }
 
     /// The lamps of the picture the game last drew, in the places the scene was prepared with.
-    pub(super) fn lamps(game: crate::game::PublishedView<'_>, places: &mut [SyntheticPointLight]) {
+    pub(super) fn lamps(
+        game: crate::game::screen::published::PublishedView<'_>,
+        places: &mut [SyntheticPointLight],
+    ) {
         let looks = game.presentation.eye().looks.borrow();
         let mut lamps = looks.lamps.lights.iter().map(lamp);
         for place in places {
@@ -757,7 +766,7 @@ impl Solids {
     /// wheels of the cars, and the ground under a camera that has gone far.
     pub(super) fn rows(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
         rows: &mut PictureRows<'_>,
@@ -863,7 +872,7 @@ impl Solids {
     /// before the first.
     pub(super) fn frame(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         extent: [u32; 2],
     ) -> Result<SceneFrame, FrameError> {
         let state = game.state();
@@ -1013,7 +1022,9 @@ fn elsewhere(looks: &Looks, showing: Showing<'_>, swinging: &[Entity]) -> Vec<En
 }
 
 /// What draws the lens of a game that has one in some scene.
-fn glass(game: crate::game::PublishedView<'_>) -> Option<crate::definition::lens::Glass> {
+fn glass(
+    game: crate::game::screen::published::PublishedView<'_>,
+) -> Option<crate::definition::lens::Glass> {
     game.definition
         .views()
         .iter()
@@ -1021,7 +1032,7 @@ fn glass(game: crate::game::PublishedView<'_>) -> Option<crate::definition::lens
 }
 
 /// What the scene's ground is made of, where it is level to the horizon.
-fn level_ground(game: crate::game::PublishedView<'_>) -> Option<Material> {
+fn level_ground(game: crate::game::screen::published::PublishedView<'_>) -> Option<Material> {
     game.definition.views()[game.state().stage.scene]
         .ground
         .as_ref()?
@@ -1125,7 +1136,7 @@ fn lamp(look: &LightLook3d) -> SyntheticPointLight {
 
 /// A material that a screen shows on the model in a slot, laid as the world's own is.
 fn on_model(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     handle: thrum_core::Handle,
     own: Covered,
     material: Material,

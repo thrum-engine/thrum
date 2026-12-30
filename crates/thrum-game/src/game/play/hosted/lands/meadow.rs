@@ -52,7 +52,11 @@ pub(super) fn look(grown: Grown, soil: SoilAsset, far_colour: [f32; 3]) -> Grass
 }
 
 /// Seconds of the game that a picture shows. They stand still while the rules do.
-fn seconds(game: crate::game::PublishedView<'_>, _source: SourceTick, alpha: f32) -> f64 {
+fn seconds(
+    game: crate::game::screen::published::PublishedView<'_>,
+    _source: SourceTick,
+    alpha: f32,
+) -> f64 {
     let state = game.state();
     let rate = f64::from(game.definition.program().rate().max(1));
     #[expect(clippy::cast_precision_loss, reason = "a tick count fits")]
@@ -62,7 +66,7 @@ fn seconds(game: crate::game::PublishedView<'_>, _source: SourceTick, alpha: f32
 
 /// The air over the ground in a picture, by the scene's weather.
 pub(in super::super) fn air(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     source: SourceTick,
     alpha: f32,
 ) -> Air {
@@ -184,7 +188,7 @@ fn between(a: [f32; 3], b: [f32; 3]) -> f32 {
 pub(super) struct Eyes([Option<[f32; 3]>; 4]);
 
 impl Eyes {
-    pub(super) fn of(game: crate::game::PublishedView<'_>) -> Self {
+    pub(super) fn of(game: crate::game::screen::published::PublishedView<'_>) -> Self {
         Self(std::array::from_fn(|i| {
             game.viewers().get(i)?.view3d.map(|v| v.eye)
         }))
@@ -243,7 +247,7 @@ impl Trodden {
     /// The stretches that the grass of a picture parts round, the nearest to the eye first.
     pub(super) fn walkers(
         &mut self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) -> Vec<Walker> {

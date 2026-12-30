@@ -45,12 +45,30 @@ impl MatchConnection {
         view.ticket_copy_result = self.ticket_copy_result;
     }
 
-    pub(super) fn close(&mut self, reason: super::closing::CloseReason) {
+    pub(in crate::game) fn cancel_lookup(&mut self) {
+        self.pending_lookup = None;
+    }
+
+    pub(in crate::game) fn connected(&mut self, state: SessionState) {
+        self.closed = None;
+        self.state = state;
+    }
+
+    #[cfg(thrum_play)]
+    pub(in crate::game) fn return_home(&mut self) {
+        self.cancel_lookup();
+        self.connected(SessionState::Alone);
+        self.last_ticket = None;
+        self.invite = None;
+        self.hosted = false;
+    }
+
+    pub(in crate::game) fn close(&mut self, reason: super::closing::CloseReason) {
         self.state = SessionState::Closed {
             reason: reason.message().to_owned(),
         };
         self.closed = Some(reason);
-        self.pending_lookup = None;
+        self.cancel_lookup();
     }
 }
 

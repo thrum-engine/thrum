@@ -2,8 +2,8 @@
 use super::{Family, FamilyRows, FamilyTransforms};
 use crate::{
     Result,
+    execution::params::{Param, ParameterList, ReadContext, ReadOnly},
     ids::LiveDirectory,
-    rule::params::{Param, ParameterList, ReadContext, ReadOnly},
 };
 use std::sync::Arc;
 
@@ -52,7 +52,10 @@ unsafe impl Param for Family<'_> {
         Family(state, FamilyTransforms::bind(context))
     }
 
-    fn journal(state: &mut Self::State, _: &mut crate::rule::params::Context<'_, '_>) -> Result {
+    fn journal(
+        state: &mut Self::State,
+        _: &mut crate::execution::params::Context<'_, '_>,
+    ) -> Result {
         state.release_tree();
         state.release_directory();
         Ok(())

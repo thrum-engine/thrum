@@ -48,7 +48,13 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
     (
         "test_shape_rules.py",
         Inputs {
-            paths: &[".agents/skills/thrum-engineering/references/patterns.md"],
+            paths: &[
+                ".agents/skills/thrum-engineering/references/patterns.md",
+                "tools/xtask/src/shape_syntax.rs",
+                "tools/xtask/src/shape_syntax/",
+                "tools/xtask/src/main.rs",
+                "tools/xtask/Cargo.toml",
+            ],
             packages: &[],
         },
     ),

@@ -15,7 +15,7 @@ impl Solids {
         &self,
         into: &mut RenderExtractor,
         page: &PublicationPage,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
     ) -> ExtractReport {
         debug_assert!(std::ptr::eq(page, game.page()));
         let id = page.id();
@@ -110,7 +110,7 @@ impl Solids {
 
 struct Models<'a> {
     solids: &'a Solids,
-    game: crate::game::PublishedView<'a>,
+    game: crate::game::screen::published::PublishedView<'a>,
     standing: Standing<'a>,
     jumped: &'a std::collections::HashSet<Entity>,
     new_tick: bool,

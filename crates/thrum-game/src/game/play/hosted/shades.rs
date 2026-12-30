@@ -96,7 +96,7 @@ impl Shades {
     /// What a 3D game uses of all this.
     pub(in crate::game::play) fn new(
         shaders: &std::collections::BTreeMap<String, String>,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
     ) -> Result<Self, HookError> {
         let files = Files::checked(shaders)?;
         let graded = game
@@ -125,7 +125,10 @@ impl Shades {
 
     /// A fast reload cannot install targets or passes missing from the old scene.
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(in crate::game::play) fn supports(&self, game: crate::game::PublishedView<'_>) -> bool {
+    pub(in crate::game::play) fn supports(
+        &self,
+        game: crate::game::screen::published::PublishedView<'_>,
+    ) -> bool {
         game.definition.views().iter().all(|view| {
             (!view.finish.outlined || self.marks.is_some())
                 && (view.finish.grade.is_none() || self.pictures.is_some())
@@ -141,7 +144,11 @@ impl Shades {
 
     /// Give the picture that the game's frame functions just drew its clocks, its values, its grade and its
     /// marks.
-    pub(super) fn show(&self, game: crate::game::PublishedView<'_>, layout: Layout) {
+    pub(super) fn show(
+        &self,
+        game: crate::game::screen::published::PublishedView<'_>,
+        layout: Layout,
+    ) {
         let [time, scene_time] = game.presentation.eye().shader_clocks;
         if let Some(surfaces) = &self.surfaces {
             surfaces.shared.show(SurfacePicture {
@@ -241,7 +248,7 @@ impl Shades {
 }
 
 /// Name the things that the picture's outlines go round.
-fn mark(marks: &Marks, game: crate::game::PublishedView<'_>, layout: Layout) {
+fn mark(marks: &Marks, game: crate::game::screen::published::PublishedView<'_>, layout: Layout) {
     let looks = game.presentation.eye().looks.borrow();
     let marked = looks.marked.iter().filter_map(|(entity, marked)| {
         let slot = game
@@ -270,7 +277,7 @@ fn mark(marks: &Marks, game: crate::game::PublishedView<'_>, layout: Layout) {
 
 /// Hand each of these shaders the values that this screen set for it.
 fn give<'a>(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     names: impl Iterator<Item = &'a str>,
     mut into: impl FnMut(usize, &[HookValue<'_>]),
 ) {

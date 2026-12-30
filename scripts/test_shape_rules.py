@@ -2,10 +2,12 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import subprocess
 import unittest
+from unittest.mock import patch
 
 import shape_matchers
 import shape_rules as shapes
@@ -38,7 +40,8 @@ class Fixture(unittest.TestCase):
 
     def found(self, rule, path):
         """What `./dev quick` says of one rule in one file whose baseline allows no site."""
-        self.write(shapes.BASELINE, '{"rules": {}}')
+        empty = {rule: {"version": version, "files": {}} for rule, (version, *_) in shapes.RULES.items()}
+        self.write(shapes.BASELINE, json.dumps({"schema": 1, "rules": empty}))
         return [error for error in shapes.check_files(self.root, [path]) if f": {rule}: " in error]
 
     def test_device_rows_name_tests_that_exist_in_builds_that_exist(self):
@@ -108,6 +111,28 @@ pub fn open_device() {}
         self.assertIn(f"{shapes.device_tests.INVENTORY}:1: device-tests: engine::pool_gpu draws: engine::pool_gpu is no longer",
                       "\n".join(self.found("device-tests", moved)))
         self.assertEqual(self.found("device-tests", "docs/words.md"), [])
+
+    def test_device_cache_rechecks_current_files_names_and_target_ownership(self):
+        (self.root / "target").mkdir()
+        path = "crates/engine/tests/it.rs"
+        row = shapes.device_tests.INVENTORY
+        self.write(row, "engine::it\tdraws\tworkspace\n")
+        self.write(path, "#[test] fn draws() {}")
+        self.assertFalse(self.found("device-tests", path))
+        with patch.object(shapes.device_tests, "test_functions", side_effect=AssertionError):
+            self.assertFalse(self.found("device-tests", path))
+            self.write(row, "engine::it\tother\tworkspace\n")
+            self.assertTrue(self.found("device-tests", row))
+        self.write(path, "#[test] fn other() {}")
+        self.assertFalse(self.found("device-tests", path))
+        (self.root / path).unlink()
+        self.assertTrue(self.found("device-tests", path))
+        nested = "crates/engine/nested/"
+        self.write(nested + "Cargo.toml", '[package]\nname = "nested"\n')
+        self.write(nested + "tests/it.rs", "#[test] fn other() {}")
+        self.write(path, "")
+        self.assertTrue(self.found("device-tests", row))
+        self.assertTrue(self.found("device-tests", path))
 
     def test_the_command_a_failing_test_prints_adds_its_row(self):
         before = "engine::it\tparse\tworkspace\n"
@@ -572,6 +597,443 @@ test_role="fixtures"
         self.write(a, "use crate::run::b::Thing;")
         self.assertTrue(self.found("module-cycle", a))
 
+    def runtime_case(self, crate, files, expected, changed=None):
+        """One crate's guard decisions on both paths, including a warm unchanged reader."""
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            root = Path(directory)
+            (root / "target").mkdir()
+            prefix = f"crates/thrum-{crate}/src/"
+            for name, source in files.items():
+                target = root / prefix / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(source)
+            changed = changed or next(reversed(files))
+            for only in (None, [prefix + changed]):
+                with self.subTest(crate=crate, files=files, only=only):
+                    _, sites = shapes.inventory(root, only)
+                    found = {rule for rule, hits in sites.items() if hits}
+                    self.assertEqual(found, set(expected), sites)
+
+    def test_cached_bindings_recheck_changed_bodies_providers_and_corrupt_entries(self):
+        base = "crates/thrum-game/src/"
+        (self.root / "target").mkdir()
+        provider, caller = base + "lib.rs", base + "definition.rs"
+        module = "mod definition; mod host; mod data; pub use data::H;"
+        self.write(provider, module)
+        self.write(caller, "fn read() -> crate::H { crate::H }")
+        for owner in ("data", "host"):
+            self.write(base + owner + ".rs", "pub struct H;")
+        self.assertFalse(self.found("module-direction", caller))
+        with patch.object(shapes.rust_imports, "parse", side_effect=AssertionError):
+            self.assertFalse(self.found("module-direction", caller))
+        old = (self.root / provider).stat()
+        self.write(provider, module.replace("use data", "use host"))
+        os.utime(self.root / provider, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertTrue(self.found("module-direction", provider))
+        for kind in ("resolved", "bindings", "syntax"):
+            self.write(f"target/thrum-game-{kind}.json", "corrupted")
+        self.assertTrue(self.found("module-direction", provider))
+        self.write(caller, "fn read() -> crate::data::H { crate::data::H }")
+        self.assertFalse(self.found("module-direction", caller))
+        self.write(caller, "fn read() -> crate::host::H { crate::host::H }")
+        self.assertTrue(self.found("module-direction", caller))
+        self.assertTrue(self.sites("module-direction"))
+
+    def test_only_reuses_the_graph_after_parsing_changed_source_bytes(self):
+        base = "crates/thrum-game/src/"
+        (self.root / "target").mkdir()
+        provider, caller = base + "lib.rs", base + "definition.rs"
+        module = "mod definition; mod host; mod data; pub use data::H;"
+        self.write(provider, module)
+        self.write(caller, "fn read() -> crate::H { crate::H }")
+        for owner in ("data", "host"):
+            self.write(base + owner + ".rs", "pub struct H;")
+        self.assertFalse(self.found("module-direction", caller))
+        imports = shapes.rust_imports
+        with patch.object(imports, "parse", wraps=imports.parse) as parse:
+            with patch.object(imports.Crate, "bindings", side_effect=AssertionError):
+                self.write(provider, module + " // same dependency")
+                self.assertFalse(self.found("module-direction", provider))
+                self.assertEqual(parse.call_count, 1)
+        old = (self.root / provider).stat()
+        self.write(provider, module.replace("use data", "use host") + " // same dependency")
+        os.utime(self.root / provider, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertTrue(self.found("module-direction", provider))
+        self.write("target/thrum-game-resolved.json", "corrupt")
+        self.assertTrue(self.sites("module-direction"))
+        self.write(provider, module)
+        self.assertFalse(self.sites("module-direction"))
+
+    def test_rebinding_a_body_matches_a_cold_scan_including_unchanged_cycle_members(self):
+        imports = shapes.rust_imports
+        base = "crates/thrum-game/src/"
+        files = {
+            "lib.rs": "mod definition; mod host; mod run; mod presentation; pub use run::TestGame;",
+            "definition.rs": "pub const A:u32=3; pub fn f()->u32 { A }",
+            "host.rs": "pub const B:u32=crate::definition::A;",
+            "run.rs": "pub struct TestGame; pub struct Published;",
+            "presentation.rs": "pub fn draw(_: &crate::run::Published) {}",
+        }
+        paths = sorted(base + name for name in files)
+        target = self.root / "target"
+        target.mkdir()
+        for name, body in files.items():
+            self.write(base + name, body)
+
+        def scan(root, only=None):
+            return sorted(imports.scan(root, paths, only))
+
+        self.assertEqual(scan(self.root), [])
+        saved = (target / "thrum-game-bindings.json").read_bytes()
+        files["definition.rs"] = files["definition.rs"].replace("{ A }", "{ crate::host::B }")
+        files["presentation.rs"] = files["presentation.rs"].replace("crate::run::Published", "crate::TestGame")
+        for name, body in files.items():
+            self.write(base + name, body)
+        with patch.object(imports, "syntax", side_effect=AssertionError):
+            sites = scan(self.root, paths)
+        self.assertEqual({rule for rule, _, _ in sites}, {"module-direction", "module-cycle", "live-authority"})
+        self.assertIn(("module-cycle", base + "host.rs", 1), sites)
+        with tempfile.TemporaryDirectory() as cold:
+            for name, body in files.items():
+                dest = Path(cold) / (base + name)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(body)
+            self.assertEqual(scan(Path(cold)), sites)
+            self.assertEqual(scan(self.root), sites)
+        # A concurrent reader may have replaced just one cache. The older binding table
+        # has no upward edge. It cannot certify the unchanged definition on the next edit.
+        (target / "thrum-game-bindings.json").write_bytes(saved)
+        self.write(base + "presentation.rs", "pub fn draw(_: &crate::run::Published) {}")
+        expected = [site for site in sites if site[0] != "live-authority"]
+        self.assertEqual(scan(self.root, [base + "presentation.rs"]), expected)
+        (target / "thrum-game-providers.json").write_text("truncated")
+        self.write(base + "definition.rs", "pub const A:u32=3; pub fn f()->u32 { A }")
+        self.assertEqual(scan(self.root), [])
+
+    def test_new_stores_invalidate_unchanged_process_cells_in_the_warm_graph(self):
+        base = "crates/thrum-game/src/"
+        (self.root / "target").mkdir()
+        self.write(base + "lib.rs", "mod run; mod host;")
+        self.write(base + "run.rs", "pub static DATA: OnceLock<String> = OnceLock::new();")
+        setter = base + "host.rs"
+        for code, expected in (("", False), ("let _=crate::run::DATA.set(key);", True), ("", False)):
+            self.write(setter, "fn keep(key:String) {" + code + "}")
+            self.assertEqual(bool(self.found("runtime-registry", setter)), expected)
+            self.assertEqual(bool(self.sites("runtime-registry")), expected)
+
+    def test_an_untracked_child_and_a_deleted_edge_change_the_warm_graph(self):
+        base = "crates/thrum-game/src/run"
+        parent, child = base + ".rs", base + "/item.rs"
+        self.write(parent, "mod item; pub const ID: i32 = 0; fn read() -> i32 { item::part() }")
+        self.write(".gitignore", "/target/\n")
+        (self.root / "target").mkdir()
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.assertFalse(self.found("module-cycle", parent))
+        self.write(child, "pub fn part() -> i32 { super::ID }")
+        self.assertTrue(self.found("module-cycle", parent))
+        self.assertEqual(len(self.sites("module-cycle")), 2)
+        subprocess.run(["git", "-C", str(self.root), "add", child], check=True)
+        (self.root / child).unlink()
+        self.assertFalse(self.found("module-cycle", child))
+        self.assertFalse(self.sites("module-cycle"))
+
+    def test_a_file_level_test_gate_applies_even_when_the_parent_sorts_after_the_child(self):
+        self.runtime_case("game", {"lib.rs": "mod definition; mod host;",
+                                   "definition.rs": "#![cfg(test)] mod child;",
+                                   "definition/child.rs": "use crate::host::H;",
+                                   "host.rs": "pub struct H;"}, set())
+
+    def test_ast_follows_inline_modules_declared_children_and_facade_exports(self):
+        for crate, low, high in (("game", "definition", "host"), ("render", "graph", "runtime")):
+            root = f"pub mod {low}; pub mod {high};"
+            high_file, low_file = f"{high}.rs", f"{low}.rs"
+            base = {"lib.rs": root, high_file: "pub struct H;"}
+            use = f"pub fn read() -> crate::{high}::H {{ crate::{high}::H }}"
+            for export, rules in [
+                    (f"pub use {high}::H;", {"module-direction"}),
+                    (f"pub use {high}::{{H as Alias}}; pub use Alias as H;", {"module-direction"}),
+                    (f"pub use {high}::*;", {"module-direction", "module-reexport"}),
+                    (f"pub(crate) use {high}::{{*}};", {"module-direction", "module-reexport"})]:
+                self.runtime_case(crate, {**base, "lib.rs": root + export,
+                                         low_file: "fn value() -> crate::H { crate::H }"}, rules, "lib.rs")
+            self.runtime_case(crate, {**base, low_file: f"use crate::{{{high}::{{self as api}}}}; "
+                        "fn draw() -> api::H { api::H }"}, {"module-direction"})
+            self.runtime_case(crate, {**base, "lib.rs": f"pub mod {high}; pub mod {low} {{ {use} }}"}, {"module-direction"})
+            self.runtime_case(crate, {**base, "lib.rs": root.replace(low, "helper"), "helper.rs": use}, {"module-direction"})
+            self.runtime_case(crate, {**base, "lib.rs": root.replace(low, "helper"), "helper.rs": ""}, {"module-direction"})
+            self.runtime_case(crate, {**base, "lib.rs": root + f"pub use {high}::*;", low_file: ""}, {"module-reexport"})
+            self.runtime_case(crate, {**base, "lib.rs": root + f"pub use {high}::H;", low_file: ""}, set())
+            for body, rules in [("super::N", {"module-cycle"}), ("1", set())]:
+                parent = "mod child; pub const N:u32 = 1; pub fn token() -> u32 { child::code() }"
+                child = f"pub fn code() -> u32 {{ {body} }}"
+                self.runtime_case(crate, {**base, low_file: parent, f"{low}/child.rs": child}, rules, low_file)
+                inline = parent.replace("mod child;", "mod child { " + child + " }")
+                self.runtime_case(crate, {**base, low_file: inline}, rules)
+
+    def test_timing_reads_attribution_values_in_one_direction(self):
+        files = {"lib.rs": "mod attribution; mod timing;", "attribution.rs": "pub struct Kind;",
+                 "timing.rs": "use crate::attribution::Kind;"}
+        self.runtime_case("render", files, set())
+        files.update({"attribution.rs": "use crate::timing::Pass;", "timing.rs": "pub struct Pass;"})
+        self.runtime_case("render", files, {"module-direction"})
+
+    def test_macro_array_lengths_consume_the_named_provider(self):
+        files = {"lib.rs": "mod records; mod synthetic; mod shader_constants;",
+                 "records.rs": "records! { list: [Entry; crate::synthetic::COUNT] }",
+                 "synthetic.rs": "pub const COUNT: usize = 1;",
+                 "shader_constants.rs": "pub const COUNT: usize = 1;"}
+        self.runtime_case("render", files, {"module-direction"}, "records.rs")
+        files["synthetic.rs"] = "pub use crate::shader_constants::COUNT;"
+        self.runtime_case("render", files, set(), "synthetic.rs")
+
+    def test_every_production_configuration_reaches_the_import_guard(self):
+        for crate, low, high in (("game", "definition", "host"), ("render", "graph", "runtime")):
+            parent = f"{low}.rs"
+            files = {"lib.rs": f"mod {low}; mod {high};", f"{high}.rs": "pub struct H;",
+                     f"{low}/draw_tests.rs": f"use crate::{high}::H;"}
+            for attr, production in (
+                    ("", True),
+                    ("#[cfg(test)]", False),
+                    ('#[cfg(all(feature="play", test))]', False),
+                    ("#[cfg(not(not(test)))]", False),
+                    ('#[cfg(any(test, feature="play"))]', True),
+                    ("#[cfg(not(test))]", True),
+                    ("#[cfg_attr(not(test), cfg(test))]", False),
+                    ("#[cfg(test)] mod draw_tests; #[cfg(not(test))]", True)):
+                self.runtime_case(crate, {**files, parent: attr + " mod draw_tests;"},
+                                  {"module-direction"} if production else set())
+            for attr, expected in (("#[cfg(test)]", set()), ("#[cfg(not(test))]", {"module-direction"})):
+                self.runtime_case(crate, {"lib.rs": f"mod {low}; mod {high};", f"{high}.rs": "pub struct H;",
+                    parent: f"{attr} fn use_it() {{ let _ = crate::{high}::H; }}"}, expected)
+
+    def test_live_authority_follows_aliases_and_impls_in_presenters_and_bot_turns(self):
+        for owner in ("presentation", "presentation/paint", "game/presentation", "host/extract",
+                      "playtest/bot", "game/playtest/turn"):
+            for snippet in ("impl crate::TestGame { fn paint(&mut self) {} }",
+                            "use crate::{TestGame as Client}; fn paint(_: &mut Client) {}",
+                            "use crate::TestGame as Client; type Runner = Client; impl Runner {}",
+                            "type Reader<'a> = &'a crate::TestGame; fn paint(_: Reader<'_>) {}",
+                            "fn paint(_: &crate::RunSession) {}",
+                            "fn paint(_: &crate::WorldRun) {}"):
+                self.runtime_case("game", {f"{owner}.rs": snippet}, {"live-authority"})
+            self.runtime_case("game", {f"{owner}.rs": "fn paint(_: &PublishedView, _: &mut FrameDriver) {}"}, set())
+        base = {"lib.rs": "mod game; mod presentation; pub use game::{TestGame as Alias};",
+                "game.rs": "pub struct TestGame;", "presentation.rs": "impl crate::Alias {}"}
+        self.runtime_case("game", base, {"live-authority"}, "lib.rs")
+        self.runtime_case("game", {"lib.rs": "mod presentation { impl crate::TestGame {} }"}, {"live-authority"})
+        self.runtime_case("game", {"playtest.rs": "fn bot(_: impl FnMut(&mut TestGame)) {} "
+                           "fn turn(_: impl FnMut(BotTurn<'_>)) {}"}, set())
+
+    def test_registry_aliases_and_immutable_or_lock_only_statics(self):
+        for decl in ("static S: Mutex<Vec<u8>> = Mutex::new(Vec::new());",
+                     "static S: LazyLock<RwLock<Run>> = LazyLock::new(make);",
+                     "use std::sync::{Mutex as L}; type Book = L<Vec<u32>>; static S: Book = make();",
+                     "use std::{sync::{LazyLock as Once, RwLock as Lock}}; static S: Once<Lock<Map>> = make();",
+                     "use std::cell::Cell as Slot; static S: Slot<bool> = make();",
+                     "use std::{thread_local as slot}; slot! { static T: u8 = 0; }",
+                     "static mut S: u8 = 0;"):
+            self.runtime_case("audio", {"draw_tests.rs": decl}, {"runtime-registry"})
+        files = {"lib.rs": "mod live; use std::sync::Mutex as Gate;",
+                 "live.rs": "static S: super::Gate<Vec<()>> = make();"}
+        self.runtime_case("audio", files, {"runtime-registry"}, "lib.rs")
+        for decl in ("static S: OnceLock<&str> = OnceLock::new();",
+                     "static S: LazyLock<Vec<u32>> = LazyLock::new(make);",
+                     "static S: Mutex<()> = Mutex::new(());",
+                     "use std::sync::Mutex as Gate; static S: Gate<()> = Gate::new(());",
+                     "#[cfg(test)] fn probe() { static S: Mutex<u8> = make(); }"):
+            self.runtime_case("audio", {"live.rs": decl}, set())
+
+
+    def test_no_session_input_can_initialize_a_process_cell(self):
+        static = "static CELL: std::sync::OnceLock<String> = std::sync::OnceLock::new(); "
+        for decl in (
+                "static FOLDER: OnceLock<PathBuf> = OnceLock::new(); "
+                "fn keep_in(folder:&Path) { let _ = FOLDER.set(folder.to_owned()); }",
+                static + "fn init(s: &str) { CELL.get_or_init(|| s.to_owned()); }",
+                static + "fn init(s: String) { assert!(CELL.set(s).is_ok()); }",
+                static + "fn init(s: String) { let a = &CELL; debug_assert!(OnceLock::set(a,s).is_ok()); }",
+                static + "fn init(s:&str){let v=s;let dest=&CELL;let _=dest.set(v.to_owned());}",
+                static + "impl Run { fn publish(&self) { let _=CELL.set(self.name.clone()); } }",
+                static + 'fn save(s:String){CELL.get_or_init(move || format!("{s}"));}',
+                "use std::sync::{OnceLock as Store}; type Entry=Store<String>; static A:Entry=Store::new();"
+                "fn save(s:String) { let _=Store::set(&A,s); }",
+                "fn store(s:String) {" + static + "let _=CELL.try_insert(s);}",
+                "fn store(s:String) { static CELL: once_cell::sync::OnceCell<String> = make();"
+                "let _=CELL.get_or_try_init(|| Ok(s)); }"):
+            self.runtime_case("audio", {"lib.rs": decl}, {"runtime-registry"})
+        files = {"lib.rs": "mod values; use values::DATA as HERE; fn save(s:String){let _=HERE.set(s);}",
+                 "values.rs": "pub static DATA: std::sync::OnceLock<String> = std::sync::OnceLock::new();"}
+        for changed in files:
+            self.runtime_case("audio", files, {"runtime-registry"}, changed)
+        for decl in (
+                static + 'fn load() { CELL.get_or_init(|| "always".to_owned()); }',
+                static + "fn load(s:String) { let _=CELL.get(); log(s); }",
+                static + "#[cfg(test)] fn check(v:String) { CELL.set(v).unwrap(); }",
+                static + "fn put(local:&Run,s:String) { local.slot.set(s).unwrap(); }",
+                "struct Run { slot: OnceLock<String> } impl Run { fn start(&self,path:String) {"
+                "self.slot.set(path).unwrap();} }",
+                "static START: OnceLock<fn()->X> = OnceLock::new(); fn install(f:fn()->X){let _=START.set(f);}",
+                "static SHELL: OnceLock<Proxy> = OnceLock::new(); fn run(game:Game){"
+                "let event_loop=create(); SHELL.set(event_loop.proxy()).unwrap(); start(game); }"):
+            self.runtime_case("audio", {"lib.rs": decl}, set())
+
+    def test_a_selector_cannot_store_a_session_inside_an_enum(self):
+        for variants, expected in (("Direct, Parallel", set()), ("Direct, Run(PathBuf)", {"runtime-registry"}),
+                                   ("Direct, Value { name: String }", {"runtime-registry"}),
+                                   ('Direct, #[cfg(feature="a")] Hold(u32)', {"runtime-registry"})):
+            files = {"modes.rs": "pub enum Mode {" + variants + "}",
+                     "lib.rs": "mod modes; use modes::Mode as Arm; "
+                     "static SETTING: OnceLock<Option<Arm>> = OnceLock::new();"
+                     "fn install(arm:Arm) { SETTING.get_or_init(|| Some(arm)); }"}
+            self.runtime_case("audio", files, expected, "modes.rs")
+        # A collection of fieldless choices is arbitrary data.
+        self.runtime_case("audio", {"lib.rs": "enum Mode { Direct, Parallel }"
+            "static TABLE:OnceLock<Vec<Mode>>=make();fn save(data:Vec<Mode>){let _=TABLE.set(data);}"},
+            {"runtime-registry"})
+
+    def test_a_bounded_scheduler_cannot_hide_a_dynamic_registry(self):
+        for state, rules in (("[Option<Task>;2]", set()), ("Book<u64, Task>", {"runtime-registry"}),
+                             ("std::collections::BTreeMap<Key,Task>", {"runtime-registry"}),
+                             ("std::collections::HashSet<Task>", {"runtime-registry"})):
+            files = {"lib.rs": "mod slots; use slots::Jobs; struct Pool { calls: Jobs, ready: Condvar } "
+                     "static POOL:Pool=Pool::new();",
+                     "slots.rs": "use std::collections::{HashMap as Book}; "
+                     "type Slots = " + state + "; pub struct Jobs(std::sync::Mutex<Slots>);"}
+            self.runtime_case("audio", files, rules, "slots.rs")
+
+    def test_a_closed_initializer_computes_its_own_values(self):
+        head = "static TABLE:OnceLock<Vec<usize>>=make();fn table(count:usize){TABLE.get_or_init(||"
+        for body,expected in (("{let count=1; vec![count]}", set()), ("(0..3).map(|count|count).collect()", set()),
+                              ("{let count=count+1; vec![count]}", {"runtime-registry"}),
+                              ("{let _=format!(\"count\");vec![]}", set())):
+            self.runtime_case("audio", {"lib.rs": head + body + ");}"}, expected)
+
+    def test_persistent_storage_follows_the_fields_inside_a_static(self):
+        for lock, rules in (("Lock<Vec<()>>", {"runtime-registry"}), ("Lock<()>", set()), ("Vec<u8>", set())):
+            files = {"lib.rs": "mod fields; use fields::Record as Entry; static DATA: LazyLock<Entry>=make();",
+                     "fields.rs": "use std::sync::Mutex as Lock; pub struct Record(Inner); "
+                     "struct Inner { table: " + lock + ", #[cfg(test)] capture: Lock<String> }"}
+            self.runtime_case("audio", files, rules, "fields.rs")
+        self.runtime_case("audio", {"lib.rs": "struct Record(OnceLock<Mutex<Map>>); "
+                          "static TABLE:OnceLock<Record>=make();"}, {"runtime-registry"})
+
+    def test_aliases_and_private_globs_reach_the_named_provider(self):
+        for crate, low, high in (("game", "definition", "host"), ("render", "graph", "runtime")):
+            root = f"mod {low}; mod {high};"
+            files = {f"{low}.rs": "use sdk::H;", f"{high}.rs": "pub struct H;"}
+            for dst, expected in ((high, {"module-direction"}), (low, set())):
+                self.runtime_case(crate, {**files,
+                    "lib.rs": f"extern crate self as sdk; {root} pub use {dst}::H;",
+                    low + ".rs": "pub struct H; fn read() -> sdk::H { sdk::H }"}, expected, "lib.rs")
+            self.runtime_case(crate, {**files, "lib.rs": root, low + ".rs":
+                f"extern crate self as sdk; fn read() -> sdk::{high}::H {{ sdk::{high}::H }}"},
+                {"module-direction"})
+            bridge = "play" if crate == "game" else "present"
+            self.runtime_case(crate, {**files,
+                "lib.rs": f"{root} mod {bridge} {{ pub use crate::{high}::*; }} use {bridge}::*;",
+                low + ".rs": "use crate::H;"}, {"module-direction", "module-reexport"})
+            # The private globs also need to terminate when following an unknown name.
+            self.runtime_case(crate, {"lib.rs": f"mod {low};", low + ".rs":
+                "mod a { use super::b::*; type A = Unknown; } mod b { use super::a::*; }"},
+                {"module-cycle"})
+
+    def test_inline_and_file_variants_cannot_hide_or_revive_each_other(self):
+        files = {"host.rs": "pub struct H;", "definition.rs": "#![cfg(test)]"}
+        self.runtime_case("game", {**files, "lib.rs":
+            "mod host; #[cfg(unix)] mod definition; #[cfg(not(unix))] mod definition { use crate::host::H; }"},
+            {"module-direction"})
+        self.runtime_case("game", {"lib.rs":
+            "mod host; #[cfg(test)] mod definition; #[cfg(not(test))] mod definition {}",
+            "host.rs": "pub struct H;", "definition.rs": "use crate::host::H;"}, set())
+        for cfg, expected in (("test", set()), ("not(test)", {"module-direction"})):
+            attr = f"#[cfg({cfg})]"
+            for body in ("enum E { ATTR Item(crate::host::H), Other }",
+                         "fn f(ATTR _: crate::host::H) {}",
+                         "fn f() { match true { ATTR true => { let _ = crate::host::H; }, _ => () } }",
+                         "fn f() { let _ = Row { ATTR h: crate::host::H }; }"):
+                self.runtime_case("game", {"lib.rs":"mod definition; mod host;", "host.rs":"pub struct H;",
+                    "definition.rs":body.replace("ATTR", attr)}, expected)
+        self.runtime_case("game", {"lib.rs": '#[cfg_attr(unix, path = "host.rs")] mod definition;',
+                                   "host.rs": "pub struct H;"}, {"path-attribute"})
+
+    def test_a_bot_turn_only_borrows_a_published_view_in_a_mixed_module(self):
+        legacy = "fn bot(_: impl FnMut(&mut TestGame)) {} "
+        for snippet in ("fn turn(_: impl FnMut(&mut Client)) {}",
+                        "impl Playtest { fn turn(&self, _: &mut Client) {} }",
+                        "enum Bot { Legacy(fn(&mut TestGame)), Turn(fn(&mut Client)) }",
+                        "struct BotTurn<'a> { live: &'a Client }",
+                        "use crate::BotTurn as Observe; impl Observe { fn get(&self, _: &Client) {} }"):
+            self.runtime_case("game", {"playtest.rs": "use crate::TestGame as Client; " + legacy + snippet},
+                              {"live-authority"})
+            self.runtime_case("game", {"playtest.rs": "use crate::PublishedView as Client; " + legacy + snippet},
+                              set())
+        self.runtime_case("game", {"presentation.rs":
+            "use crate::runtime::{Candidate as InFlight}; fn draw(_: &InFlight) {}"}, {"live-authority"})
+
+    def test_a_schema_is_independent_of_module_paths_within_macro_arguments(self):
+        for source in ('concat!(module_path!(), "::Score")', 'std::any::type_name::<Score>()', 'full::<Score>()'):
+            self.runtime_case("game", {"data.rs": "use std::any::type_name as full; "
+                "impl Data for Score { const SCHEMA: &str = " + source + "; }"}, {"engine-schema"})
+        self.runtime_case("game", {"data.rs": 'impl Data for Score { const SCHEMA: &str = "module_path!()"; }'},
+                          set())
+
+    def test_a_static_cannot_claim_the_precompile_collection_by_name(self):
+        for declaration in ("static REGISTRY: Mutex<Session> = make();",
+                            "static mut REGISTRY: LazyLock<Mutex<Registry>> = make();",
+                            "thread_local! { static REGISTRY: Cell<u8> = make(); }"):
+            self.runtime_case("game", {"library.rs": declaration}, {"runtime-registry"})
+        self.runtime_case("game", {"library.rs": "static REGISTRY: LazyLock<Mutex<Registry>> = make();"}, set())
+        self.runtime_case("audio", {"lib.rs": "mod turns; use std::thread_local as slot;",
+            "turns.rs": "use super::slot as own; wrapper!(own! { static DATA: u32 = 0; });"},
+            {"runtime-registry"}, "lib.rs")
+
+    def test_production_shader_checks_follow_cfg_across_test_looking_paths(self):
+        code = ('const WGSL: &str = "struct ViewRecord { x: f32 }"; '
+                'fn draw() { let _ = shader.contains("fn light"); let _ = shader.replace("x","y"); }')
+        for alternative, rules in (("", set()), ("#[cfg(not(test))] mod draw_tests;",
+                {"shader-sniff", "shader-text-edit", "shader-record"})):
+            self.runtime_case("render", {"lib.rs":"mod graph;",
+                "graph.rs":"#[cfg(test)] mod draw_tests; " + alternative, "graph/draw_tests.rs":code}, rules)
+
+    def test_cached_matches_recheck_role_child_tests_and_include_destinations(self):
+        (self.root / "target").mkdir()
+        base = "crates/engine/src/"
+        self.write(base + "lib.rs", "#[cfg(windows)] mod os;")
+        self.write(base + "os.rs", "fn check() {}")
+        nested = base + "nested/lib.rs"
+        self.write(nested, 'const TEXT: &str = include_str!("../note");')
+        self.write(base + "note", "in")
+        self.write("crates/thrum-render/src/graph.rs", "#[cfg(test)] mod inspect;")
+        source = "crates/thrum-render/src/graph/inspect.rs"
+        self.write(source, 'fn draw() { shader.contains("fn light"); }')
+        self.assertFalse(self.sites("shader-sniff"))
+        with patch.object(shape_matchers, "local_sites", side_effect=AssertionError):
+            self.assertFalse(self.sites("whole-file-gpu-gate"))
+            self.assertFalse(self.sites("package-reach"))
+        self.write(base + "os.rs", "#[test] fn check() {}")
+        self.write("crates/thrum-render/src/graph.rs", "mod inspect;")
+        # A new owner changes the allowed reach of an untouched include.
+        self.write(base + "nested/Cargo.toml", '[package]\nname = "nested"\n')
+        for rule, expected in (("shader-sniff", source), ("whole-file-gpu-gate", base + "lib.rs"),
+                               ("package-reach", nested)):
+            self.assertEqual(self.counted(rule), [expected])
+        self.write("target/source-shapes.json", "interrupted")
+        self.assertEqual(self.counted("shader-sniff"), [source])
+
+    def test_a_warm_shader_read_uses_its_bytes_and_brackets_every_nested_expression(self):
+        (self.root / "target").mkdir()
+        path = "crates/thrum-render/src/paint.wgsl"
+        bad = "let a = call(0, v[mask & n + 3], (x << 1 + y));"
+        good = "let a = call(0, v[mask&(n + 3)], (x <<(1+y))); "
+        self.write(path, bad)
+        old = (self.root / path).stat()
+        self.assertEqual(self.sites("shader-brackets"), [(path, 1), (path, 1)])
+        self.write(path, good.ljust(len(bad)))
+        os.utime(self.root / path, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertFalse(self.sites("shader-brackets"))
+        self.write(path, bad)
+        self.assertTrue(self.found("shader-brackets", path))
+
     def test_table_cannot_inherit_a_new_default_hook_on_either_side_of_a_quick_edit(self):
         api = "crates/thrum-render/src/contribution.rs"
         table = "crates/thrum-render/src/contribution/list.rs"
@@ -650,6 +1112,34 @@ test_role="fixtures"
         self.write(root + "second.rs", "")
         self.write(root + "lib.rs", "mod witness;")
         self.assertTrue(self.found("engine-schema", file))
+
+    def test_state_codec_must_keep_its_field_check(self):
+        path = "crates/thrum-game/src/runtime/image.rs"
+        for owner, method in (("RandomStreams", "encode_digest"), ("RosterState", "write_image"),
+                              ("OfferBook", "encode_entries"), ("AuthorityState", "encode_with_resources"),
+                              ("NavAuthorityState", "write"), ("EntryCounts", "restore")):
+            with self.subTest(owner=owner):
+                start = f"impl super::{owner} {{ fn {method}(&self) {{ "
+                self.pair("exhaustive-owner", start + "write(self.a); /* let Self { a } = self; */ } }",
+                          start + "let Self { a, b: _ } = self; write(a); } }", path)
+        self.pair("exhaustive-owner", "impl Clone for super::ScenePhaseState { fn clone_from(&mut self, x: &Self) { self.a = x.a; } }",
+                  "impl Clone for super::ScenePhaseState { fn clone_from(&mut self, x: &Self) { let Self { a } = x; self.a = *a; } }", path)
+        self.pair("exhaustive-owner", "impl TransformHierarchy { fn read_image() -> Self { Self::default() } }",
+                  "impl TransformHierarchy { fn read_image() -> Self { Self { tree, cuts } } }", path)
+        self.pair("exhaustive-owner", "impl EntryCounts { fn write_image(self) { let Self { stays, .. } = self; } }",
+                  "impl EntryCounts { fn write_image(self) { let Self { stays, piece } = self; } }", path)
+        self.pair("exhaustive-owner", "impl Input { fn capture(tick: &TickInputs) { write(tick.frames); } }",
+                  "impl Input { fn capture(tick: &TickInputs) { let TickInputs { frames } = tick; write(frames); } }",
+                  "crates/thrum-game/src/game/recording.rs")
+        self.pair("exhaustive-owner", "impl WorldShape { fn compare(&self) { let Self { scenes, .. } = self; } }",
+                  "impl WorldShape { fn compare(&self) { let Self { scenes, maps: _ } = self; } }", path)
+
+    def test_state_codec_check_ignores_neighbors_and_test_helpers(self):
+        path = "crates/thrum-game/src/run/future_codec.rs"
+        self.write(path, "impl RandomStreams { fn advance(&self) { run(self.seed) } } "
+                   "impl Score { fn write_image(&self, x: &RandomStreams) { write(x.seed); } } "
+                   "#[cfg(test)] mod tests { impl Player { fn read_image() -> Self { todo!() } } }")
+        self.assertEqual(self.found("exhaustive-owner", path), [])
 
     def test_exhaustive_state_and_device_contracts(self):
         path = "crates/thrum-game/src/run/codec.rs"
@@ -735,8 +1225,8 @@ const LABEL: &str = "crate::synthetic::literal";
             ("timing/query.rs", [2, 3, 6, 6]),
             ("contribution/graph.rs", []),
             ("runtime_helpers.rs", []),
-            ("runtime/example_tests.rs", []),
-            ("runtime/tests/helper.rs", []),
+            ("runtime/example_tests.rs", [2, 6]),
+            ("runtime/tests/helper.rs", [2, 6]),
         ):
             self.write(render + relative, source)
             expected.extend((render + relative, line) for line in lines)
@@ -992,6 +1482,18 @@ slow-timeout = { period = "10s" }
         self.write(manifest, '[package]\nname = "engine"\n[lib]\ndoctest = false\n')
         (self.root / child).unlink()
         self.assertIn("holds no unit test", "\n".join(self.found("test-flags", child)))
+
+    def test_unit_and_doc_flags_use_the_same_source_as_the_parser(self):
+        folder = Path("crates/engine")
+        path = (folder / "src/lib.rs").as_posix()
+        self.write(path, "/// ```\r\n/// let _ = 1;\r\n/// ```\r\n#[test]\r\nfn checked() {}")
+        owners = {folder: {"package": {"name": "engine"}, "lib": {"test": False, "doctest": False}}}
+        source = shapes.rust_imports.Sources(self.root)
+        source.get(path)
+        # Replacing the file between consumers cannot produce two versions within one inventory.
+        self.write(path, "")
+        self.assertEqual(len(shape_matchers.test_flags([path], owners, source)), 2)
+        self.assertEqual(shape_matchers.test_flags([path], owners, shapes.rust_imports.Sources(self.root)), [])
 
     def test_the_test_flags_say_what_a_target_holds(self):
         def manifest(lib, bin):

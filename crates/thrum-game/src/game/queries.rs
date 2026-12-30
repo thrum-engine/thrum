@@ -1,17 +1,71 @@
 //! Queries over one committed world. Both test and bot use the same component
 //! permissions and issue the same errors for absent or unread components.
 
-use super::{Queries, WorldRun};
 use crate::{
     Component, Data, Entity, Error, Filter, Result,
+    execution::query::matching,
     names::type_name,
     player::RosterChange,
-    rule::{
-        access::{self, Column},
-        query::matching,
-    },
+    rule::access::{self, Column},
     runtime::collect_entities,
 };
+use crate::{
+    execution::program::Program,
+    game::input::TestPlayer,
+    rule::access::Bindings,
+    run::WorldRun,
+    runtime::{Authority, AuthorityState, EventBuffers},
+};
+use thrum_core::sim::GameRuntime;
+
+/// Immutable facts shared by a test and a bot. No edit, history or advance capability.
+pub(super) struct Queries<'a> {
+    state: &'a AuthorityState,
+    runtime: &'a GameRuntime<Authority>,
+    bindings: &'a Bindings,
+    program: &'a Program,
+    seats: &'a [RosterChange],
+}
+
+/// One turn of a playtest bot, before input is admitted.
+///
+/// Only its own controls, inbox and random stream can change.
+///
+/// ```
+/// fn wait(turn: thrum::BotTurn<'_>) -> thrum::Result {
+///     let _tick = turn.committed_tick();
+///     Ok(())
+/// }
+/// ```
+pub struct BotTurn<'a> {
+    pub(super) queries: Queries<'a>,
+    pub(super) controls: TestPlayer<'a>,
+    pub(super) inbox: &'a mut EventBuffers,
+    pub(super) random: &'a mut crate::Random,
+}
+
+/// Output from one committed simulation tick.
+///
+/// ```
+/// fn report(game: &mut thrum::TestGame) -> thrum::Result<thrum::StepReport> {
+///     game.step_report()
+/// }
+/// ```
+#[derive(Debug)]
+pub struct StepReport {
+    /// The tick that committed. An output warning is never a request to repeat that tick.
+    ///
+    /// ```
+    /// fn tick(report: &thrum::StepReport) -> u64 { report.committed }
+    /// ```
+    pub committed: u64,
+    /// Failed output, including a frame that could not be heard or a file that could not be written.
+    ///
+    /// ```
+    /// fn clean(report: &thrum::StepReport) -> bool { report.output_warnings.is_empty() }
+    /// ```
+    pub output_warnings: Vec<String>,
+}
 
 impl WorldRun {
     pub(super) fn queries<'a>(&'a self, seats: &'a [RosterChange]) -> Queries<'a> {
@@ -37,6 +91,10 @@ impl<'a> Queries<'a> {
 }
 
 impl Queries<'_> {
+    pub(super) fn committed_tick(&self) -> u64 {
+        self.runtime.tick()
+    }
+
     pub(super) fn character(&self, player: crate::Player) -> Result<Entity> {
         crate::Players(&self.state.players.roster)
             .character(player)

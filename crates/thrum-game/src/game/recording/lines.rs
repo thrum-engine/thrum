@@ -110,20 +110,20 @@ enum Either {
     all(feature = "dev", not(target_arch = "wasm32"))
 ))]
 impl super::Stream {
-    pub(super) fn begin(&mut self, tick: u64, input: &Input) -> Result {
+    pub(in crate::game) fn begin(&mut self, tick: u64, input: &Input) -> Result {
         self.append(&Line::<_, ()>::Admitted { tick, input })?;
         self.admitted = Some(tick);
         Ok(())
     }
 
-    pub(super) fn refuse(&mut self, tick: u64) -> Result {
+    pub(in crate::game) fn refuse(&mut self, tick: u64) -> Result {
         if self.admitted.take() != Some(tick) {
             return Err(invalid_order());
         }
         self.append(&Line::<(), ()>::Refused { tick })
     }
 
-    pub(super) fn finish(&mut self, entry: &Committed) -> Result {
+    pub(in crate::game) fn finish(&mut self, entry: &Committed) -> Result {
         // A retained tick reattached from history needs no rule execution.
         if self.admitted.is_none() {
             self.begin(entry.tick, &entry.input)?;

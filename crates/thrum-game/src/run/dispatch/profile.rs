@@ -1,6 +1,6 @@
 //! Read rule and phase names without holding an admitted world.
-use crate::definition::program::Program;
-use crate::rule::Rule;
+use crate::execution::Rule;
+use crate::execution::program::Program;
 impl Program {
     pub(crate) fn profile_rows(
         &self,

@@ -17,7 +17,6 @@ mod check;
 mod compile;
 mod fields;
 mod input;
-mod parameter;
 pub use catalog::Catalog;
 use catalog::Table;
 pub(crate) use catalog::{missing, nearest};

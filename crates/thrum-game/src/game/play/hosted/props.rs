@@ -302,7 +302,7 @@ impl Props {
         &self,
         (models, shades): (&[CatalogModel], Option<&Surfaces>),
         cuts: &[u32],
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) -> BTreeSet<usize> {

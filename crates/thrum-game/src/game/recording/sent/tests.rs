@@ -59,7 +59,7 @@ fn climbed() -> Vec<u8> {
 fn packed(bytes: &[u8]) -> Vec<u8> {
     let mut file = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
     file.extend(miniz_oxide::deflate::compress_to_vec(bytes, 9));
-    file.extend(super::checksum(bytes).to_le_bytes());
+    file.extend(super::super::envelope::checksum(bytes).to_le_bytes());
     file.extend(u32::try_from(bytes.len()).expect("short").to_le_bytes());
     file
 }
@@ -115,7 +115,9 @@ fn a_packed_recording_names_the_missing_feature() {
     let bytes = [
         31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
-    let why = super::unpacked(&bytes).unwrap_err().to_string();
+    let why = super::super::envelope::unpacked(&bytes)
+        .unwrap_err()
+        .to_string();
     assert!(why.contains("can't unpack"), "{why}");
 }
 
@@ -123,7 +125,7 @@ fn a_packed_recording_names_the_missing_feature() {
 #[test]
 fn a_damaged_file_says_so() {
     // As every program that packs with gzip reckons it.
-    assert_eq!(super::checksum(b"123456789"), 0xcbf4_3926);
+    assert_eq!(super::super::envelope::checksum(b"123456789"), 0xcbf4_3926);
     let file = packed(&climbed());
     let cut = [5, 12, file.len() / 2, file.len() - 1].map(|cut| file[..cut].to_vec());
     let flipped = (10..file.len()).step_by(97).map(|at| {

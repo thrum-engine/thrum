@@ -335,6 +335,14 @@ impl WorldRun {
     ) -> impl Iterator<Item = crate::input::offer::OfferNotice> {
         self.candidate.offer_notices.drain(..)
     }
+    /// Replacing a guest baseline keeps the observations needed for prediction.
+    /// Leaving the match ends their lifetime, including on this same world.
+    #[cfg(all(feature = "multiplayer", thrum_play))]
+    pub(crate) fn stop_prediction(&mut self) {
+        self.candidate.newborns = None;
+        self.candidate.control_emissions = None;
+    }
+
     #[cfg(feature = "multiplayer")]
     pub(crate) fn track_prediction(&mut self, births: bool, controls: bool) {
         if births {

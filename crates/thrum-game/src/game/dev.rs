@@ -35,8 +35,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::{Value, json};
 use thrum_core::{Handle, sim::WorldRead};
 
-use super::TestGame;
 use crate::__derive::BoundField as _;
+use crate::TestGame;
 use crate::{
     Entity, Error, Result,
     dev::{
@@ -1070,7 +1070,9 @@ impl TestGame {
             }
             Request::World => self.dev_world().map(Reply::Now),
             Request::Catalog => self.dev_catalog().map(Reply::Now),
-            Request::RuleOrder => Ok(Reply::Now(json!({"rules":self.definition.rule_schedule()}))),
+            Request::RuleOrder => Ok(Reply::Now(
+                json!({"rules":self.definition.program().rule_schedule()}),
+            )),
             Request::Settings => self.live_controls().map(Reply::Now),
             Request::WatchEntity {
                 entity,
@@ -2248,7 +2250,7 @@ mod paused_edit_tests {
         assert_eq!(host["can_edit_world"], true);
         #[cfg(thrum_play)]
         {
-            game.session.leave_match();
+            assert_eq!(game.session.leave_match(), Vec::<u64>::new());
             assert_eq!(game.dev_status_value()["role"], "solo");
         }
         Ok(())

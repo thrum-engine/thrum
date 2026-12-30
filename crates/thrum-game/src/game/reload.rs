@@ -6,12 +6,15 @@ use thrum_core::{
     sim::{GameRuntime, RuleSetIdentity},
 };
 
-use super::{Game, TestGame, restart};
 use crate::{
     Error, Result,
     data::ImageContext,
+    execution::program::Program,
     runtime::{Authority, AuthorityState},
-    scene::Program,
+};
+use {
+    super::restart,
+    crate::{Game, TestGame},
 };
 
 pub(super) const RELOAD_IDENTITY: RuleSetIdentity =
@@ -81,13 +84,13 @@ impl TestGame {
         let mut setup = self.session.saves().storage.hand_on();
         setup.options = self.options_now();
         self.definition.start_reloaded(
-            super::Launch {
+            crate::game::host::description::Launch {
                 diagnostics: crate::fault::Diagnostics::default(),
                 value: self.definition.first(),
                 overrides: Vec::new(),
                 setup,
                 crew: None,
-                mode: super::SessionMode::Solo,
+                mode: crate::game::session::SessionMode::Solo,
             },
             handoff,
         )
@@ -370,7 +373,7 @@ impl TestGame {
     }
 }
 
-impl super::TestSetup {
+impl crate::TestSetup {
     /// Start this test setup from a serialized reload handoff JSON string.
     ///
     /// ```
@@ -467,10 +470,10 @@ impl Game {
     }
 }
 
-impl super::GameDefinition {
+impl crate::game::host::handle::GameDefinition {
     fn start_reloaded(
         self: &std::sync::Arc<Self>,
-        mut launch: super::Launch,
+        mut launch: crate::game::host::description::Launch,
         handoff: ReloadHandoff,
     ) -> Result<(TestGame, ReloadOutcome)> {
         #[cfg(not(thrum_flat))]

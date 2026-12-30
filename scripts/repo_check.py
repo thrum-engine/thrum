@@ -12,6 +12,7 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
 """
 import ast
 from functools import cache
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,7 @@ import dev_features
 import ledger as maturity_ledger
 import ported
 import rust_compiler
+import rust_imports
 import shape_rules
 from shape_matchers import mask, text_of
 import sim2d_profile
@@ -51,14 +53,15 @@ SDK_HEADLESS_FORBIDDEN_PACKAGES = {
 }
 
 
-# Cargo's default all-targets tree includes CLI test, build and target-specific edges. Engine sets
-# below are the normal packages linked into a game. Audio format readers need no audio device.
+# Keep the headless runtime closure distinct from its test programs. The latter
+# also include build and dev edges for every target. Neither needs a device.
 HEADLESS = frozenset("""
     thrum-animation thrum-asset thrum-audio-format thrum-build-id thrum-controls thrum-core
     thrum-deformables thrum-derive thrum-dynamics3d thrum-game thrum-land thrum-nav thrum-npc
     thrum-scenery thrum-schema thrum-shader-check thrum-sim2d thrum-sim3d
 """.split())
 MATCH = HEADLESS | {"thrum-network", "thrum-transport"}
+GAME_TESTS = {"thrum-named", "thrum-test-support", "thrum-transport"}
 TOOL = MATCH | {"thrum-app-web", "thrum-cli", "thrum-cook", "thrum-hearing", "thrum-link",
                 "thrum-playtest", "thrum-review", "thrum-test-support"}
 INDOOR = MATCH | {"thrum-app", "thrum-asset-gpu", "thrum-audio", "thrum-hearing",
@@ -80,6 +83,8 @@ FEATURE_TREES = (
     ("cli", "thrum-cli", None, TOOL),
     ("headless", "thrum-game", "", HEADLESS),
     ("multiplayer", "thrum-game", "multiplayer", MATCH),
+    ("headless-tests", "thrum-game", "", HEADLESS | GAME_TESTS),
+    ("multiplayer-tests", "thrum-game", "multiplayer", MATCH | GAME_TESTS),
     ("flat", "thrum-game", "multiplayer,interface,sound", FLAT),
     ("platform", "thrum-app", "interface,gamepad,browser-capture,pinned-metal", FLAT_SHELL),
     ("flat-shell", "thrum-app", "interface,gamepad,browser-capture,pinned-metal", FLAT_SHELL),
@@ -100,7 +105,9 @@ def check_feature_trees(root, channel, profiles=FEATURE_TREES, *, report=False, 
             args += ["--all-targets"]
         else:
             target = "wasm32-unknown-unknown" if label in {"flat-shell", "flat"} else "all"
-            args += ["--no-default-features", "--target", target, "--edges", "normal"]
+            args += ["--no-default-features", "--target", target]
+            if label not in {"headless-tests", "multiplayer-tests"}:
+                args += ["--edges", "normal"]
             if features:
                 args += ["--features", features]
         result = (read or subprocess.run)(args, cwd=root, text=True, capture_output=True)
@@ -514,8 +521,30 @@ def check_platform_sources(root):
     return errors
 
 
-def check_skills(root):
+RETIRED_ENGINE_TYPES = re.compile(r"\b(?:SkyGame|SceneContributions|DeviceSite|FrameHost)\b")
+ENGINE_EXAMPLE = re.compile(r"\b(?:crates|tools|scripts|examples)/[\w/.-]+\.(?:rs|wgsl|py|toml)\b")
+
+
+def check_contributor_examples(root):
+    """Check current guidance even when a code move leaves all Markdown unchanged.
+
+    Normal links miss backticked filenames and the examples inside code fences.
+    Restrict the retired names to this skill so historical documents can quote them.
+    """
+    folder = root / ".agents/skills/thrum-engineering"
     errors = []
+    for path in sorted(folder.rglob("*.md")):
+        for line, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for name in RETIRED_ENGINE_TYPES.findall(text):
+                errors.append(f"{path.relative_to(root)}:{line}: example uses retired engine type {name}")
+            for name in ENGINE_EXAMPLE.findall(text):
+                if not (root / name).is_file():
+                    errors.append(f"{path.relative_to(root)}:{line}: missing example source {name}")
+    return errors
+
+
+def check_skills(root):
+    errors = check_contributor_examples(root)
     for path in (root / ".agents/skills").glob("*/SKILL.md"):
         match = re.match(r"---\n(.*?)\n---", path.read_text(encoding="utf-8"), re.S)
         if not match:
@@ -661,50 +690,113 @@ def long_test_list(text):
     return listed, errors
 
 
-MOD_TOKEN = re.compile(r"[{}]|\bmod\s+(\w+)\s*([;{])")
-MOD_FILE = re.compile(r"mod\s+\w+\s*;")
-PATH_ATTRIBUTE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:pub(?:\([^)]*\))?\s+)?$')
+def module_files(root_file, module=None, sources=None):
+    """Literal Rust files reachable from this Cargo target across all cfg alternatives.
 
-
-def module_files(root_file, module=None):
-    """The root file of a test binary and every file its `mod name;` declarations reach, or with `module`
-    only the files of that one module of the root.
-
-    A declaration inside an inline module, as `mod error_types { mod lane; }`, resolves under that module's
-    folder, as Rust resolves it.
+    A test filter selects the root declaration by name, even if its file has an explicit
+    path. As in rustc, a named path or include resolves children alongside that file.
     """
-    seen, pending = [], [root_file]
+    sources = sources or rust_imports.Sources(root_file.parent)
+    seen, visited, pending = {}, set(), [(root_file, root_file.parent)]
     while pending:
-        path = pending.pop()
-        if path in seen or not path.is_file():
+        path, own = pending.pop()
+        if (path, own) in visited:
             continue
-        seen.append(path)
-        text = text_of(path)
-        own = path.parent if path == root_file or path.name == "mod.rs" else path.parent / path.stem
-        inline, depth = [], 0  # inline modules open around this point, as (depth outside, name)
-        code = mask(text, strings=True)
-        # Counting every brace is slow, and what follows the last declaration changes nothing.
-        last = max((declared.end() for declared in MOD_FILE.finditer(code)), default=0)
-        for match in MOD_TOKEN.finditer(code, 0, last):
-            if match.group(0) == "{":
-                depth += 1
-            elif match.group(0) == "}":
-                depth -= 1
-                if inline and inline[-1][0] == depth:
-                    inline.pop()
-            elif match.group(2) == "{":
-                inline.append((depth, match.group(1)))
-                depth += 1
-            elif module and path == root_file and module != (inline[0][1] if inline else match.group(1)):
+        visited.add((path, own))
+        links = sources.links_from(path)
+        if links is None:
+            continue
+        seen[path] = None
+        for outer, kind, value in links:
+            if module and path == root_file and outer != module:
                 continue
+            if kind == "module":
+                child = own / value
+                pending += [(child.with_suffix(".rs"), child), (child / "mod.rs", child)]
             else:
-                folder = own.joinpath(*(name for _, name in inline))
-                attribute = PATH_ATTRIBUTE.search(text[max(0, match.start() - 300):match.start()])
-                if attribute:
-                    pending.append((path.parent / attribute.group(1)).resolve())
-                else:
-                    pending += [folder / f"{match.group(1)}.rs", folder / match.group(1) / "mod.rs"]
-    return seen[1:] if module else seen
+                parent = own if kind == "inline" else path.parent
+                child = (parent / value).resolve()
+                pending.append((child, child.parent))
+    return list(seen)[1:] if module else list(seen)
+
+
+def ordinary_modules(root, path, sources):
+    """Walk both ordinary file spellings using the same inventory as the syntax guard.
+
+    Explicit paths, includes and files outside that inventory use the full resolver.
+    """
+    if not path.is_relative_to(root):
+        return None
+    name = path.relative_to(root).as_posix()
+    pending = [(name, name.rpartition("/")[0])]
+    seen = {}
+    while pending:
+        file, own = pending.pop()
+        if file in seen:
+            continue
+        links = sources.links.get(file)
+        if not isinstance(links, list):
+            return None
+        seen[file] = None
+        for _, kind, part in links:
+            if kind != "module":
+                return None
+            child = own + "/" + part
+            for source in (child + ".rs", child + "/mod.rs"):
+                if source in sources.links:
+                    pending.append((source, child))
+    return [root / name for name in seen]
+
+
+def module_reader(root, metadata, sources, known, only=None):
+    """Share syntax and traversals across source, test, long-test and feature guards."""
+    affected = {parent for name in only or () for parent in (root / name).parents}
+    members = set(metadata["workspace_members"])
+    folders = [Path(p["manifest_path"]).parent for p in metadata["packages"] if p["id"] in members]
+    selected = tuple(f.relative_to(root).as_posix() + "/" for f in folders
+                     if (only is None or f in affected) and f.is_relative_to(root))
+    sources.declarations(p for p in known if p.endswith(".rs") and p.startswith(selected)
+                         and not p.startswith("tests/fixtures/"))
+
+    @cache
+    def read(path, module=None):
+        if only is not None and module is None:
+            ordinary = ordinary_modules(root, path, sources)
+            if ordinary is not None:
+                return ordinary
+        return module_files(path, module, sources)
+    return read
+
+
+def check_source_modules(root, metadata, modules_of=module_files, only=None):
+    """Reject abandoned Rust under src/ even when just the declaring parent changed.
+
+    This checks declarations across cfg alternatives. Cargo still decides which
+    target compiles a file and named test verdicts prove that its cases ran.
+    """
+    touched = {parent for name in only or () for parent in (root / name).parents}
+    members, errors = set(metadata["workspace_members"]), []
+    for package in metadata["packages"]:
+        folder = Path(package["manifest_path"]).parent
+        if package["id"] not in members or (only is not None and folder not in touched):
+            continue
+        src = folder / "src"
+        if not src.is_dir():
+            continue
+        missing = set(rust_under(src))
+        targets = [Path(target["src_path"]) for target in package["targets"]]
+        for target in sorted(targets, key=lambda path: not path.is_relative_to(src)):
+            if not missing:
+                break
+            missing.difference_update(modules_of(target))
+        if missing and only is not None:
+            # Generated and ignored Rust can be reached through an otherwise ordinary parent.
+            for target in targets:
+                missing.difference_update(module_files(target))
+        for path in sorted(missing):
+            errors.append(f"{path.relative_to(root).as_posix()}: no Cargo target of {package['name']} "
+                          f"reaches this source file. Declare it in its owning module or remove the abandoned file.")
+    return errors
 
 
 def check_test_files_compiled(root, metadata, modules_of=module_files):
@@ -760,7 +852,7 @@ def check_long_tests(root, metadata, list_text, modules_of=module_files):
             for name, entry in listed:
                 binary, _, module = entry.partition("::")
                 if module and (name, binary) == (package["name"], target["name"]):
-                    for path in module_files(source, module):
+                    for path in modules_of(source, module):
                         reached.add((name, entry))
                         binaries.setdefault(path, set()).add((name, entry))
     for package, entry in sorted(listed - targets - reached):
@@ -1117,6 +1209,43 @@ def check_crate_policy(root):
     return errors, metadata, channel
 
 
+def source_targets(root, known):
+    """Reuse Cargo's source roots for body edits. Full checks still ask Cargo.
+
+    A target can appear or disappear without touching a manifest. Include the
+    complete workspace inventory, including untracked paths, and manifest bytes.
+    """
+    folder = root / "target"
+    if not folder.is_dir():
+        return workspace_metadata(root)[0]
+    manifests = {root / path for path in known if path.endswith(("Cargo.toml", "Cargo.lock"))}
+    inputs = manifests | {root / "rust-toolchain.toml"}
+    home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    for directory in (home, *(base / ".cargo" for base in (root, *root.parents))):
+        inputs.update(directory / name for name in ("config", "config.toml"))
+    environment = {k: v for k, v in os.environ.items()
+                   if k.startswith(("CARGO_", "RUST", "HOST", "TARGET")) or k == "PATH"}
+    stamp = sha256(Path(__file__).read_bytes())
+    stamp.update(os.fsencode(root))
+    stamp.update(json.dumps(environment, sort_keys=True).encode())
+    stamp.update(os.fsencode("\0".join(known)))
+    for path in sorted(inputs):
+        if path.is_file():
+            stamp.update(os.fsencode(path) + b"\0" + sha256(path.read_bytes()).digest())
+    version = stamp.hexdigest()
+    path = folder / "source-targets.json"
+    previous = rust_imports.read_cache(path, version)
+    if previous:
+        return previous
+    metadata, _ = workspace_metadata(root)
+    if all(Path(pkg["manifest_path"]) in manifests for pkg in metadata["packages"]):
+        packages = [{key: pkg[key] for key in ("id", "name", "manifest_path", "targets")}
+                    for pkg in metadata["packages"]]
+        rust_imports.write_cache(path, version, {"workspace_members": metadata["workspace_members"],
+                                                 "packages": packages})
+    return metadata
+
+
 def only(paths):
     """The checks that need nothing but the named files, and the crate policy when one of them decides it.
     A path may be of a file the change deleted."""
@@ -1124,14 +1253,15 @@ def only(paths):
     markdown = [ROOT / path for path in files if path.endswith(".md")]
     known = shape_rules.files_in(ROOT)
     errors = check_links(ROOT, markdown, known)[0] if markdown else []
-    errors += shape_rules.check_files(ROOT, paths, known)
+    sources = rust_imports.Sources(ROOT)
+    errors += shape_rules.check_files(ROOT, paths, known, sources)
     errors += sim2d_profile.simulation_source_errors(ROOT, files)
     errors += check_skills(ROOT)
     errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
     if any(path.startswith("scripts/") and path.endswith(".py") for path in paths):
         errors += check_script_imports(ROOT, tracked_scripts(known))
-    errors += ported.check(ROOT)
+    errors += ported.check(ROOT, known)
     rust = [ROOT / path for path in files if path.endswith(".rs") and path.startswith(RUST_ROOTS)]
     errors += check_rust_layout(ROOT, rust)[0]
     if maturity_ledger.LEDGER in files:
@@ -1149,11 +1279,14 @@ def only(paths):
             read = dev_features.tree_reader(ROOT, metadata, known, quick=True)
         errors += dev_features.check(ROOT, metadata, channel, read=read)
     folders = {ROOT / path[:path.index("/tests/")] for path in paths if "/tests/" in path and path.endswith(".rs")}
-    if folders:
-        metadata, _ = workspace_metadata(ROOT)
-        metadata["packages"] = [package for package in metadata["packages"]
-                                if Path(package["manifest_path"]).parent in folders]
-        errors += check_test_files_compiled(ROOT, metadata)
+    if folders or any(path.startswith(RUST_ROOTS) and path.endswith((".rs", "Cargo.toml")) for path in paths):
+        if metadata is None:
+            metadata = source_targets(ROOT, known)
+        modules_of = module_reader(ROOT, metadata, sources, known, paths)
+        errors += check_source_modules(ROOT, metadata, modules_of, paths)
+        if folders:
+            packages = [package for package in metadata["packages"] if Path(package["manifest_path"]).parent in folders]
+            errors += check_test_files_compiled(ROOT, dict(metadata, packages=packages), modules_of)
     return errors
 
 
@@ -1260,18 +1393,20 @@ def main():
         return 0
     files = markdown_files(ROOT)
     errors, links = check_links(ROOT, files)
-    errors += shape_rules.check(ROOT)
+    known = shape_rules.files_in(ROOT)
+    sources = rust_imports.Sources(ROOT)
+    errors += shape_rules.check(ROOT, known=known, sources=sources)
     errors += check_skills(ROOT)
     errors += check_platform_sources(ROOT)
-    errors += rust_compiler.disagreements(ROOT, shape_rules.files_in(ROOT))
-    errors += check_script_imports(ROOT, tracked_scripts())
+    errors += rust_compiler.disagreements(ROOT, known)
+    errors += check_script_imports(ROOT, tracked_scripts(known))
     errors += check_engine_names(ROOT)
     layout_errors, notes = check_rust_layout(ROOT, rust_files(ROOT))
     errors += layout_errors
     for note in notes:
         print(f"note: {note}", file=sys.stderr)
     errors += maturity_ledger.check(ROOT)
-    errors += ported.check(ROOT)
+    errors += ported.check(ROOT, known)
     crate_errors, metadata, channel = check_crate_policy(ROOT)
     errors += crate_errors
     cli_profile = (ROOT / "crates/thrum-cli/support/portable-profile.toml").read_bytes()
@@ -1280,13 +1415,14 @@ def main():
         errors.append("the packaged portable profiles must match each other and the workspace profile")
     errors += check_shipping_runtime_closures(ROOT, channel)
     errors += check_sdk_headless_closure(ROOT, channel)
-    read = dev_features.tree_reader(ROOT, metadata, shape_rules.files_in(ROOT), quick=False)
+    read = dev_features.tree_reader(ROOT, metadata, known, quick=False)
     errors += check_feature_trees(ROOT, channel, read=read)
     errors += dev_features.check(ROOT, metadata, channel, read=read)
     long_tests = (ROOT / LONG_TESTS).read_text(encoding="utf-8")
-    # These three guards inspect the same test and library roots. Share
+    # These guards inspect the same test and library roots. Share
     # their Rust module walks for this invocation only.
-    modules_of = cache(module_files)
+    modules_of = module_reader(ROOT, metadata, sources, known)
+    errors += check_source_modules(ROOT, metadata, modules_of)
     errors += check_test_files_compiled(ROOT, metadata, modules_of)
     errors += check_long_tests(ROOT, metadata, long_tests, modules_of)
     errors += check_feature_tests(ROOT, metadata, long_tests, modules_of)

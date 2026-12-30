@@ -22,8 +22,6 @@ mod doors3d;
 mod doors3d_match;
 mod draw3d;
 mod draw_shapes;
-#[cfg(all(feature = "dev", feature = "play"))]
-mod engine_shaders;
 mod feature_closure;
 mod first_person;
 mod footing;

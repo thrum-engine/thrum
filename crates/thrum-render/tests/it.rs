@@ -28,6 +28,8 @@ mod driven_world_observer;
 mod dynamic_scale;
 mod edr_transform;
 mod effect_state;
+#[cfg(live_shaders)]
+mod engine_shaders;
 mod error_types;
 mod extract;
 mod far_aerial_gpu;

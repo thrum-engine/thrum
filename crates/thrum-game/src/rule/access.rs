@@ -214,7 +214,7 @@ impl Signature {
         types
     }
 
-    pub(super) fn reads_family(&self) -> bool {
+    pub(crate) fn reads_family(&self) -> bool {
         self.0
             .iter()
             .any(|parameter| matches!(parameter, Parameter::Family))

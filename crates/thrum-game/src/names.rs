@@ -37,6 +37,283 @@ pub(crate) fn engine(name: &str) -> bool {
 /// as a game spells them. The type's schema has its own explicit origin.
 const MOVED: &[(&str, &str)] = &[
     (
+        "thrum::game::save::capture::Captured",
+        "thrum::game::definition::capture::Captured",
+    ),
+    (
+        "thrum::game::save::capture::Capture",
+        "thrum::game::definition::capture::Capture",
+    ),
+    (
+        "thrum::definition::noises::Noises3d",
+        "thrum::walkers3d::senses::Noises3d",
+    ),
+    (
+        "thrum::definition::noises::entry::Noise",
+        "thrum::walkers3d::senses::Noise",
+    ),
+    (
+        "thrum::execution::hit_stop::HitStop",
+        "thrum::scene::hit_stop::HitStop",
+    ),
+    (
+        "thrum::execution::hit_stop::StillRequests",
+        "thrum::scene::hit_stop::StillRequests",
+    ),
+    (
+        "thrum::execution::phase::Phase",
+        "thrum::scene::phase::Phase",
+    ),
+    (
+        "thrum::execution::phase::PhaseMut",
+        "thrum::scene::phase::PhaseMut",
+    ),
+    (
+        "thrum::execution::phase::PhaseRequests",
+        "thrum::scene::phase::PhaseRequests",
+    ),
+    (
+        "thrum::execution::phase::SceneRequests",
+        "thrum::scene::phase::SceneRequests",
+    ),
+    (
+        "thrum::execution::phase::Scenes",
+        "thrum::scene::phase::Scenes",
+    ),
+    (
+        "thrum::execution::scene::players::PlayerLine",
+        "thrum::scene::players::PlayerLine",
+    ),
+    (
+        "thrum::execution::scene::players::PlayerSpawn",
+        "thrum::scene::players::PlayerSpawn",
+    ),
+    (
+        "thrum::game::host::scene::PhaseBlock",
+        "thrum::scene::PhaseBlock",
+    ),
+    (
+        "thrum::game::host::scene::PhaseDuration",
+        "thrum::scene::PhaseDuration",
+    ),
+    ("thrum::game::host::scene::Scene", "thrum::scene::Scene"),
+    (
+        "thrum::game::host::scene::SceneCamera",
+        "thrum::scene::SceneCamera",
+    ),
+    (
+        "thrum::game::host::scene::SceneDescription",
+        "thrum::scene::SceneDescription",
+    ),
+    ("thrum::execution::Condition", "thrum::rule::Condition"),
+    (
+        "thrum::execution::ConfiguredRules",
+        "thrum::rule::ConfiguredRules",
+    ),
+    ("thrum::execution::Deal", "thrum::input::offer::Deal"),
+    ("thrum::execution::Deals", "thrum::input::offer::Deals"),
+    ("thrum::execution::Invocation", "thrum::rule::Invocation"),
+    (
+        "thrum::execution::ReadFunction",
+        "thrum::rule::ReadFunction",
+    ),
+    ("thrum::execution::Rule", "thrum::rule::Rule"),
+    (
+        "thrum::execution::RuleFunction",
+        "thrum::rule::RuleFunction",
+    ),
+    ("thrum::execution::Rules", "thrum::rule::Rules"),
+    (
+        "thrum::execution::ScheduledFunction",
+        "thrum::rule::ScheduledFunction",
+    ),
+    ("thrum::execution::Scheduling", "thrum::rule::Scheduling"),
+    (
+        "thrum::execution::callbacks::Duration",
+        "thrum::scene::Duration",
+    ),
+    (
+        "thrum::execution::callbacks::SpawnCallback",
+        "thrum::scene::SpawnCallback",
+    ),
+    (
+        "thrum::execution::input::BotInputWrites",
+        "thrum::input::BotInputWrites",
+    ),
+    (
+        "thrum::execution::input::BotInputs",
+        "thrum::input::BotInputs",
+    ),
+    (
+        "thrum::execution::input::InputRead",
+        "thrum::input::InputRead",
+    ),
+    ("thrum::execution::input::Inputs", "thrum::input::Inputs"),
+    (
+        "thrum::execution::levels::LevelLoan",
+        "thrum::rule::levels::LevelLoan",
+    ),
+    (
+        "thrum::execution::levels::deep::Level3dLoan",
+        "thrum::rule::levels::deep::Level3dLoan",
+    ),
+    (
+        "thrum::execution::params::Context",
+        "thrum::rule::params::Context",
+    ),
+    (
+        "thrum::execution::params::ControlArgument",
+        "thrum::rule::params::ControlArgument",
+    ),
+    (
+        "thrum::execution::params::ControlEdit",
+        "thrum::rule::params::ControlEdit",
+    ),
+    (
+        "thrum::execution::params::Emit",
+        "thrum::rule::params::Emit",
+    ),
+    (
+        "thrum::execution::params::Events",
+        "thrum::rule::params::Events",
+    ),
+    (
+        "thrum::execution::params::Param",
+        "thrum::rule::params::Param",
+    ),
+    (
+        "thrum::execution::params::ParameterList",
+        "thrum::rule::params::ParameterList",
+    ),
+    (
+        "thrum::execution::params::Random",
+        "thrum::rule::params::Random",
+    ),
+    (
+        "thrum::execution::params::ReadContext",
+        "thrum::rule::params::ReadContext",
+    ),
+    (
+        "thrum::execution::params::ReadOnly",
+        "thrum::rule::params::ReadOnly",
+    ),
+    ("thrum::execution::params::Res", "thrum::rule::params::Res"),
+    (
+        "thrum::execution::params::ResMut",
+        "thrum::rule::params::ResMut",
+    ),
+    (
+        "thrum::execution::params::StepWork",
+        "thrum::rule::params::StepWork",
+    ),
+    (
+        "thrum::execution::query::Disabled",
+        "thrum::rule::query::Disabled",
+    ),
+    (
+        "thrum::execution::query::Editing",
+        "thrum::rule::query::Editing",
+    ),
+    ("thrum::execution::query::Iter", "thrum::rule::query::Iter"),
+    (
+        "thrum::execution::query::IterMut",
+        "thrum::rule::query::IterMut",
+    ),
+    (
+        "thrum::execution::query::Matched",
+        "thrum::rule::query::Matched",
+    ),
+    (
+        "thrum::execution::query::Mutable",
+        "thrum::rule::query::Mutable",
+    ),
+    (
+        "thrum::execution::query::PageRows",
+        "thrum::rule::query::PageRows",
+    ),
+    (
+        "thrum::execution::query::Query",
+        "thrum::rule::query::Query",
+    ),
+    (
+        "thrum::execution::query::ReadProjection",
+        "thrum::rule::query::ReadProjection",
+    ),
+    ("thrum::execution::query::Rows", "thrum::rule::query::Rows"),
+    (
+        "thrum::execution::query::RuleProjection",
+        "thrum::rule::query::RuleProjection",
+    ),
+    (
+        "thrum::execution::query::RuleReadProjection",
+        "thrum::rule::query::RuleReadProjection",
+    ),
+    (
+        "thrum::execution::query::SamplePoses",
+        "thrum::rule::query::SamplePoses",
+    ),
+    (
+        "thrum::execution::query::Single",
+        "thrum::rule::query::Single",
+    ),
+    ("thrum::execution::query::With", "thrum::rule::query::With"),
+    (
+        "thrum::execution::query::WithDisabled",
+        "thrum::rule::query::WithDisabled",
+    ),
+    (
+        "thrum::execution::query::Without",
+        "thrum::rule::query::Without",
+    ),
+    (
+        "thrum::execution::query::WriteColumn",
+        "thrum::rule::query::WriteColumn",
+    ),
+    (
+        "thrum::execution::query::projection::Data",
+        "thrum::rule::query::sealed::Data",
+    ),
+    (
+        "thrum::execution::query::projection::Filter",
+        "thrum::rule::query::Filter",
+    ),
+    (
+        "thrum::execution::query::projection::Members",
+        "thrum::rule::query::Members",
+    ),
+    (
+        "thrum::execution::query::projection::QueryData",
+        "thrum::rule::query::QueryData",
+    ),
+    (
+        "thrum::execution::query::projection::Row",
+        "thrum::rule::query::Row",
+    ),
+    (
+        "thrum::execution::query::projection::Select",
+        "thrum::rule::query::sealed::Filter",
+    ),
+    (
+        "thrum::execution::tiles::GlyphSpawn",
+        "thrum::level::tiles::GlyphSpawn",
+    ),
+    (
+        "thrum::execution::tiles::MatchGlyph",
+        "thrum::level::tiles::MatchGlyph",
+    ),
+    (
+        "thrum::execution::tiles::TileSpawn",
+        "thrum::level::tiles::TileSpawn",
+    ),
+    (
+        "thrum::execution::tiles::Tileset",
+        "thrum::level::tiles::Tileset",
+    ),
+    (
+        "thrum::execution::workers::Workers",
+        "thrum::rule::workers::Workers",
+    ),
+    (
         "thrum::sound::track::MusicAsset",
         "thrum::sound::MusicAsset",
     ),
@@ -929,6 +1206,39 @@ mod tests {
         assert_eq!(
             type_name::<dyn crate::HostPanel<(), ()>>(),
             "dyn thrum::game::multiplayer::lobby::setup::HostPanel<(), ()>"
+        );
+    }
+
+    #[test]
+    fn scenes_rules_and_nested_query_arguments_keep_their_declared_names() {
+        type Builder = (crate::SceneCamera, crate::Tileset, crate::ConfiguredRules);
+        type Roster = (crate::Scene, crate::PlayerLine<'static>);
+        type Parameter = crate::Query<'static, Entity, crate::Disabled>;
+        type Draw = (
+            crate::__derive::Invocation<()>,
+            crate::Random,
+            crate::__derive::Duration,
+        );
+        assert_eq!(
+            type_name::<Builder>(),
+            "(thrum::scene::SceneCamera, thrum::level::tiles::Tileset, thrum::rule::ConfiguredRules)"
+        );
+        assert_eq!(
+            type_name::<Roster>(),
+            "(thrum::scene::Scene, thrum::scene::players::PlayerLine<'_>)"
+        );
+        assert_eq!(
+            type_name::<Parameter>(),
+            "thrum::rule::query::Query<'_, thrum::entity::Entity, thrum::rule::query::Disabled>"
+        );
+        assert_eq!(
+            type_name::<Draw>(),
+            "(thrum::rule::Invocation<()>, thrum::rule::params::Random, thrum::scene::Duration)"
+        );
+        #[cfg(not(thrum_flat))]
+        assert_eq!(
+            type_name::<crate::Noises3d>(),
+            "thrum::walkers3d::senses::Noises3d"
         );
     }
 

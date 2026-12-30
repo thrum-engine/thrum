@@ -3,13 +3,11 @@
 use super::{EventCursor, FrameArgument, FrameContext, standing::Showing};
 use crate::{
     Entity, Pose2d, Pose3d, Result, Transform2d, Transform3d,
-    rule::{
-        access::Column,
-        query::{
-            Filter, PageRows, Query, ReadProjection, Rows, SamplePoses, Single, frame_columns,
-            one_frame_row, page_query,
-        },
+    execution::query::{
+        Filter, PageRows, Query, ReadProjection, Rows, SamplePoses, Single, frame_columns,
+        one_frame_row, page_query,
     },
+    rule::access::Column,
 };
 use thrum_core::Handle;
 /// The picture a frame function's query reads.

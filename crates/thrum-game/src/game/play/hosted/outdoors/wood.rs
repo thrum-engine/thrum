@@ -35,7 +35,9 @@ struct Shown {
 }
 
 /// Make a place for the woods, and what draws them if the level has some.
-pub(super) fn prepare(game: crate::game::PublishedView<'_>) -> (Woods, FeaturePlace) {
+pub(super) fn prepare(
+    game: crate::game::screen::published::PublishedView<'_>,
+) -> (Woods, FeaturePlace) {
     let woods = Woods {
         place: FeaturePlace::named(thrum_render::contribution::FeatureSlot::Woods),
         feed: WoodFeed::default(),
@@ -60,7 +62,7 @@ impl Woods {
     /// Bring the woods to the level and the weather of a picture.
     pub(super) fn show(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         assets: &AssetReader,
         source: SourceTick,
         alpha: f32,

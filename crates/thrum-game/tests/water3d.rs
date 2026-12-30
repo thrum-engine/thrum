@@ -659,6 +659,7 @@ fn two_lakes() -> Game {
         .scene(|scene: &mut Scene| {
             scene.on_enter(rules::basins);
             scene.rules(rules::raise);
+            #[cfg(feature = "multiplayer")]
             scene.players().spawn(rules::guest);
         })
 }
@@ -688,6 +689,7 @@ fn raising_one_lake_moves_its_shore_without_a_level_build() -> Result {
     Ok(())
 }
 
+#[cfg(feature = "multiplayer")]
 #[test]
 fn late_join_reads_both_lake_heights_without_pouring() -> Result {
     let mut table = TestMatch::new(|| two_lakes().multiplayer(Multiplayer::players(1..=4)))?;

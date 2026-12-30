@@ -17,7 +17,7 @@ pub(crate) struct Snapshot {
     pub(crate) state: AuthorityState,
     pub(crate) columns: Columns,
     pub(crate) resources: Arc<Resources>,
-    pub(in crate::game::multiplayer) failed: bool,
+    pub(super) failed: bool,
     pub(crate) emissions: EventHistory,
 }
 
@@ -25,11 +25,7 @@ pub(crate) struct Snapshot {
 pub(crate) struct EventHistory(VecDeque<Arc<emissions::Batch>>);
 
 impl EventHistory {
-    pub(in crate::game::multiplayer) fn display(
-        &self,
-        screen: &mut ScreenEmissions,
-        confirmed: u64,
-    ) {
+    pub(in crate::game) fn display(&self, screen: &mut ScreenEmissions, confirmed: u64) {
         screen.predict(&self.0, confirmed);
     }
 

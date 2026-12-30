@@ -1,5 +1,5 @@
 //! Permit handles are tied to the runtime which issued them.
-use crate::definition::{column::Bindings, program::Program};
+use crate::{definition::column::Bindings, execution::program::Program};
 use thrum_core::sim::{GameRuntime, StructuralPermit, SystemId, TickGame};
 
 pub(crate) const STRUCTURE: u64 = 1;

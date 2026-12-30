@@ -8,11 +8,9 @@ use super::SaveCheck;
 use crate::{
     Data, Entity, Error, Prefab, Result, Transform2d, Transform3d,
     data::{DataReader, DataWriter},
+    execution::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     prefab::{Fields, Origin},
-    rule::{
-        access::Column,
-        params::{Context, Param, ParameterList, ReadContext, ReadOnly},
-    },
+    rule::access::Column,
     runtime::ValueRef,
 };
 

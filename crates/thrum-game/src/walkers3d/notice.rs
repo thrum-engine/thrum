@@ -21,7 +21,7 @@ use crate::{
 
 use super::{
     ground::{self, Rooms},
-    senses::{How, Known, Noise, Senses3d},
+    senses::{How, Known, Senses3d},
     told::Event,
 };
 
@@ -474,7 +474,7 @@ impl Mind {
     /// Take in the noises that he hears.
     fn listen(
         &mut self,
-        noises: &[Noise],
+        noises: &crate::Noises3d,
         rooms: Option<&Rooms<'_>>,
         tick: Tick,
         body: &impl Fn(Entity) -> Option<Body>,
@@ -482,27 +482,29 @@ impl Mind {
         let senses = &mut self.senses;
         let mut loudest: Option<(Num, Vec3, Seconds)> = None;
         let parted = rooms.map(|rooms| rooms.listening(senses.at));
-        for (index, noise) in noises.iter().enumerate() {
-            let off = noise.place - senses.at;
-            let louder = noise.carries * senses.hears - off.length();
+        for (index, noise) in noises.sounds().enumerate() {
+            let off = noise.place() - senses.at;
+            let louder = noise.carries() * senses.hears - off.length();
             // Nobody hears himself. Whoever cries out stands where the cry is.
             let here = || vec3(off.x, 0, off.z).length() < 0.5 && off.y.abs() < 2.5;
-            let own = noise.by == Some(self.watcher.who) || noise.tells.is_some() && here();
+            let own = noise.by() == Some(self.watcher.who) || noise.tells().is_some() && here();
             if louder < 0 || own {
                 continue;
             }
             // A shut door takes half of it.
-            let muffled = parted.as_ref().is_some_and(|shut| shut(index, noise.place));
+            let muffled = parted
+                .as_ref()
+                .is_some_and(|shut| shut(index, noise.place()));
             let louder = if muffled {
-                louder - noise.carries * senses.hears / 2
+                louder - noise.carries() * senses.hears / 2
             } else {
                 louder
             };
             if louder < 0 {
                 continue;
             }
-            let mut heard = (noise.place, Seconds::ZERO);
-            if let Some((who, place, ago)) = noise.tells {
+            let mut heard = (noise.place(), Seconds::ZERO);
+            if let Some((who, place, ago)) = noise.tells() {
                 match who.and_then(body) {
                     Some(told) if senses.watches(&told) => {
                         if told.who != self.watcher.who {

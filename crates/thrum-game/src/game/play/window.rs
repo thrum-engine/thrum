@@ -2,9 +2,9 @@
 
 use thrum_app::{WindowAsk, WindowState};
 
-use crate::{
-    frame::menu::{Pace, PictureOptions},
-    game::TestGame,
+use {
+    crate::TestGame,
+    crate::frame::menu::{Pace, PictureOptions},
 };
 
 impl TestGame {

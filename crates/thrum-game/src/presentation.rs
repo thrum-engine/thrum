@@ -25,25 +25,6 @@ pub(crate) struct PublishedPair {
     cast: cast::Cast,
 }
 
-#[cfg(all(
-    feature = "dev",
-    thrum_ui,
-    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-))]
-impl Presentation {
-    pub(crate) fn trace(&self) -> Option<&crate::game::screen::trace::Screen> {
-        self.trace.as_deref()
-    }
-
-    pub(crate) fn put_trace(&mut self, screen: Box<crate::game::screen::trace::Screen>) {
-        self.trace = Some(screen);
-    }
-
-    pub(crate) fn take_trace(&mut self) -> Option<Box<crate::game::screen::trace::Screen>> {
-        self.trace.take()
-    }
-}
-
 impl Presentation {
     pub(crate) fn accept_publication(&mut self, world: crate::runtime::PublishedWorld) {
         for viewer in &mut self.viewers {
@@ -75,12 +56,8 @@ impl PublishedPair {
 
 /// The sights, sounds and feedback of one display. A redraw cannot advance the world.
 pub(crate) struct Presentation {
-    #[cfg(all(
-        feature = "dev",
-        thrum_ui,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    trace: Option<Box<crate::game::screen::trace::Screen>>,
+    #[cfg(feature = "dev")]
+    mark: Option<Box<crate::game::screen::mark::Mark>>,
     #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
     lent_picture: bool,
     /// Screen selected by the renderer while sampling one display.
@@ -331,15 +308,11 @@ impl Presentation {
         Self {
             #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
             lent_picture: false,
-            #[cfg(all(
-                feature = "dev",
-                thrum_ui,
-                any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-            ))]
-            trace: None,
             #[cfg(thrum_play)]
             eye_index: 0,
             published,
+            #[cfg(feature = "dev")]
+            mark: None,
             saves: SaveView::default(),
             #[cfg(feature = "dev")]
             tuned: Tuned::default(),
@@ -367,6 +340,18 @@ impl Presentation {
     }
     pub(crate) fn primary_mut(&mut self) -> &mut ViewerScreen {
         &mut self.viewers[0]
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn mark(&self) -> Option<&crate::game::screen::mark::Mark> {
+        self.mark.as_deref()
+    }
+    #[cfg(feature = "dev")]
+    pub(crate) fn replace_mark(
+        &mut self,
+        mark: Option<Box<crate::game::screen::mark::Mark>>,
+    ) -> Option<Box<crate::game::screen::mark::Mark>> {
+        std::mem::replace(&mut self.mark, mark)
     }
 
     pub(crate) fn published(&self) -> &PublishedPair {

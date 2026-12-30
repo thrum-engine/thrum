@@ -9,8 +9,9 @@ use thrum_sim3d::Vector3;
 
 use crate::{
     Body3d, Collider3d, DoorUsed3d, Emit, Entity, Error, Family, Level3d, Num, Players, Query,
-    Random, Result, Rot3, Seconds, Tick, Transform3d, Vec3, Without, num,
-    rule::workers::Workers,
+    Random, Result, Rot3, Seconds, Tick, Transform3d, Vec3, Without,
+    execution::workers::Workers,
+    num,
     space::Filter,
     space3d::{from_point, point},
     vec3,

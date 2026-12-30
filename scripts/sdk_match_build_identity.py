@@ -15,7 +15,7 @@ SWEEP = "crates/thrum-sim2d/src/sweep.rs"
 # lower side then answers for its upper one.
 FACE = "(radius == N::ZERO).then_some(normal)"
 NO_FACE = "None"
-TEST = "game::multiplayer::tests::build_identity::the_collision_build_is_part_of_negotiation"
+TEST = "game::host::matches::tests::build_identity::the_collision_build_is_part_of_negotiation"
 
 
 def screen_identity(tree, rows):
@@ -43,11 +43,11 @@ def screen_identity(tree, rows):
         (identity,) = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
         return identity
 
-    for source in ("play/hosted/presenter.rs", "screen/ribbon.rs", "screen/interface/paint.rs",
-                   "screen/interface/layout/page.rs"):
+    for source in ("play/hosted/presenter.rs", "screen/ribbon.rs", "host/screen/trace.rs",
+                   "host/screen/interface/paint.rs", "host/screen/interface/layout/page.rs"):
         assert edited(source) == stock, f"drawing {source} changed the simulation identity"
-    for source in ("screen/interface/route.rs", "screen/interface/layout/ways.rs",
-                   "screen/focus.rs", "screen/keys.rs"):
+    for source in ("host/screen/interface/route.rs", "host/screen/interface/layout/ways.rs",
+                   "host/screen/interface/trace.rs", "host/screen/focus.rs", "screen/keys.rs"):
         assert edited(source) != stock, f"input {source} was omitted from the simulation identity"
 
 

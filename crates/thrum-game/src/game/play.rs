@@ -21,7 +21,7 @@ pub(super) mod web;
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod window;
 
-use super::Game;
+use crate::Game;
 use crate::Result;
 
 /// Construct a candidate inside its library's checked panic boundary.
@@ -38,7 +38,7 @@ use crate::Result;
 #[cfg(all(feature = "dev", target_os = "macos"))]
 #[doc(hidden)]
 pub fn __dev_deliver_game(game: fn() -> Game) -> Result<Game> {
-    super::made(game)
+    crate::game::host::description::made(game)
 }
 
 /// Entry point for the persistent macOS two-part development host.

@@ -16,11 +16,14 @@ def works(root):
     return tomllib.loads((root / LIST).read_text())["work"]
 
 
-def check(root):
+def check(root, known=None):
     """The notices that are not where the list says, and those in our crates that it says nothing of."""
     listed = works(root)
-    said = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates", "tools"], cwd=root,
-                          text=True, capture_output=True, check=True).stdout.split("\0")
+    if known is None:
+        said = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates", "tools"],
+                              cwd=root, text=True, capture_output=True, check=True).stdout.split("\0")
+    else:
+        said = (name for name in known if name.startswith(("crates/", "tools/")))
     notices = {name for name in said if LICENCE.search(name.rpartition("/")[2]) and not name.startswith(TEXTS)
                and name.rpartition(".")[2] not in ("rs", "py") and (root / name).is_file()}
     unknown = sorted(notices - {work["notice"] for work in listed})

@@ -166,11 +166,15 @@ pub(super) mod held;
 pub(super) mod network;
 #[cfg(feature = "multiplayer")]
 use super::multiplayer::{MatchScreen, connection::MatchConnection};
+use super::recording::state::RecordingState;
 use super::save::SaveCoordinator;
-use super::{RecordingState, WorldRun, input, recording, save, seat};
 use crate::{
     run::input::TickInputs,
     runtime::{EventBuffers, TripOutputs},
+};
+use {
+    super::{input, recording, save, seat},
+    crate::run::WorldRun,
 };
 /// A worker can run the admitted input and return the trip. Only this
 /// module can assemble the world, input and outputs or separate them again.
@@ -321,32 +325,7 @@ impl RunSession {
             mode,
             inbox,
             world: seat::WorldSeat::new(world),
-            record: RecordingState {
-                displaced: recording::Displaced::default(),
-                #[cfg(feature = "dev")]
-                trace_live: None,
-                #[cfg(all(
-                    feature = "dev",
-                    thrum_ui,
-                    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-                ))]
-                trace_session: None,
-                screen_events: Vec::new(),
-                recording: None,
-                #[cfg(feature = "dev")]
-                edits: 0,
-                #[cfg(any(
-                    all(thrum_play, target_os = "macos"),
-                    all(feature = "dev", not(target_arch = "wasm32"))
-                ))]
-                recorded_file: None,
-                audience: recording::Audience::Maker,
-                #[cfg(feature = "dev")]
-                carried: None,
-                initial_digest: None,
-                initial_entry,
-                initial_image,
-            },
+            record: RecordingState::new(initial_entry, initial_image),
             saves: SaveCoordinator::new(storage),
             controls: InputQueue {
                 pending_commands: Vec::new(),
@@ -468,8 +447,11 @@ impl RunSession {
         self.mode = SessionMode::MatchGuest { windowed_host };
     }
     #[cfg(all(feature = "multiplayer", thrum_play))]
-    pub(super) fn leave_match(&mut self) {
+    pub(super) fn leave_match(&mut self) -> Vec<u64> {
+        self.world.attached_mut().stop_prediction();
         self.mode = SessionMode::Solo;
+        self.network.match_screen = None;
+        self.network.abandon_orders()
     }
 
     pub(super) fn begin_replay(&mut self, playback: recording::Playback) {
@@ -727,12 +709,6 @@ impl MatchState {
             all
         };
         tickets
-    }
-
-    #[cfg(thrum_play)]
-    pub(super) fn leave_screen(&mut self) -> Vec<u64> {
-        self.match_screen = None;
-        self.abandon_orders()
     }
 }
 

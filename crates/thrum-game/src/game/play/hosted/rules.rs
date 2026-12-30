@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 use thrum_core::sim::RuntimeEndpoint;
 use thrum_render::frame::{FrameWorker, SendFault};
 
-use crate::{
-    Error, Result,
-    game::{TestGame, admission::Admission, seat::Borrower, session::Trip},
-    run::input::TickInputs,
+use {
+    crate::game::host::admission::Admission,
+    crate::game::seat::Borrower,
+    crate::game::session::Trip,
+    crate::run::input::TickInputs,
+    crate::{Error, Result, TestGame},
 };
 
 struct Return {

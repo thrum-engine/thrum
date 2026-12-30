@@ -1,17 +1,9 @@
 use crate::definition::registration::RuleSource;
 
-/// The module whose named functions a checked game may register.
-///
-/// ```standalone_crate
-/// use thrum::{Game, Scene, rules_module};
-/// mod rules { pub fn step() {} }
-/// fn main() {
-/// let _game = Game::new("Checked").add(rules_module!(crate::rules))
-///     .scene(|scene: &mut Scene| scene.rules(rules::step));
-/// }
-/// ```
+/// A module declaration whose entry point is supplied by the caller.
 #[derive(Clone, Copy)]
-pub struct RulesModule {
+pub struct Declaration<E: Copy> {
+    kind: std::marker::PhantomData<E>,
     caller: &'static str,
     path: &'static str,
     defining_crate: Option<&'static str>,
@@ -26,7 +18,7 @@ pub struct RulesModule {
         thrum_play,
         any(target_os = "macos", target_arch = "wasm32")
     ))]
-    pub(super) entry: Option<fn() -> super::Game>,
+    pub(super) entry: Option<E>,
     packaged_pass: Option<&'static str>,
     build: (
         Option<&'static str>,
@@ -36,7 +28,7 @@ pub struct RulesModule {
     ),
 }
 
-impl RulesModule {
+impl<E: Copy> Declaration<E> {
     /// Construct the declaration emitted by [`crate::rules_module!`].
     ///
     /// ```
@@ -56,6 +48,7 @@ impl RulesModule {
         ),
     ) -> Self {
         Self {
+            kind: std::marker::PhantomData,
             caller,
             path,
             defining_crate: None,
@@ -94,6 +87,7 @@ impl RulesModule {
         ),
     ) -> Self {
         Self {
+            kind: std::marker::PhantomData,
             caller: "",
             path,
             defining_crate: Some(defining_crate),
@@ -125,7 +119,7 @@ impl RulesModule {
     pub const fn __with_pass_digest(
         mut self,
         digest: Option<&'static str>,
-        entry: Option<fn() -> super::Game>,
+        entry: Option<E>,
     ) -> Self {
         #[cfg(all(
             feature = "dev",
@@ -220,49 +214,4 @@ impl RulesModule {
     pub(super) const fn source(self) -> RuleSource {
         RuleSource::new(self.caller, self.path, self.defining_crate)
     }
-}
-
-/// Declare the rules module of a checked game at its entry point.
-///
-/// ```standalone_crate
-/// mod rules { pub fn advance() {} }
-/// fn main() {
-/// let _game = thrum::Game::new("Rockfall").add(thrum::rules_module!(crate::rules))
-///     .scene(|scene: &mut thrum::Scene| scene.rules(rules::advance));
-/// }
-/// ```
-#[macro_export]
-#[expect(
-    clippy::crate_in_macro_def,
-    reason = "a local rules module belongs to the game invoking the macro"
-)]
-macro_rules! rules_module {
-    (crate::rules) => {{
-        use crate::rules as _;
-        let (layers,names):(&[&str],&[(&str,&str)])=$crate::__derive::layer_names!();
-        let (source, tokens, entry, water) = $crate::__derive::rules_sources!(rules);
-        $crate::RulesModule::declared(
-            module_path!(),
-            "crate::rules",
-            source,
-            option_env!("THRUM_CHECKED_RULES_DIGEST"),
-            (option_env!("THRUM_SDK_CATALOG_JSON"), option_env!("THRUM_SDK_CONTENT_JSON"), match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE")),
-        ).__with_pass_digest(tokens,entry).__with_water(water).__with_names(names).__with_layers(layers)
-    }};
-    (crate::$($module:ident)::+) => {{
-        use crate::$($module)::+ as _;
-        let (layers,names):(&[&str],&[(&str,&str)])=$crate::__derive::layer_names!();
-        $crate::RulesModule::declared(module_path!(), stringify!(crate::$($module)::+), None, None, (None, None, match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE"))).__with_names(names).__with_layers(layers)
-    }};
-    ($dependency:ident) => {{
-        use ::$dependency as _;
-        let (layers,names):(&[&str],&[(&str,&str)])=$crate::__derive::layer_names!();
-        let (name, (source,tokens,entry,water)) = $crate::__derive::rules_dependency!($dependency);
-        $crate::RulesModule::dependency(
-            stringify!($dependency),
-            (name,source),
-            option_env!("THRUM_CHECKED_RULES_DIGEST"),
-            (option_env!("THRUM_SDK_CATALOG_JSON"), option_env!("THRUM_SDK_CONTENT_JSON"), match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE")),
-        ).__with_pass_digest(tokens,entry).__with_water(water).__with_names(names).__with_layers(layers)
-    }};
 }

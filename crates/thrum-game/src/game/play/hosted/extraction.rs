@@ -88,7 +88,7 @@ impl Retained {
         &mut self,
         sink: &mut SpriteSink<'_>,
         page: &PublicationPage,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         assets: &AssetReader,
     ) {
         let patch = self.endpoint.is_some_and(|(id, timeline)| {
@@ -208,7 +208,7 @@ impl Retained {
     fn add_attached(
         &mut self,
         page: &PublicationPage,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         changed: &mut Vec<u32>,
     ) {
         let state = game.state();
@@ -264,7 +264,7 @@ impl Retained {
         &mut self,
         sink: &mut SpriteSink<'_>,
         page: &PublicationPage,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         assets: &AssetReader,
         standing: Standing<'_>,
         slot: u32,
@@ -381,7 +381,7 @@ impl Retained {
     /// The sprites this picture shows unlike the tick: animated, dressed, or among `places`.
     pub(super) fn picture_sprites<'a>(
         &'a self,
-        game: crate::game::PublishedView<'a>,
+        game: crate::game::screen::published::PublishedView<'a>,
         looks: &'a Looks,
         places: &'a [Entity],
     ) -> impl Iterator<Item = PictureSprite> + 'a {
@@ -487,7 +487,7 @@ impl Parts {
     fn of(
         &mut self,
         page: &PublicationPage,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         standing: Standing<'_>,
         parent: Option<Entity>,
         layer: i32,
@@ -580,7 +580,7 @@ impl TileRows {
     fn extract(
         &mut self,
         sink: &mut SpriteSink<'_>,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         assets: &AssetReader,
         patch: bool,
     ) {
@@ -608,7 +608,7 @@ impl TileRows {
     fn refresh(
         &mut self,
         sink: &mut SpriteSink<'_>,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         assets: &AssetReader,
         patch: bool,
     ) {

@@ -53,7 +53,7 @@ pub(super) const MADE: [MadeSoil; SoilAsset::MADE.len()] = [
 impl Lands {
     /// For a game that has hills in a scene, or stands on some with soils already.
     pub(super) fn of(
-        setup: crate::game::RenderSetup<'_>,
+        setup: crate::game::host::handle::RenderSetup<'_>,
         cooked: Option<CookedSource>,
     ) -> Option<Self> {
         let game = setup.view;
@@ -75,7 +75,10 @@ impl Lands {
     /// For the game that a reload brings, which whatever draws the last one's hills shows next.
     #[cfg(feature = "dev")]
     #[cfg(any(test, not(target_os = "ios")))]
-    pub(super) fn again(last: Option<&Self>, setup: crate::game::RenderSetup<'_>) -> Option<Self> {
+    pub(super) fn again(
+        last: Option<&Self>,
+        setup: crate::game::host::handle::RenderSetup<'_>,
+    ) -> Option<Self> {
         let game = setup.view;
         let Some(last) = last.filter(|_| Self::needed(game)) else {
             return Self::of(setup, None);
@@ -88,7 +91,7 @@ impl Lands {
     }
 
     /// Whether a game shows any ground that this draws.
-    pub(super) fn needed(game: crate::game::PublishedView<'_>) -> bool {
+    pub(super) fn needed(game: crate::game::screen::published::PublishedView<'_>) -> bool {
         let mut grounds = game
             .definition
             .views()
@@ -131,7 +134,10 @@ impl Lands {
     }
 
     /// Ask anew who stands in the grass near an eye, or anywhere while nobody has looked yet.
-    pub(super) fn ask_who_stands(&mut self, game: crate::game::PublishedView<'_>) -> bool {
+    pub(super) fn ask_who_stands(
+        &mut self,
+        game: crate::game::screen::published::PublishedView<'_>,
+    ) -> bool {
         let grass = self.has_grass();
         self.trodden.ask(grass, meadow::Eyes::of(game));
         grass
@@ -145,7 +151,7 @@ impl Lands {
     /// Tell the grass of a picture what blows over it and who walks through it.
     pub(super) fn show_grass(
         &mut self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) {
@@ -159,7 +165,7 @@ impl Lands {
     /// Round whom the grass of a picture parts.
     pub(super) fn parted(
         &mut self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         source: SourceTick,
         alpha: f32,
     ) -> Vec<thrum_land_gpu::Walker> {

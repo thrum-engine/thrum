@@ -1,6 +1,5 @@
 //! The standard lobby's declared scene and staged screen choices.
 mod checkpoint;
-mod session;
 mod setup;
 
 pub(in crate::game) use crate::definition::lobby::{LobbyCheckpoint, SetupWire};
@@ -34,6 +33,36 @@ pub(in crate::game) struct Panel {
 }
 
 impl Panel {
+    pub(in crate::game) fn refused(reason: Refusal) -> Self {
+        Self {
+            refused: Some(reason),
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::game) fn ask_again(&mut self) {
+        self.refused = None;
+        self.setup = setup::Draft::default();
+        self.enter = None;
+        self.ready_requested = None;
+    }
+
+    pub(in crate::game) fn allow_edits(&mut self, allowed: bool) {
+        self.can_configure = allowed;
+    }
+    pub(in crate::game) fn proposed(&self) -> Option<&ValueRef> {
+        self.setup.value()
+    }
+    pub(in crate::game) fn offer(&mut self, setting: impl crate::Resource) -> bool {
+        self.setup.offer(setting)
+    }
+    pub(in crate::game) fn confirm(&mut self, count: usize) {
+        self.setup.confirm(count);
+    }
+    pub(in crate::game) fn take_solo(&mut self) -> Option<ValueRef> {
+        self.setup.take_solo()
+    }
+
     pub(in crate::game) fn refusal(&self) -> Option<&'static str> {
         self.refused.map(super::closing::refused)
     }
@@ -66,7 +95,7 @@ impl Panel {
 
     /// Consume only the orders that fit. Entry follows setup because the
     /// selected scene can depend on the most recent setup value.
-    fn stage(&mut self, orders: &mut Vec<Sample>, limit: usize) -> bool {
+    pub(in crate::game) fn stage(&mut self, orders: &mut Vec<Sample>, limit: usize) -> bool {
         let start = orders.len();
         while orders.len() < limit
             && let Some(order) = self.next_order()
@@ -116,6 +145,10 @@ pub(in crate::game) fn decode_ready(
 }
 
 impl ReadyMarks {
+    pub(in crate::game) fn mark(&mut self, player: crate::Player, ready: bool) {
+        self.0.0[player.seat()] = ready.then_some(player);
+    }
+
     pub(in crate::game) fn ready(&self, player: crate::Player) -> bool {
         self.0.0[player.seat()] == Some(player)
     }

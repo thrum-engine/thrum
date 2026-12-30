@@ -27,7 +27,7 @@ pub(super) struct Clouds {
 /// Make the clouds of a game whose scenes have weather, and let its 3D scene be shaded by them.
 /// A weatherless scene explicitly clears the previous scene’s publication.
 pub(super) fn prepare(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     scene: &mut SyntheticScene,
 ) -> Result<Option<(Clouds, Shade)>, GameError> {
     if !game.definition.weather() {
@@ -50,7 +50,7 @@ impl Clouds {
     /// Post the weather of the tick that a picture shows, if its scene has any.
     pub(super) fn show(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         tick: u64,
     ) -> Result<(), FrameError> {
         let state = game.state();

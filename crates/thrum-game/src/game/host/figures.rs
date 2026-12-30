@@ -1,10 +1,7 @@
 //! Model readings and continuity across a live program change.
 #[cfg(any(feature = "dev", debug_assertions))]
 use crate::game::figures::Bodies;
-use crate::{
-    ClothLook, Entity, FigureLook,
-    game::{TestGame, TestScreen},
-};
+use crate::{ClothLook, Entity, FigureLook, TestGame, TestScreen};
 impl TestGame {
     /// A copy of the figures' bodies.
     #[cfg(any(feature = "dev", debug_assertions))]

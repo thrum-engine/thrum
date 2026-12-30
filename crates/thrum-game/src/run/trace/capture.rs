@@ -1,6 +1,7 @@
 use super::{Fields, Inputs, Observation, RuleTrace};
 use crate::{
-    definition::{column::Bindings, program::Slot},
+    definition::column::Bindings,
+    execution::program::Slot,
     runtime::{Candidate, Transition},
 };
 use crate::{

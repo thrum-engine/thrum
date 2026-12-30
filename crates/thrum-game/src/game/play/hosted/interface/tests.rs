@@ -1,5 +1,5 @@
 use super::Display;
-use crate::game::screen::interface::tests::{Item, Line, Page, Part, Placed, font};
+use crate::game::host::screen::interface::tests::{Item, Line, Page, Part, Placed, font};
 use crate::{
     Color, Device, Panel, Size, Style, Theme,
     frame::{

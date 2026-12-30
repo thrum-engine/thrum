@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{data::ImageContext, runtime::Resources, scene::Program};
+use crate::{data::ImageContext, execution::program::Program, runtime::Resources};
 mod restart;
 pub(in crate::game) use restart::Restart;
 mod compatibility;

@@ -6,15 +6,13 @@ use crate::{
     Error, Game, Recording, Result, TestGame,
     game::{
         assets::Assets,
+        host::screen::{interface::Display, trace::Screen},
+        host::trace::{OpenTrace, verify_recorded},
         observation::{Observation, ScreenEvent as Raw},
         recording::{
             Playback,
-            trace::{
-                OpenTrace, Ready, Session, Stopped, changes, incompatible, invalid_tick,
-                verify_recorded,
-            },
+            trace::{Ready, Session, Stopped, changes, incompatible, invalid_tick},
         },
-        screen::{interface::Display, trace::Screen},
     },
     run::input::TickInputs,
     runtime::{PauseAsk, PauseRequest},
@@ -695,7 +693,7 @@ impl TestGame {
 
     fn trace_screen(&self) -> Option<&Screen> {
         match self.session.record().trace_session.as_ref()? {
-            Session::Before(_) | Session::Frozen(Some(_)) => self.screens.get()?.trace(),
+            Session::Before(_) | Session::Frozen(Some(_)) => self.screens.trace(),
             Session::Frozen(None) => None,
             #[cfg(any(test, not(target_os = "ios")))]
             Session::Waiting(_) => None,
@@ -715,9 +713,7 @@ impl TestGame {
     /// clock nor the launcher's ordinary pause command may commit it.
     #[cfg(any(test, not(target_os = "ios")))]
     pub(in crate::game) fn park_trace(&mut self, assets: Assets) {
-        if let Some(view) = self.screens.get_mut() {
-            drop(view.take_trace());
-        }
+        drop(self.screens.take_trace());
         self.session.record_mut().trace_session = Some(Session::Waiting(Box::new((
             self.session.take_for_trace(),
             assets,
@@ -752,11 +748,7 @@ impl TestGame {
             }
             Some(Session::Frozen(Some(stopped))) if stopped.rest.is_some() => {
                 let Stopped { rest } = *stopped;
-                let mut screen = self
-                    .screens
-                    .active_mut()
-                    .take_trace()
-                    .ok_or_else(unavailable)?;
+                let mut screen = self.screens.take_trace().ok_or_else(unavailable)?;
                 let (admitted, replay) = rest.ok_or_else(unavailable)?;
                 after_tick(self, &admitted);
                 Screen::clear_requests(self);
@@ -774,7 +766,7 @@ impl TestGame {
             screen.endpoint = Some(viewport);
             screen.set_touch_metrics(self);
             screen.before(self, &[])?;
-            self.screens.active_mut().put_trace(screen);
+            self.screens.put_trace(screen);
             let stopped = Stopped { rest: None };
             self.session.record_mut().trace_session =
                 Some(Session::Frozen(Some(Box::new(stopped))));
@@ -797,7 +789,7 @@ impl TestGame {
         );
         *self.tools.link_mut() = link;
         let Prepared { screen, pending } = prepared?;
-        self.screens.active_mut().put_trace(screen);
+        self.screens.put_trace(screen);
         self.session.record_mut().trace_session = Some(Session::Before(Box::new(pending)));
         Ok(prepared_reply(self, computed))
     }
@@ -812,17 +804,13 @@ impl TestGame {
             self.session.record_mut().trace_session = session;
             return Err(unavailable());
         };
-        let screen = self
-            .screens
-            .active_mut()
-            .take_trace()
-            .ok_or_else(unavailable)?;
+        let screen = self.screens.take_trace().ok_or_else(unavailable)?;
         let prepared = Prepared {
             screen,
             pending: *pending,
         };
         let (report, Finished { screen, stopped }) = prepared.finish(self)?;
-        self.screens.active_mut().put_trace(screen);
+        self.screens.put_trace(screen);
         self.session.record_mut().trace_session = Some(Session::Frozen(Some(Box::new(stopped))));
         Ok(report)
     }

@@ -1,8 +1,4 @@
 //! Start each run from one immutable recipe, with independent storage and input.
-use super::{
-    GameDefinition, Launch, Presentation, RunSession, TestGame, WorldRun, crew, input, recording,
-    reload, restart, save, seating,
-};
 #[cfg(feature = "multiplayer")]
 use super::{Multiplayer, multiplayer};
 use crate::{
@@ -15,21 +11,88 @@ use crate::{
 };
 use std::{num::NonZeroUsize, sync::Arc};
 use thrum_core::WorldEpoch;
+use {
+    super::{crew, input, reload, restart, save, seating},
+    crate::TestGame,
+    crate::game::host::description::Launch,
+    crate::game::host::handle::GameDefinition,
+    crate::game::session::RunSession,
+    crate::presentation::Presentation,
+    crate::run::WorldRun,
+};
 
+macro_rules! example {
+    ($description:literal; $fence:literal; $($code:expr),+ $(,)?) => {
+        concat!($description, "\n\n```", $fence, "\n# use thrum::prelude::*;\n",
+                $($code, "\n",)+ "```\n")
+    };
+    ($description:literal, $($code:expr),+ $(,)?) => {
+        example!($description; ""; $($code),+)
+    };
+}
+
+macro_rules! harness_example {
+    ($description:literal, $($code:expr),+ $(,)?) => {
+        example!($description,
+            "# #[derive(Component)] struct Health(u32);",
+            "# #[derive(Resource)] struct Score(u32);",
+            "# #[derive(Event)] struct Point;",
+            "# #[derive(Scene)] struct Finished(u32);",
+            "# #[derive(Phase)] enum Stage { Play, Overtime }",
+            "# fn play(scene: &mut Scene) {",
+            "#     scene.phases(Stage::Play);",
+            "#     scene.phase(Stage::Overtime);",
+            "#     scene.rules(|mut emit: Emit<Point>| emit.send(Point));",
+            "# }",
+            "# let mut game = Game::new(\"Example\").tick_rate(1).resource(Score(0))",
+            "#     .component::<Health>().scene(play).scene(|_: &mut Scene<Finished>| {})",
+            "#     .test().unwrap();",
+            $($code),+)
+    };
+}
+
+pub(in crate::game) mod admission;
 pub(crate) mod art;
 mod assets;
 pub(in crate::game) mod bindings;
+#[cfg(feature = "dev")]
+mod carried;
+mod checked;
 mod compile;
 mod controls;
+pub(crate) mod description;
 mod diagnostics;
 mod drawing;
+mod entry;
 #[cfg(not(thrum_flat))]
 mod figures;
+pub(crate) mod handle;
 pub(crate) mod hands;
+#[cfg(feature = "sound")]
+mod listen;
 #[cfg(feature = "multiplayer")]
 pub(crate) mod lobby;
+#[cfg(feature = "multiplayer")]
+pub(crate) mod matches;
+pub(crate) mod playtest;
+pub(in crate::game) mod recording;
+#[cfg(all(feature = "dev", thrum_play, target_os = "macos"))]
+mod recovery;
+#[cfg(feature = "dev")]
+mod retained;
 mod saves;
+pub(crate) mod scene;
+pub(in crate::game) mod screen;
+mod screen_events;
+mod sent;
 mod settings;
+#[cfg(all(
+    feature = "dev",
+    thrum_ui,
+    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+))]
+pub(in crate::game) mod trace;
+mod work;
 
 struct Started {
     session: super::session::Opening,
@@ -269,7 +332,7 @@ impl GameDefinition {
             None
         } else {
             self.rules_digest().and_then(|_| {
-                recording::Start::new(
+                crate::game::recording::Start::new(
                     seed,
                     &authority.state,
                     storage.starting.clone(),
@@ -326,18 +389,18 @@ impl GameDefinition {
                 tools: crate::dev::Tools::default(),
                 session,
                 definition: Arc::clone(self),
-                screens: super::Screens(None),
+                screens: handle::Screens::new(None),
             };
             game.settings_panel(true)?;
             return Ok(game);
         }
-        let published = super::PublishedPair::new(session.first_publication());
+        let published = crate::presentation::PublishedPair::new(session.first_publication());
         let mut game = TestGame {
             #[cfg(feature = "dev")]
             tools: crate::dev::Tools::default(),
             session,
             definition: Arc::clone(self),
-            screens: super::Screens(Some(Box::new(Presentation::new(
+            screens: handle::Screens::new(Some(Box::new(Presentation::new(
                 published,
                 events,
                 self.look(),

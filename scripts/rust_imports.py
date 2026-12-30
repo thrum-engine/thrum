@@ -1,23 +1,28 @@
-"""Rust module imports for the two composition crates. The caller masks comments, strings and test modules."""
+"""Resolve production module dependencies from xtask's Rust syntax records.
+
+Each rank can import its own rank and the ones above it in the table. Every production root must
+have a rank, including inline modules. Files and modules must both form directed acyclic graphs.
+"""
 from collections import defaultdict
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 
-# Each row can import the rows above it. Intermediate modules can stay at the same level if acyclic.
 GAME = (
     "support ids data observation number time error names made logging choice list entity fault input notice player space space3d transform",
     "definition content library prefab rule scene scenery settings level level3d doors3d assets bindings models rules_module",
     "run runtime simulation execution physics physics3d walkers3d weather solid_layer checked leaving seating work",
-    "session game multiplayer playtest recording restart save labels idle",
+    "session game multiplayer playtest recording restart save labels idle admission crew queries seat",
     "presentation frame screen screen_events figures sketch sound camera camera3d listen",
-    "host play dev reload",
+    "host play dev reload prelude __derive",
 )
 RENDER = (
-    "abi capabilities device records monitor binding error memory render_config shader_constants shaders joined_text pass_key",
+    "abi attribution capabilities device records monitor binding error memory render_config shader_constants shaders joined_text pass_key",
     "graph graph_record command_recording timing timestamp_permit",
     "resources pools products shared_gpu live_pipeline live_shaders history hook",
     "lighting atmosphere light light_group sun_path wetness look",
@@ -25,13 +30,39 @@ RENDER = (
     "runtime_host runtime present frame governor contribution extract apple_tile registry_audit cloud_sea drawn3d rain",
 )
 ROOTS = {"crates/thrum-game/src/": GAME, "crates/thrum-render/src/": RENDER}
-# A restricted visibility names an ancestor, without reading anything from it.
-PATHS = re.compile(r"(?P<scope>\bpub\s*\(\s*in\s+(?:crate|super|self)(?:\s*::\s*(?:r#)?\w+)*\s*\))|"
-                   r"\buse\s+(?=[\w:{])(?P<tree>[^;]+);|\b(?:super|crate|self)(?:\s*::\s*(?:r#)?\w+)+")
+RUNTIME = re.compile(r"crates/thrum-(?:game|core|render|app|animation|asset(?:-gpu)?|audio(?:-format)?|nav(?:-overlay)?|"
+                     r"npc|land(?:-gpu)?|sim[23]d|dynamics3d|water(?:-model)?|clouds|cloud-model|controls|deformables|"
+                     r"hearing|link|network|rain-model|river-model|scenery|sea(?:-model)?|transport|ui)/src/")
+# Deleting a complete binding defeats a rest-pattern ban. Keep one
+# compiler-checked decision at each hand-written storage boundary.
+STATE_IO = frozenset(("clone_from", "encode_digest", "write_image", "read_image"))
+CODECS = {
+    **dict.fromkeys(("ScenePhaseState", "RosterState", "TransformHierarchy",
+                     "EnvironmentState", "RandomStreams"), STATE_IO),
+    "AuthorityState": STATE_IO | {"encode_with_resources"},
+    "OfferBook": {"clone_from", "encode_entries"},
+    "EntryCounts": {"write_image", "read_image", "restore"},
+    "NavAuthorityState": {"write", "read"},
+    "WorldShape": {"compare"},
+    "TickInputs": {"clone_from"},
+}
+
+OWNERS = {"AuthorityState", "ScenePhaseState", "RosterState", "TransformHierarchy", "EnvironmentState",
+          "OfferBook", "RandomStreams", "NavAuthorityState", "FeatureCapabilities", "HostApp",
+          "EntryCounts", "WorldShape", "TickInputs"}
+# A fixed scheduler can own synchronization primitives and bounded work slots.
+# The same structure cannot retain a keyed registry, or hide a mutable lazy table.
+TABLES = {"OnceCell", "LazyCell", "OnceLock", "LazyLock", "HashMap", "HashSet", "BTreeMap",
+          "BTreeSet", "IndexMap", "IndexSet", "DashMap", "DashSet", "SlotMap", "Slab", "Registry"}
+LIVE = {"TestGame", "WorldRun", "RunSession", "WorldSeat", "Candidate"}
+MUTABLE = {"Mutex", "RwLock", "Cell", "RefCell", "UnsafeCell", "SyncUnsafeCell", "DashMap", "DashSet", "Registry"}
+PRESENTER = re.compile(r"(?:^|::)(?:presentation|presenters?|host::(?:extract\w*|presentation)|"
+                       r"game::play::hosted::(?:solids|drawn3d|extraction|figures|props|wheels)|"
+                       r"playtest::(?:bot\w*|turns?))(?=::|$)")
 TOKEN = re.compile(r"(?:r#)?(\w+)|([{},*])")
-EXPORT = re.compile(r"\bpub(?:\s*\([^)]*\))?\s*$")
 
 
+# The deterministic-profile text matcher also uses this small use-tree reader.
 def tree(text):
     """Parse nested UseTree branches, including group-local self, renames and glob leaves."""
     parents, branch, rename, alias = [], (), False, None
@@ -54,60 +85,20 @@ def tree(text):
         yield branch, alias
 
 
-def imports(code):
-    """Record all paths before resolving any, so the file order and an unchanged re-export cannot hide an edge."""
-    for match in PATHS.finditer(code):
-        if match["scope"]:
-            continue
-        reexport = match["tree"] and EXPORT.search(code, max(0, match.start() - 72), match.start())
-        line = code.count("\n", 0, match.start()) + 1
-        for parts, alias in tree(match["tree"] or match[0]):
-            if parts[0] in ("std", "core", "alloc"):
-                continue
-            yield line, parts, alias, bool(reexport)
-
-
 def module(path):
-    parts = Path(path).with_suffix("").parts
-    return parts[:-1] if parts[-1] in ("lib", "mod") else parts
-
-
-def resolve_relative(owner, parts, known):
-    path = ()
-    if parts[0] in ("self", "super") or owner + parts[:1] in known:
-        path = owner
-    for part in parts:
-        if part == "super":
-            path = path[:-1]
-        elif part == "crate":
-            path = ()
-        elif part != "self":
-            path += (part,)
-    return path
-
-
-def follow(path, aliases):
-    """Resolve a renamed or re-exported module as well as a re-exported item."""
-    seen = set()
-    while path:
-        for i in range(1, len(path) + 1):
-            prefix = path[:i]
-            if prefix in aliases and prefix not in seen:
-                seen.add(prefix)
-                path = aliases[prefix] + path[i:]
-                break
-        else:
-            break
-    return path
+    parts = tuple(str(path).replace(os.sep, "/").removesuffix(".rs").split("/"))
+    return parts[:-1] if parts == ("lib",) or parts[-1] == "mod" else parts
 
 
 def layers(rows):
     by_name = {part: rank for rank, row in enumerate(rows) for part in row.split()}
 
     def rank(path):
+        if not path:
+            return len(rows)  # The composition root.
         if rows is GAME and len(path) > 1 and path[0] == "game":
             return by_name.get(path[1], by_name["game"])
-        return by_name.get(path[0]) if path else None
+        return by_name.get(path[0])
 
     return rank
 
@@ -142,95 +133,644 @@ def cycles(edges):
             yield from visit(node)
 
 
-def graph(rows, parsed):
-    rank = layers(rows)
-    sources, aliases, blocked = {}, {}, set()
-    for path, (skip, children, uses, _) in parsed.items():
+def production(parsed):
+    """Interpret test-only declarations across files and inline scopes before checking any site."""
+    children, external, scopes, blocked, inline = {}, {}, [], set(), set()
+    for path, modules in parsed.items():
         owner = module(path)
-        if skip:
+        if not modules:
             blocked.add(owner)
-        blocked.update(owner + (child,) for child in children)
-        sources[owner] = path, uses
-    for key in list(sources):
-        if any(key[:i] in blocked for i in range(1, len(key) + 1)):
-            del sources[key]
-    if rows == GAME:
-        named = set()
-        for path, _ in sorted(sources.values()):
-            for line, name in parsed[path][3]:
-                if not name or name in named:
-                    yield "engine-schema", path, line
-                named.add(name)
-    refs = []
-    for owner, (path, uses) in sources.items():
-        for line, parts, alias, exported in uses:
-            origin = resolve_relative(owner, tuple(parts), sources)
-            if not origin:
+        for info in modules:
+            here = owner + tuple(info["scope"])
+            scopes.append((here, path, info))
+            if info["scope"]:
+                inline.add(here)
+            for declared, table in (("children", children), ("external", external)):
+                for child, enabled in info[declared].items():
+                    key = here + (child,)
+                    table[key] = table.get(key, False) or enabled
+    # A test-only physical file must neither erase a production inline alternative of the
+    # same name nor gain production status from that alternative.
+    blocked.difference_update(inline)
+    blocked.update(name for name, enabled in children.items() if not enabled)
+    for owner, path, info in scopes:
+        if external.get(module(path)) is not False and not any(owner[:i] in blocked for i in range(len(owner) + 1)):
+            yield owner, path, info
+
+
+class Crate:
+    """Resolve module, item and alias paths in the union of production configurations.
+
+    A name may have several providers (native, web, feature-on, feature-off). Keep all of them.
+    An import of a re-export consumes the original item at the provider's rank. The re-export
+    itself is an edge too. Private glob imports bring their supplying module and the items
+    actually read from it. Exported globs are refused even if nothing reads them today.
+    """
+
+    def __init__(self, prefix, parsed):
+        self.prefix = prefix
+        self.rows = ROOTS.get(prefix)
+        self.rank = layers(self.rows) if self.rows else None
+        self.modules_in = parsed
+        self.scopes = list(production(parsed))
+        self.files = defaultdict(list)
+        for owner, path, _ in self.scopes:
+            self.files[owner].append(path)
+        self.test_only = parsed.keys() - {path for _, path, _ in self.scopes}
+        self.modules = {k[:i] for k in self.files for i in range(len(k) + 1)}
+        self.crate_names = {"crate"} | {n for owner, _, data in self.scopes if not owner for n in data["crate_names"]}
+        self.named = {owner + (name,) for owner, _, data in self.scopes for name in data["definitions"]}
+        self.imports, self.globs, self.aliases = defaultdict(list), defaultdict(list), defaultdict(list)
+        self.storage = defaultdict(list)
+        self.choices = {}
+        for owner, _, data in self.scopes:
+            for alias in data["crate_names"]:
+                self.imports[owner + (alias,)].append("crate")
+            for _, text, local, _ in data["imports"]:
+                if local == "*":
+                    self.globs[owner].append(text)
+                elif local != "_":
+                    self.imports[owner + (local,)].append(text)
+            for name, types in data["aliases"]:
+                self.aliases[owner + (name,)].extend(types)
+            for name, types in data["fields"]:
+                self.storage[owner + (name,)].extend(types)
+            for name, finite in data["choices"]:
+                key = owner + (name,)
+                self.choices[key] = self.choices.get(key, True) and finite
+        self.resolved = {}
+
+    def resolve(self, owner, text, seen=()):
+        """Resolve a path to the item or module it reads. Keep external names for the owner checks."""
+        key = owner, text
+        if key in self.resolved:
+            return self.resolved[key]
+        if key in seen:
+            return ()
+        active = seen + (key,)
+        parts = tuple(text.split("::"))
+        head = parts[0]
+        if head in self.crate_names:
+            base, parts = (), parts[1:]
+        elif head in {"self", "super"}:
+            base = owner
+            while parts and parts[0] in {"self", "super"}:
+                if parts[0] == "super":
+                    base = base[:-1]
+                parts = parts[1:]
+        else:
+            base = owner
+            if owner and owner not in self.globs:
+                local = owner + parts[:1]
+                if local not in self.named and local not in self.modules and local not in self.imports:
+                    return (("",) + parts,)
+        found = self.lookup(base, parts, active)
+        if not seen:
+            self.resolved[key] = found
+        return found
+
+    def lookup(self, base, parts, seen, through_glob=False):
+        # A pair of private glob imports can point at each other. Track the item being
+        # sought separately from the import expressions used to reach it.
+        key = base, parts
+        if key in seen:
+            return ()
+        seen = seen + (key,)
+        while parts:
+            name = base + (parts[0],)
+            tail = parts[1:]
+            if name in self.imports:
+                found = set()
+                for text in self.imports[name]:
+                    for target in self.resolve(base, text, seen):
+                        if tail and target in self.modules:
+                            found.update(self.lookup(target, tail, seen))
+                        else:
+                            found.add(target + tail)
+                if name in self.named or name in self.modules:
+                    found.add(name + tail)
+                if found:
+                    return tuple(sorted(found))
+            if name in self.modules:
+                through_glob = False
+                base, parts = name, tail
                 continue
-            if exported:
-                local = owner + (alias or origin[-1],)
-                if local != origin:
-                    aliases[local] = origin
-            # A facade forwarding its public items doesn't consume them.
-            if owner:
-                refs.append((owner, path, line, origin))
-    edges = defaultdict(dict)
+            if name in self.named:
+                return (name + tail,)
+            if base in self.globs:
+                found = set()
+                for glob in self.globs[base]:
+                    for src in self.resolve(base, glob, seen):
+                        candidate = src + parts[:1]
+                        if (src in self.globs or candidate in self.named
+                                or candidate in self.modules or candidate in self.imports):
+                            found.update(self.lookup(src, parts, seen, through_glob=True))
+                if found:
+                    return tuple(sorted(found))
+            # The following member may have been generated by a macro. Its explicit module
+            # path is still an edge. A path relative to the current module stays local.
+            return () if through_glob else (base + parts,)
+        return (base,)
+
+    def names(self, owner, text, seen=(), *, fields=False):
+        """Follow both use renames and aliases. Only storage checks inspect the fields of a type."""
+        for target in self.resolve(owner, text.removesuffix("<()>")):
+            if target and not (text.endswith("<()>") and target[-1] in {"Mutex", "RwLock"}):
+                yield target[-1]
+            if target in seen:
+                continue
+            for ty in self.aliases.get(target, ()):
+                yield from self.names(target[:-1], ty, seen + (target,), fields=fields)
+            if fields:
+                for ty in self.storage.get(target, ()):
+                    yield from self.names(target[:-1], ty, seen + (target,), fields=True)
+
+    def policy(self, owner, types):
+        """One optional fieldless startup choice carries no payload. Check every cfg branch."""
+        if len(types) != 3:
+            return False
+        for ty, names in zip(types, ({"OnceLock", "OnceCell"}, {"Option"})):
+            targets = self.resolve(owner, ty)
+            if not targets or any(not t or t[-1] not in names or t in self.named for t in targets):
+                return False
+        candidates = self.resolve(owner, types[2])
+        return bool(candidates) and all(self.choices.get(target) for target in candidates)
+
+    def captures(self):
+        """A process cell cannot retain an argument supplied by whichever game started first."""
+        writes = set()
+        for owner, _, data in self.scopes:
+            for slot in data["stores"]:
+                if "::" not in slot:
+                    writes.add(owner + (slot,))  # Includes statics declared inside a function.
+                writes.update(self.resolve(owner, slot))
+        return writes
+
+    def references(self, reused=()):
+        for owner, path, data in self.scopes:
+            if path in reused:
+                continue
+            imports = ((text, line) for line, text, _, _ in data["imports"])
+            for values in (imports, data["paths"]):
+                for text, line in values:
+                    for symbol in self.resolve(owner, text):
+                        target = symbol
+                        while target and target not in self.files:
+                            target = target[:-1]
+                        if target == owner:
+                            continue
+                        if not target and symbol and symbol[:1] not in self.named:
+                            # Unresolved names at the root are often external crates. A known
+                            # rank still matters in incomplete trees (e.g. a deleted module).
+                            if not self.rank or self.rank(symbol) is None:
+                                continue
+                            target = symbol[:1]
+                        yield owner, target, path, line, text
+
+    def bindings(self, prior=None, reused=()):
+        """Keep resolved dependencies, including physical providers of each cfg variant."""
+        ids, roots, globs, edges = {}, [], [], []
+        for owner, path, data in self.scopes:
+            index = ids.setdefault((owner, path), len(ids))
+            if len(owner) == 1 or (owner and self.rank(owner) is None and owner[:1] not in self.files):
+                roots.append((index, data["line"]))
+            for line, text, local, public in data["imports"]:
+                if public and local == "*":
+                    globs.append((index, line, text))
+        if reused:
+            # Matching interfaces give identical indices for all physical modules. Keep any
+            # extra logical destinations of an incomplete tree after the physical modules.
+            locations, _, _, references = prior
+            for owner, path in locations[len(ids):]:
+                ids[tuple(owner), path] = len(ids)
+            edges = [row for row in references if locations[row[0]][1] in reused]
+        for owner, target, path, line, text in self.references(reused):
+            source = ids[owner, path]
+            for file in self.files.get(target, (None,)):
+                dest = ids.setdefault((target, file), len(ids))
+                edges.append((source, dest, line, text))
+        if reused:
+            edges.sort(key=lambda row: row[0])
+        return list(ids), roots, globs, edges
+
+    def graph(self):
+        return check_graph(self.rows, self.bindings())
+
+    def owners(self, reused=()):
+        named = set()
+        writes = self.captures()
+        for owner, path, data in self.scopes:
+            if path in reused:
+                if self.rows is GAME:
+                    named.update(name for _, name in data["schemas"])
+                continue
+            if self.rows is GAME:
+                for line, name in data["schemas"]:
+                    if not name or name in named:
+                        yield "engine-schema", path, line
+                    named.add(name)
+                for line in sorted({line for line, text in data["schema_sources"]
+                                    if not {"type_name", "module_path"}.isdisjoint(self.names(owner, text))}):
+                    yield "engine-schema", path, line
+                for line, target, job, records in data["codecs"]:
+                    targets = set(self.names(owner, target))
+                    required = {name for name in targets if job in CODECS.get(name, ())}
+                    if job == "capture" and "Input" in targets and owner[:2] == ("game", "recording"):
+                        required.add("TickInputs")
+                    if required and any(
+                            not any(name in (targets if record == "Self" else self.names(owner, record))
+                                    for record in records)
+                            for name in required):
+                        yield "exhaustive-owner", path, line
+                if PRESENTER.search("::".join(owner)):
+                    readers = [data["types"]]
+                else:
+                    # In a mixed module only the migrated bot turn is a reader. The legacy
+                    # Playtest::bot callback and the session orchestrator still own a game.
+                    readers = [types for target, types in data["readers"].items()
+                               if (target == "@turn" and "playtest" in owner)
+                               or "BotTurn" in self.names(owner, target)]
+                for line in sorted({line for types in readers for ty, line in types.items()
+                                    if not LIVE.isdisjoint(self.names(owner, ty))}):
+                    yield "live-authority", path, line
+            if self.rows is RENDER and owner:
+                for line, layer in data["layers"]:
+                    if owner[0] in ("graph", "timing") or (owner[0] in ("runtime", "present") and layer == "synthetic"):
+                        yield "layering", path, line
+            if self.rows:
+                for line in data["redirected"]:
+                    yield "path-attribute", path, line
+            for line, record in data["updates"]:
+                if not OWNERS.isdisjoint(self.names(owner, record)) or (
+                        record == "Self" and any(n.startswith(("codec", "authority")) for n in owner)):
+                    yield "exhaustive-owner", path, line
+            for call, line in data["macros"]:
+                if "thread_local" in self.names(owner, call):
+                    yield "runtime-registry", path, line
+            for line, name, mutable, types in data["statics"]:
+                if (self.rows is GAME and owner == ("library",) and path == "library.rs" and name == "REGISTRY"
+                        and not mutable and types == ["LazyLock", "Mutex", "Registry"]):
+                    continue  # Raw declaration collection at library_set load, before compile.
+                direct = {n for ty in types for n in self.names(owner, ty)}
+                stored = {n for ty in types for n in self.names(owner, ty, fields=True)}
+                initialized = (owner + (name,) in writes and not stored.isdisjoint({"OnceLock", "OnceCell"})
+                               and not self.policy(owner, types))
+                keyed = not TABLES.isdisjoint(stored) and not MUTABLE.isdisjoint(stored)
+                if mutable or initialized or keyed or not MUTABLE.isdisjoint(direct):
+                    yield "runtime-registry", path, line
+
+    def facts(self, sources, previous):
+        facts = {
+            "prefix": self.prefix,
+            "test_only": sorted(self.test_only),
+            "owners": list(self.owners()),
+        }
+        if self.rows:
+            # Resolution depends on this ordered set of providers, declarations and
+            # imports. A change to any of them invalidates *all* consumers in the crate.
+            fields = [(owner, path, info["definitions"], [item[1:] for item in info["imports"]],
+                       info["aliases"], info["children"], info["external"], info["crate_names"])
+                      for owner, path, info in self.scopes]
+            interface = hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+            digests = {path: sources.get(self.prefix + path)[0] for _, path, _ in self.scopes}
+            reused = set()
+            if previous.get("interface") == interface:
+                reused = {p for p, digest in digests.items() if previous["digests"].get(p) == digest}
+            facts.update(interface=interface, digests=digests, bindings=self.bindings(previous.get("bindings"), reused))
+        return facts
+
+
+def check_graph(rows, bindings):
+    """Check both direction and strongly connected components on every run."""
+    locations, roots, globs, references = bindings
+    rank = layers(rows)
+    modules = [tuple(owner) for owner, _ in locations]
+    ranks = [rank(owner) for owner in modules]
+    edges, files = defaultdict(dict), defaultdict(dict)
     seen = set()
-    for owner, path, line, origin in refs:
-        target = follow(origin, aliases)
-        if not target:
-            continue
-        a, b = rank(owner), rank(target)
+    for source, line in roots:
+        if ranks[source] is None:
+            yield "module-direction", locations[source][1], line, modules[source], (), "assign a rank"
+    for source, line, text in globs:
+        yield "module-reexport", locations[source][1], line, modules[source], (), text + "::*"
+    for source, dest, line, text in references:
+        owner, target = modules[source], modules[dest]
+        path, file = locations[source][1], locations[dest][1]
+        a, b = ranks[source], ranks[dest]
+        site = path, line, owner, target, text
         if a is not None and b is not None and a < b and (path, line, b) not in seen:
             seen.add((path, line, b))
-            yield "module-direction", path, line
-        while target and target not in sources:
-            target = target[:-1]
-        if target and target != owner:
-            edges[owner].setdefault(target, (path, line))
-    for path, line in cycles(edges):
-        yield "module-cycle", path, line
+            yield ("module-direction", *site)
+        if file:
+            edges[owner].setdefault(target, site)
+            if path != file:
+                files[path].setdefault(file, site)
+    for site in dict.fromkeys((*cycles(edges), *cycles(files))):
+        yield ("module-cycle", *site)
 
 
-def scan(root, paths, prefix, parse, quick):
-    """Reuse only content-identical syntax. Always resolve the complete production graph, even on a one-file edit."""
-    selected = [p for p in paths if p.startswith(prefix) and p.endswith(".rs")]
-    if not selected:
-        return
-    cache = root / "target" / (prefix.split("/")[1] + "-imports.json")
-    previous = {}
-    if cache.parent.is_dir():
-        version = hashlib.sha256(Path(__file__).read_bytes() + Path(__file__).with_name("shape_matchers.py").read_bytes()).hexdigest()
-        if quick and cache.is_file():
-            try:
-                stored = json.loads(cache.read_bytes())
-                if stored.get("version") == version and isinstance(stored.get("files"), dict):
-                    previous = stored["files"]
-            except (OSError, KeyError, ValueError, AttributeError):
-                pass
-    current = {}
-    for path in selected:
-        text = (root / path).read_bytes()
-        stamp = hashlib.sha256(text).hexdigest()
-        entry = previous.get(path)
-        if not isinstance(entry, list) or len(entry) != 2 or entry[0] != stamp:
-            entry = (stamp, parse(text.decode()))
-        current[path] = entry
+ROOT = Path(__file__).resolve().parents[1]
+PARSER = ROOT / "tools/xtask/src/shape_syntax.rs"
 
-    def resolve():
-        parsed = {p[len(prefix):]: data for p, (_, data) in current.items()}
-        return list(graph(ROOTS[prefix], parsed))
 
+def parse(sources, version):
+    """Use the same parser as ./dev quick, building it only for a cold standalone Python run."""
+    payload = b"".join((json.dumps(text.decode(), ensure_ascii=False) + "\n").encode() for text in sources)
+    windows = os.name == "nt"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+    exe = ROOT / target / "debug" / ("xtask.exe" if windows else "xtask")
+    for attempt in range(2):
+        if exe.is_file():
+            run = subprocess.run([exe, "shape-syntax"], input=payload, capture_output=True, cwd=ROOT)
+            stamp, _, records = run.stdout.partition(b"\n")
+            if stamp == version.encode():
+                run.check_returncode()
+                return [json.loads(row) for row in records.splitlines()]
+        if not attempt:
+            dev = ["pwsh", "-File", "./dev.ps1"] if windows else ["./dev"]
+            subprocess.run([*dev, "cargo", "build", "--quiet", "--offline", "--locked", "--no-default-features",
+                            "-p", "xtask"], check=True, cwd=ROOT)
+    raise RuntimeError(f"{exe} did not provide the matching Rust syntax parser")
+
+
+def read_cache(path, version):
     try:
-        problems = resolve()
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-        if quick and previous:
-            yield from scan(root, paths, prefix, parse, False)
+        stamp, check, body = path.read_bytes().split(b"\n", 2)
+        if stamp == version.encode() and hashlib.sha256(body).hexdigest().encode() == check:
+            return json.loads(body)
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def write_cache(path, version, records):
+    body = json.dumps(records, separators=(",", ":")).encode()
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(version.encode() + b"\n" + hashlib.sha256(body).hexdigest().encode() + b"\n" + body)
+    Path(out.name).replace(path)
+
+
+class Sources:
+    """One inventory's source snapshots. Reuse the bytes, never a timestamp, for lint caches."""
+
+    def __init__(self, root):
+        self.root = root
+        self.entries = {}
+        self.links = {}
+        self.parsed = {}
+        self.prefix = root.as_posix().rstrip("/") + "/"
+
+    def get(self, path):
+        if path not in self.entries:
+            with open(os.path.join(self.prefix, path), "rb") as source:
+                raw = source.read()
+            self.entries[path] = hashlib.sha256(raw).hexdigest(), raw
+        return self.entries[path]
+
+    def text(self, path):
+        """Share the exact source the parser saw, with the same newlines as Path.read_text()."""
+        return self.get(path)[1].decode().replace("\r\n", "\n").replace("\r", "\n")
+
+    def declarations(self, paths):
+        """Prime non-runtime Cargo targets in a batch, sharing links with the runtime guard.
+
+        Rust snippets in unrelated fixtures may be intentionally ill-formed. Report a parse
+        error only if the traversal actually reaches that file from a Cargo target.
+        """
+        pending = [path for path in paths if path not in self.links]
+        if not pending:
             return
-        raise
-    if cache.parent.is_dir() and previous != current:
-        with tempfile.NamedTemporaryFile(dir=cache.parent, delete=False) as output:
-            output.write(json.dumps(dict(version=version, files=current), separators=(",", ":")).encode())
-        Path(output.name).replace(cache)
-    for rule, path, line in problems:
-        yield rule, prefix + path, line
+        version = hashlib.sha256(PARSER.read_bytes()).hexdigest()
+        cache = self.root / "target/source-modules.json"
+        previous = read_cache(cache, version)
+        changed = {}
+        for path in pending:
+            digest, raw = self.get(path)
+            if b"mod" not in raw and b"include" not in raw:
+                self.links[path] = []
+            elif path in previous and previous[path][0] == digest:
+                self.links[path] = previous[path][1]
+            else:
+                changed[path] = raw
+        if changed:
+            for path, facts in zip(changed, parse(changed.values(), version), strict=True):
+                links = facts.get("files", facts)
+                self.links[path] = links
+                previous[path] = [self.get(path)[0], links]
+            if cache.parent.is_dir():
+                write_cache(cache, version, previous)
+
+    def links_from(self, file):
+        path = file.as_posix().removeprefix(self.prefix)
+        if path not in self.links:
+            if not file.is_file():
+                return None
+            self.declarations([path])
+        links = self.links[path]
+        if isinstance(links, dict):
+            raise ValueError(f"{path}:{links['line']}: unable to parse Rust syntax: {links['error']}")
+        return links
+
+
+def parse_files(paths, sources):
+    pending = [path for path in paths if path not in sources.parsed]
+    if not pending:
+        return
+    version = hashlib.sha256(PARSER.read_bytes()).hexdigest()
+    replies = parse((sources.get(path)[1] for path in pending), version)
+    for path, facts in zip(pending, replies, strict=True):
+        if "error" in facts:
+            raise ValueError(f"{path}:{facts['line']}: unable to parse Rust syntax: {facts['error']}")
+        stamp = hashlib.sha256(json.dumps(facts, separators=(",", ":")).encode()).hexdigest()
+        sources.parsed[path] = [facts, stamp]
+
+
+def syntax(root, prefix, paths, sources):
+    """Parse only changed source files, including untracked additions."""
+    version = hashlib.sha256(PARSER.read_bytes()).hexdigest()
+    cache = root / "target" / (prefix.split("/")[1] + "-syntax.json")
+    previous = read_cache(cache, version)
+    current, changed = {}, []
+    for path in paths:
+        digest = sources.get(path)[0]
+        entry = previous.get(path)
+        if entry and len(entry) == 3 and entry[0] == digest:
+            sources.parsed[path] = entry[1:]
+        else:
+            changed.append(path)
+    parse_files(changed, sources)
+    for path in paths:
+        facts, stamp = sources.parsed[path]
+        current[path] = [sources.get(path)[0], facts, stamp]
+        sources.links[path] = facts["files"]
+    if cache.parent.is_dir() and (changed or previous.keys() != current.keys()):
+        write_cache(cache, version, current)
+    return {p[len(prefix):]: facts["scopes"] for p, (_, facts, _) in current.items()}
+
+
+def grouped(paths, only):
+    affected = None if only is None else set(ROOTS) | {
+        m[0] for p in only if p.endswith(".rs") and (m := RUNTIME.match(p))}
+    by_prefix = defaultdict(list)
+    for path in paths:
+        if path.endswith(".rs") and (m := RUNTIME.match(path)) and (affected is None or m[0] in affected):
+            by_prefix[m[0]].append(path)
+    return by_prefix.items()
+
+
+def crates(root, prefix, selected, sources):
+    parsed = syntax(root, prefix, selected, sources)
+    # src/bin/* belongs to distinct Cargo targets unless the library actually declares mod bin.
+    # Apply the runtime rules to those targets too, independently of the library's module ranks.
+    if not any("bin" in info["children"] for info in parsed.get("lib.rs", ()) if not info["scope"]):
+        bins = {name: parsed.pop(name) for name in list(parsed) if name.startswith("bin/")}
+        if bins:
+            yield Crate(prefix + "bin/", {name[4:]: facts for name, facts in bins.items()})
+    yield Crate(prefix, parsed)
+
+
+def compact(facts):
+    """Keep enough for the unchanged path, without decoding every dependency edge."""
+    return {"prefix": facts["prefix"], "test_only": facts["test_only"], "owners": sorted(map(tuple, facts["owners"])),
+            "graph": [r[:3] for r in check_graph(ROOTS[facts["prefix"]], facts["bindings"])]
+                     if "bindings" in facts else []}
+
+
+# These checks read the references of one consumer. Everything else, including
+# new parser facts, may change another file's bindings or ownership checks.
+LOCAL = {"codecs", "paths", "types", "readers", "updates", "layers", "redirected", "macros", "schema_sources"}
+
+
+def declarations(scopes):
+    return [{k: v for k, v in info.items() if k not in LOCAL} for info in scopes]
+
+
+def rebind(prefix, changed, sources, previous, providers):
+    """Reuse a binding only while all provider names, aliases, cfg branches and stores agree.
+
+    Keep both loan writes and schema names for checks that span multiple files. Even
+    when one body changes, run direction and both cycle checks on the full edge set.
+    """
+    parsed = read_cache(providers, previous["providers"])
+    for path in changed:
+        key = path[len(prefix):]
+        scopes = sources.parsed[path][0]["scopes"]
+        if parsed.get(key) != declarations(scopes):
+            return False
+        parsed[key] = scopes
+    crate = Crate(prefix, parsed)
+    row = previous["facts"][prefix]
+    reused = parsed.keys() - {p[len(prefix):] for p in changed}
+    row["bindings"] = crate.bindings(row["bindings"], reused)
+    row["owners"] = [site for site in row["owners"] if site[1] in reused] + list(crate.owners(reused))
+    for path in changed:
+        row["digests"][path[len(prefix):]] = sources.get(path)[0]
+    return True
+
+
+def binding_version(policy, syntax):
+    """Never splice caches from concurrent checks of different source snapshots."""
+    return policy + hashlib.sha256(json.dumps(syntax, separators=(",", ":")).encode()).hexdigest()
+
+
+def snapshot(root, prefix, selected, sources, resolver):
+    """Read each source once, collecting the changed inputs to parse in one Rust invocation."""
+    folder = root / "target"
+    package = prefix.split("/")[1]
+    answer = folder / (package + "-resolved.json")
+    policy = resolver.hexdigest()
+    prior = read_cache(answer, policy)
+    current = {path: sources.get(path)[0] for path in selected}
+    if not prior or current.keys() != prior["inputs"].keys():
+        return answer, current, prior, None
+    changed = [path for path, digest in current.items() if digest != prior["inputs"][path]]
+    return answer, current, prior, changed
+
+
+def answers(root, prefix, selected, sources, policy, snapshot):
+    """Reuse an untouched graph only when the parser verifies every changed file."""
+    answer, current, prior, changed = snapshot
+    if changed is not None and all(sources.parsed[path][1] == prior["syntax"][path] for path in changed):
+        if changed:
+            prior["inputs"] = current
+            write_cache(answer, policy, prior)
+        sources.links.update(prior["links"])
+        return prior["targets"]
+    folder, package = answer.parent, prefix.split("/")[1]
+    cache = folder / (package + "-bindings.json")
+    providers = folder / (package + "-providers.json")
+    stored = read_cache(cache, binding_version(policy, prior["syntax"])) if prior else {}
+    if stored and changed and prefix in ROOTS and rebind(prefix, changed, sources, stored, providers):
+        syntax = prior["syntax"]
+        sources.links.update(prior["links"])
+        for path in changed:
+            data, syntax[path] = sources.parsed[path]
+            sources.links[path] = data["files"]
+    else:
+        previous = stored.get("facts", {})
+        stored = {"facts": {}}
+        for crate in crates(root, prefix, selected, sources):
+            stored["facts"][crate.prefix] = crate.facts(sources, previous.get(crate.prefix, {}))
+            if folder.is_dir() and crate.rows:
+                # The provider table is immutable across a sequence of body-only edits.
+                definitions = {p: declarations(info) for p, info in crate.modules_in.items()}
+                stored["providers"] = binding_version(policy, current)
+                write_cache(providers, stored["providers"], definitions)
+        syntax = {path: sources.parsed[path][1] for path in selected}
+    targets = [compact(row) for row in stored["facts"].values()]
+    if folder.is_dir():
+        links = {path: sources.links[path] for path in selected}
+        write_cache(cache, binding_version(policy, syntax), stored)
+        write_cache(answer, policy, {"inputs": current, "syntax": syntax, "targets": targets, "links": links})
+    return targets
+
+
+def scan(root, paths, only, test_only=None, sources=None):
+    groups = grouped(paths, only)
+    if not groups:
+        return
+    sources = sources or Sources(root)
+    resolver = hashlib.sha256(PARSER.read_bytes() + Path(__file__).read_bytes())
+    changed = None if only is None else set(only)
+    snapshots = {prefix: snapshot(root, prefix, selected, sources, resolver) for prefix, selected in groups}
+    parse_files([path for _, _, _, changed in snapshots.values() for path in changed or ()], sources)
+    for prefix, selected in groups:
+        for facts in answers(root, prefix, selected, sources, resolver.hexdigest(), snapshots[prefix]):
+            base = facts["prefix"]
+            excluded = {base + file for file in facts["test_only"]}
+            if test_only is not None:
+                test_only.update(excluded)
+            live_edit = changed is None or any(p.startswith(base) and p in changed and p not in excluded for p in selected)
+            for rule, file, line in facts["graph"]:
+                yield rule, base + file, line
+            for rule, file, line in facts["owners"]:
+                if rule != "runtime-registry" or live_edit:
+                    yield rule, base + file, line
+
+
+def main():
+    """Name both ends of each dependency for the contributor moving a shared decision."""
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("crate", choices=["game", "render"])
+    parser.add_argument("--all", action="store_true", help="show legal dependencies too")
+    args = parser.parse_args()
+    root = Path.cwd()
+    prefix = f"crates/thrum-{args.crate}/src/"
+    paths = sorted(p.relative_to(root).as_posix() for p in (root / prefix).rglob("*.rs"))
+    if not paths:
+        parser.error("run from a Thrum checkout")
+    for crate in crates(root, prefix, paths, Sources(root)):
+        if not crate.rows:
+            continue
+        if args.all:
+            rows = (("dependency", file, line, source, target, text)
+                    for source, target, file, line, text in crate.references())
+        else:
+            rows = crate.graph()
+        for rule, file, line, source, target, text in sorted(rows):
+            print(rule, file, line, "::".join(source), "::".join(target), text, sep="\t")
+
+
+if __name__ == "__main__":
+    main()

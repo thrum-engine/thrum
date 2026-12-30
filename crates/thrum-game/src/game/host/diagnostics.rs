@@ -10,7 +10,6 @@ use thrum_core::{
     sim::{ComponentKey, GameRuntime, WorldRead},
 };
 
-use crate::game::{TestGame, session::idle::Idle};
 use crate::{
     Body2d, Collider2d, Component, Entity, InputContext, Light2d, Light3d, Model, ModelClip,
     Shape2d, Sound, Sprite, Transform2d, Transform3d,
@@ -21,6 +20,7 @@ use crate::{
     rule::access::{Bindings, Column},
     runtime::Authority,
 };
+use {crate::TestGame, crate::game::session::idle::Idle};
 
 /// The line that shows a 3D world.
 const CAMERA: &str = "Say scene.camera(Camera3d::looking_at([0.0, 8.0, 12.0], [0.0, 0.0, 0.0])) in the scene, in place of any Camera2d.";
@@ -507,7 +507,7 @@ impl TestGame {
         let known: Vec<_> = rules.chain(screens).flatten().collect();
         let meant = known
             .iter()
-            .find(|known| crate::scene::check::unread::near(context, **known));
+            .find(|known| crate::game::host::scene::check::unread::near(context, **known));
         if let Some(meant) = meant.filter(|_| !known.contains(&context)) {
             lines.extend(idle.once(context.0, scene, || {
                 format!(

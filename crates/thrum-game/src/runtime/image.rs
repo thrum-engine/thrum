@@ -197,7 +197,7 @@ impl super::ScenePhaseState {
     }
     fn read_image(
         reader: &mut StateReader<'_>,
-        program: &crate::scene::Program,
+        program: &crate::execution::program::Program,
         tick: u64,
     ) -> Result<Self, StateDecodeError> {
         use super::SceneValue;
@@ -298,7 +298,7 @@ impl super::RosterState {
     }
     fn read_image(
         reader: &mut StateReader<'_>,
-        program: &crate::scene::Program,
+        program: &crate::execution::program::Program,
         away: crate::Away,
         other_actions: Option<&crate::input::frame::carry::Part>,
     ) -> Result<Self, StateDecodeError> {
@@ -407,7 +407,7 @@ impl super::RandomStreams {
     }
     fn read_image(
         reader: &mut StateReader<'_>,
-        program: &crate::scene::Program,
+        program: &crate::execution::program::Program,
         seed: u64,
     ) -> Result<Self, StateDecodeError> {
         let invalid = StateDecodeError::Invalid;
@@ -666,7 +666,7 @@ impl super::AuthorityState {
 
     pub(crate) fn read_image(
         reader: &mut StateReader<'_>,
-        program: &crate::scene::Program,
+        program: &crate::execution::program::Program,
         unseeded: &Self,
         tick: u64,
         capacity: usize,
@@ -762,7 +762,7 @@ impl super::AuthorityState {
 
 fn read_commands(
     reader: &mut StateReader<'_>,
-    program: &crate::scene::Program,
+    program: &crate::execution::program::Program,
 ) -> Result<Vec<crate::input::command::Message>, StateDecodeError> {
     use crate::input::command::Message;
     let count = read_count::<Message>(reader, usize::MAX)?;
@@ -904,7 +904,7 @@ impl super::EnvironmentState {
     }
     fn read_image(
         reader: &mut StateReader<'_>,
-        program: &crate::scene::Program,
+        program: &crate::execution::program::Program,
         scene: usize,
         space_cell: Option<crate::CellSize>,
         air: Option<crate::weather::Air>,

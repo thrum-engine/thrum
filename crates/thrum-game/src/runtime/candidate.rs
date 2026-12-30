@@ -1,9 +1,11 @@
 //! One attempt at the next state and the scratch reused between attempts.
 //! The schedule supplies its inputs. This value never holds the schedule.
 use super::state::AuthorityState;
+#[cfg(not(thrum_flat))]
+use crate::definition::resources::Resources;
 use crate::{
     Entity, Event,
-    definition::{resources::Resources, restore::SaveRequest},
+    definition::restore::SaveRequest,
     ids::LiveDirectory,
     player::SEAT_COUNT,
     run::{

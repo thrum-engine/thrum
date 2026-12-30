@@ -3,13 +3,16 @@
 
 use super::super::surfaces::{Channel, Channels};
 use super::{Entity, FrameError, Model, Solids, Stored, Transform3d};
-use crate::{
-    View3d, ViewName, definition::material::Under, frame::camera3d::View, game::PublishedView,
-};
 use glam::Vec3;
 use thrum_render::{
     monitor::{MONITOR_SLOTS, Monitor, Monitors},
     runtime::ViewPane,
+};
+use {
+    crate::definition::material::Under,
+    crate::frame::camera3d::View,
+    crate::game::screen::published::PublishedView,
+    crate::{View3d, ViewName},
 };
 
 fn owner(game: PublishedView<'_>, mut entity: Entity) -> usize {

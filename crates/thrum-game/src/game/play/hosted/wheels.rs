@@ -157,7 +157,7 @@ impl Wheels {
     /// Every row of the wheels in one picture.
     pub(super) fn place(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         page: &PublicationPage,
         showing: Showing<'_>,
         shelf: &Shelf,
@@ -261,7 +261,7 @@ impl<'a> CarColumns<'a> {
 
 /// The wheels of a car as this picture shows them. Each looks out of the car along its own x.
 fn under<'a>(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     columns: &CarColumns<'a>,
     showing: Showing<'_>,
     entity: Entity,
@@ -325,7 +325,7 @@ pub(super) struct Hub {
 /// The wheels of a car where this picture shows them.
 #[cfg(feature = "dev")]
 pub(super) fn hubs(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     columns: &CarColumns<'_>,
     showing: Showing<'_>,
     entity: Entity,
@@ -354,7 +354,7 @@ pub(super) struct Shown {
 
 /// The wheels in a picture that their game made from an asset.
 pub(super) fn from_assets(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     page: &PublicationPage,
     showing: Showing<'_>,
     mut each: impl FnMut(thrum_core::Handle, Shown),

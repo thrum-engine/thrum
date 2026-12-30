@@ -37,7 +37,7 @@ touches:
 | `crates/thrum-cli` | The `thrum` command: new, run, reload, check, shot, export, docs and the agent link `thrum mcp` |
 | `crates/thrum-core` | Simulation: world, schedule, clock, publication pages, snapshot ring, world lanes. No rendering or I/O |
 | `crates/thrum-sim2d`, `thrum-sim3d`, `thrum-dynamics2d`, `thrum-dynamics3d` | Portable collision, movement and rigid bodies |
-| `crates/thrum-render` | GPU runtime (`DeviceSite`, frame graph, `FrameHost`, presentation, timing, capabilities), the scene renderer, atmosphere and GPU visibility |
+| `crates/thrum-render` | GPU runtime (`DeviceContext`, frame graph, `RenderWorld`, presentation, timing, capabilities), the scene renderer, atmosphere and GPU visibility |
 | `crates/thrum-asset`, `thrum-asset-gpu`, `thrum-cook` | Cooked formats and loading; their GPU residency and draws; the authoring-only cooker, never a runtime dependency |
 | `crates/thrum-app` | Platform shells: the native macOS window and render thread, the browser WebGPU shell, the sky kit |
 | `tests/v1-game` | The engine's proving ground, with frozen content its checks compare against. Not the V1 game, which has a repository of its own |
@@ -65,7 +65,7 @@ the matching section before you write code that does one of these jobs.
 | Constants shared with WGSL | Generated into a WGSL prelude from the Rust value | `Profile::shader` in `crates/thrum-render/src/atmosphere/spectrum.rs` |
 | Skipping dear work for some pixels | The test that skips it first reads every slope (`dpdx`, `dpdy`) the work needs. Metal moves slopes that only the skipped work reads into the branch, and the edges of shapes are then shaded at random | `faces_sun` in `crates/thrum-render/src/synthetic.wgsl` |
 | A pixel's choice among cases | A `switch` whose cases fill one variable that the function returns after it. In Chrome on a Mac a case that returns slows the whole program, at pixels that never reach it too: a lamplit room's surfaces took 8.4 ms and not 4.5 | `laid_look` in `crates/thrum-render/src/synthetic/laid/laid.wgsl` |
-| Pipelines | Created through `DeviceSite::render` / `compute`, which records each creation | `crates/thrum-render/src/runtime/creation.rs` |
+| Pipelines | Created through `PipelineDevice::render` / `compute`, which records each creation | `crates/thrum-render/src/device/pipeline.rs` |
 | Pass names | A named `const PASS: &str` in the owning module, used by the graph, timing and benches | `crates/thrum-render/src/visibility.rs` |
 | Device request | `DeviceRecipe` selects the profile, applies restrictions, and returns the device, capability record and fault watch | `crates/thrum-render/src/capabilities/device.rs` |
 | Modules | `foo.rs` plus a `foo/` folder; no `mod.rs` (lint-enforced) | any crate |

@@ -79,6 +79,129 @@ class Ratchet(unittest.TestCase):
         self.commit()
         self.assertIn("exceeds historical low", "\n".join(self.check()))
 
+    def register_graph(self):
+        # The initial graph has three wrong-way imports on a single component, all in game.
+        self.write("crates/thrum-game/src/lib.rs", "mod error; mod frame; mod host; mod data;")
+        self.write("crates/thrum-game/src/data.rs", "")
+        self.write("crates/thrum-game/src/error.rs", "pub struct C; use crate::host::A;\nuse crate::frame::B;")
+        self.write("crates/thrum-game/src/frame.rs", "pub struct B; use crate::host::A;")
+        self.write("crates/thrum-render/src/lib.rs", "mod abi; mod runtime;")
+        self.write("crates/thrum-game/src/host.rs", "pub struct A; use crate::error::C;")
+        self.write("crates/thrum-render/src/abi.rs", "")
+        self.write("crates/thrum-render/src/runtime.rs", "")
+        current = shapes.inventory(self.root)[0]
+        self.assertEqual(sum(current["rules"]["module-direction"]["files"].values()), 3)
+        self.assertEqual(sum(current["rules"]["module-cycle"]["files"].values()), 4)
+        shapes.save_baseline(self.root / shapes.BASELINE, current)
+        self.git("add", ".")
+        self.git("commit", "--amend", "--no-edit", "-q")
+
+    def test_reducing_game_cannot_fund_new_render_cycles_even_after_commit(self):
+        self.register_graph()
+        self.write("crates/thrum-game/src/error.rs", "")
+        self.write("crates/thrum-game/src/frame.rs", "")
+        self.write("crates/thrum-game/src/host.rs", "")
+        self.write("crates/thrum-render/src/abi.rs", "pub struct Row; use crate::runtime::Frame;")
+        self.write("crates/thrum-render/src/runtime.rs", "pub struct Frame; use crate::abi::Row;")
+        before = (self.root / shapes.BASELINE).read_bytes()
+        errors = "\n".join(self.tighten())
+        for rule in ("module-direction", "module-cycle"):
+            self.assertIn(f"{rule}: crates/thrum-render/src/", errors)
+        self.assertEqual((self.root / shapes.BASELINE).read_bytes(), before)
+        # Replacing the baseline by hand must fail in quick and in full CI.
+        shapes.save_baseline(self.root / shapes.BASELINE, shapes.inventory(self.root)[0])
+        self.assertTrue(shapes.check_files(self.root, [shapes.BASELINE]))
+        self.commit()
+        quick = shapes.check_files(self.root, ["crates/engine/src/lib.rs"])
+        for rule in shapes.MODULE_RULES:
+            self.assertIn(f"{rule}: crates/thrum-render/src/ total", "\n".join(quick))
+        self.assertTrue(self.check())
+        self.assertTrue(self.tighten())
+        self.write("crates/thrum-render/src/abi.rs", "")
+        self.write("crates/thrum-render/src/runtime.rs", "")
+        self.assertEqual(self.tighten(), [])
+        self.assertEqual(self.check(), [])
+
+    def test_moving_a_graph_site_within_its_crate_is_visible_and_allowed(self):
+        self.register_graph()
+        self.write("crates/thrum-game/src/error.rs", "")
+        self.write("crates/thrum-game/src/frame.rs", "")
+        self.write("crates/thrum-game/src/data.rs", "pub struct C; use crate::host::A;")
+        self.write("crates/thrum-game/src/host.rs", "pub struct A; use crate::data::C;")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(shapes.check(self.root, tighten=True), [])
+        self.assertIn("module-cycle: crates/thrum-game/src/data.rs 0 -> 1", output.getvalue())
+        self.assertEqual(self.check(), [])
+
+    def test_quick_rejects_relabelled_shape_allowances(self):
+        baseline = shapes.inventory(self.root)[0]
+        baseline["rules"]["module-cycle"]["version"] += 1
+        shapes.save_baseline(self.root / shapes.BASELINE, baseline)
+        self.assertTrue(shapes.check_files(self.root, [shapes.BASELINE]))
+
+    def test_invalid_budget_cannot_cancel_other_sites(self):
+        path = "crates/thrum-render/src/abi.rs"
+        for value in (None, {}, -1, 0, False, 1.5):
+            baseline = shapes.inventory(self.root)[0]
+            entry = baseline["rules"]["module-cycle"]
+            if value is None:
+                del entry["files"]
+            else:
+                entry["files"][path] = value
+            self.write(shapes.BASELINE, json.dumps(baseline))
+            self.assertTrue(shapes.check_files(self.root, [shapes.BASELINE]))
+            self.assertTrue(self.check())
+
+    def test_minima_can_come_from_three_different_commits(self):
+        # Even a history already containing regressions keeps every low.
+        game = "crates/thrum-game/src/error.rs"
+        render = "crates/thrum-render/src/abi.rs"
+        baseline = shapes.inventory(self.root)[0]
+        for index, (first, second) in enumerate(((5, 9), (8, 2), (6, 3))):
+            for name in shapes.MODULE_RULES:
+                baseline["rules"][name]["files"] = {game: first, render: second}
+            shapes.save_baseline(self.root / shapes.BASELINE, baseline)
+            if index:
+                self.commit()
+            else:
+                self.git("add", shapes.BASELINE)
+                self.git("commit", "--amend", "--no-edit", "-q")
+        errors = "\n".join(shapes.history_errors(self.root, baseline)[0])
+        for name in shapes.MODULE_RULES:
+            self.assertIn(f"{name}: crates/thrum-game/src/ total 6 exceeds historical low 5", errors)
+            self.assertIn(f"{name}: crates/thrum-render/src/ total 3 exceeds historical low 2", errors)
+            self.assertNotIn(f"{name}: total", errors)
+            baseline["rules"][name]["files"][render] += 1
+        errors = "\n".join(shapes.history_errors(self.root, baseline)[0])
+        for name in shapes.MODULE_RULES:
+            self.assertIn(f"{name}: total 10 exceeds historical low 9", errors)
+
+    def test_warm_history_still_checks_the_live_baseline_and_new_commits(self):
+        path = "crates/engine/src/lib.rs"
+        self.write(".gitignore", "target/\n")
+        (self.root / "target").mkdir()
+        self.assertEqual(shapes.check_files(self.root, [path]), [])
+        shapes.historical_lows.cache_clear()
+        with patch.object(shapes, "baseline_blobs", side_effect=AssertionError("warm cache missed")):
+            self.assertEqual(shapes.check_files(self.root, [path]), [])
+        self.inflate()
+        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path])))
+        self.commit()
+        self.assertIn("exceeds historical low", "\n".join(shapes.check_files(self.root, [path])))
+        (self.root / "target/shape-history.json").write_text("interrupted write")
+        shapes.historical_lows.cache_clear()
+        self.assertTrue(self.check())
+
+    def test_invalid_historical_count_is_diagnosed_with_the_revision(self):
+        baseline = shapes.inventory(self.root)[0]
+        baseline["rules"]["module-cycle"]["files"]["crates/thrum-render/src/abi.rs"] = -1
+        shapes.save_baseline(self.root / shapes.BASELINE, baseline)
+        self.commit()
+        revision = self.git("rev-parse", "HEAD").strip()
+        shapes.save_baseline(self.root / shapes.BASELINE, shapes.inventory(self.root)[0])
+        for errors in (self.check(), self.tighten(), shapes.check_files(self.root, [shapes.BASELINE])):
+            self.assertIn(f"{revision}:{shapes.BASELINE}: invalid historical", "\n".join(errors))
+
     def test_move_and_split_carry_allowance(self):
         self.write("crates/engine/src/first.rs", (self.root / "crates/engine/src/lib.rs").read_text())
         self.write("crates/engine/src/lib.rs", "mod first;")

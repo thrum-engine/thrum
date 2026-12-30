@@ -1,4 +1,4 @@
-use super::super::{TestGame, restart::Restart};
+use {super::super::restart::Restart, crate::TestGame};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 type SendEntry = Box<dyn FnMut(&str) + Send>;

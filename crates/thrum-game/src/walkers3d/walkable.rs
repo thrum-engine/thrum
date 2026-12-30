@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::ground::{GroundWork, On, WalkersGround3d, four};
-use crate::rule::workers::Workers;
+use crate::execution::workers::Workers;
 
 /// The ground walkers can walk on, for a rule that chooses places. In an `on_enter` rule after the
 /// one that builds the level, it makes the ground it is asked about. In play it knows what is made

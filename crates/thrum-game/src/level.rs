@@ -28,7 +28,6 @@ mod image;
 pub(crate) mod layout;
 pub(crate) mod placement;
 pub(crate) mod tilemap;
-pub(crate) mod tiles;
 
 use identity::LevelPiece;
 use layout::TileLayout;

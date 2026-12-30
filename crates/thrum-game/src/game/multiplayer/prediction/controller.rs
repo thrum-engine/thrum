@@ -3,18 +3,13 @@ use std::sync::Arc;
 use thrum_core::sim::Executor;
 
 use super::snapshot::Snapshot;
-use crate::definition::{
-    program::{Program, Step},
-    scene::{Landing, Names},
-};
+use crate::definition::scene::{Landing, Names};
+use crate::execution::program::{Program, Step};
 use crate::{
     Result, Tick, TickNumber,
+    execution::{Invocation, ReadContextParts, params::Context},
     fault::{self, At},
-    rule::{
-        Invocation, ReadContextParts,
-        access::{Bindings, Column},
-        params::Context,
-    },
+    rule::access::{Bindings, Column},
     run::edits::Changes,
     runtime::Candidate,
 };

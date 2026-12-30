@@ -1,6 +1,5 @@
 //! Immutable registration products consumed by rule compilation and world binding.
 
-pub(crate) mod callbacks;
 pub(crate) mod camera;
 pub(crate) mod clip;
 pub(crate) mod column;
@@ -14,6 +13,8 @@ pub(crate) mod lobby;
 pub(crate) mod material;
 pub(crate) mod model;
 pub(crate) mod monitor;
+#[cfg(not(thrum_flat))]
+pub(crate) mod noises;
 pub(crate) mod picture;
 pub(crate) mod pose;
 #[cfg(feature = "multiplayer")]

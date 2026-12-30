@@ -185,7 +185,7 @@ pub(super) fn report_look(host: &RenderWorld<World, Source>) {
 impl Source {
     /// The page this picture shows, if it is still the published one.
     pub(super) fn page(
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         source: SourceTick,
     ) -> Result<Arc<PublicationPage>, String> {
         Some(&game.presentation.published().current().page)

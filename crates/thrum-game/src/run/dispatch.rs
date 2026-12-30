@@ -7,8 +7,9 @@ use thrum_core::sim::{ComponentKey, EditWriter, Executor, SystemId, WorldRead, W
 
 use crate::{
     Error, Result, Tick, TickNumber,
+    execution::{Invocation, ReadContextParts, Rule, params::Context},
     fault::{self, At},
-    rule::{Invocation, ReadContextParts, Rule, access::Bindings, params::Context},
+    rule::access::Bindings,
     run::edits::Changes,
     runtime::{
         Authority, AuthorityState, Candidate, Operation, SceneValue, Transition, despawn_all,
@@ -17,10 +18,10 @@ use crate::{
 };
 
 use super::bindings::BoundSlot;
-use crate::definition::{
+use crate::definition::scene::Landing;
+use crate::execution::{
     callbacks::Duration,
     program::{Program, SpawnAt, Step},
-    scene::Landing,
 };
 impl Program {
     pub(crate) fn prepare_manual<O>(

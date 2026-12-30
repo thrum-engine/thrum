@@ -79,7 +79,7 @@ impl Screen {
         items["controls"] = json!(
             interface
                 .controls()
-                .map(|c| json!({"node":nodes.get(&c.id),"choice_key":crate::game::screen::interface::choice_key(c),"label":c.label,"detail":c.detail,"enabled":c.enabled}))
+                .map(|c| json!({"node":nodes.get(&c.id),"choice_key":crate::game::host::screen::interface::choice_key(c),"label":c.label,"detail":c.detail,"enabled":c.enabled}))
                 .collect::<Vec<_>>()
         );
         items["text"] = json!(

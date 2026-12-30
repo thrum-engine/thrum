@@ -14,14 +14,12 @@ use std::{
 use thrum_asset_gpu::{CookedStats, ModelInstances};
 
 use super::Instant;
-use crate::{
-    Car, Model,
-    data::Stored,
-    definition::model::Solid,
-    game::{
-        PublishedView,
-        assets::{ModelOrder, Models},
-    },
+use {
+    crate::data::Stored,
+    crate::definition::model::Solid,
+    crate::game::assets::{ModelOrder, Models},
+    crate::game::screen::published::PublishedView,
+    crate::{Car, Model},
 };
 
 /// A cover this old says what it waits for. A shorter wait is one plain moment.

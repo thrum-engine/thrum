@@ -25,7 +25,7 @@ fn the_first_of_equal_noises_wins_in_the_absence_of_ground() {
         sounds.make(Vec3::Y * 4, 1);
         sounds.make(first, 3);
         sounds.make(-first, 3);
-        mind.listen(&sounds.0, None, Tick::test(3), &|_| None);
+        mind.listen(&sounds, None, Tick::test(3), &|_| None);
         let heard = mind.senses.heard().unwrap();
         assert_eq!(heard.place, first);
         assert_eq!(heard.since, Seconds::ZERO);

@@ -1,6 +1,5 @@
 //! The validated, immutable description shared by every run of a build.
 
-pub(super) mod capture;
 #[cfg(feature = "multiplayer")]
 pub(super) mod lobby;
 #[cfg(feature = "multiplayer")]
@@ -11,7 +10,6 @@ pub(super) mod progress;
 use super::assets;
 #[cfg(any(feature = "dev", feature = "multiplayer"))]
 use crate::data::value::ValueRef;
-use crate::scene::Program;
 #[cfg(feature = "multiplayer")]
 use match_rules::Multiplayer;
 use players::LocalPlayers;
@@ -19,13 +17,13 @@ use std::sync::Arc;
 use thrum_core::sim::TickGame;
 
 /// Rule schedule, initial authority, and durable state declarations.
-pub(super) struct WorldPlan<G: TickGame> {
-    pub(super) program: Arc<Program>,
+pub(super) struct WorldPlan<G: TickGame, P, C> {
+    pub(super) program: Arc<P>,
     pub(super) blueprint: thrum_core::sim::RuntimeBlueprint<G>,
     pub(super) defaults: crate::runtime::Resources,
     pub(super) persisted: Arc<[progress::Persisted]>,
     pub(super) capacity: usize,
-    pub(super) captures: Vec<capture::Capture>,
+    pub(super) captures: Vec<C>,
     pub(super) shared_settings: Vec<crate::settings::Shared>,
 }
 
@@ -76,19 +74,20 @@ pub(super) struct MatchPlan {
     pub(super) lobby_checkpoint: Option<lobby::Continue>,
 }
 
-/// One immutable build. G selects the simulation callback signatures and F
-/// the frame schedule. The declaration holds neither a running world nor a viewer.
-pub(super) struct GameDefinition<G: TickGame, F> {
-    world: WorldPlan<G>,
+/// One immutable build. G selects the simulation, F the frame schedule,
+/// P the rule program and C its capture callbacks. Each run borrows the
+/// same schedules, while its scratch and history stay with the run.
+pub(super) struct GameDefinition<G: TickGame, F, P, C> {
+    world: WorldPlan<G, P, C>,
     views: ViewPlan<F>,
     build: Build,
     #[cfg(feature = "multiplayer")]
     network: MatchPlan,
 }
 
-impl<G: TickGame, F> GameDefinition<G, F> {
+impl<G: TickGame, F, P, C> GameDefinition<G, F, P, C> {
     pub(super) fn assemble(
-        world: WorldPlan<G>,
+        world: WorldPlan<G, P, C>,
         views: ViewPlan<F>,
         build: Build,
         #[cfg(feature = "multiplayer")] network: MatchPlan,
@@ -102,11 +101,7 @@ impl<G: TickGame, F> GameDefinition<G, F> {
         })
     }
 
-    pub(super) fn rule_schedule(&self) -> serde_json::Value {
-        self.world.program.rule_schedule()
-    }
-
-    pub(super) fn program(&self) -> &Arc<Program> {
+    pub(super) fn program(&self) -> &Arc<P> {
         &self.world.program
     }
 
@@ -195,7 +190,7 @@ impl<G: TickGame, F> GameDefinition<G, F> {
         self.world.capacity
     }
 
-    pub(super) fn captures(&self) -> &[capture::Capture] {
+    pub(super) fn captures(&self) -> &[C] {
         &self.world.captures
     }
 

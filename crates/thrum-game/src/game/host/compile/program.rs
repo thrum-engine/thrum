@@ -7,22 +7,23 @@ use thrum_core::sim::{
 
 use crate::{
     Error, Result, Transform2d, Transform3d,
+    execution::Rule,
     prefab::{Catalog, Origin},
     rule::{
-        Rule, RuleNames, RuleOrigin,
+        RuleNames, RuleOrigin,
         access::{Column, Signature},
     },
     runtime::Authority,
 };
 
-use crate::definition::{
+use crate::definition::scene::Names;
+use crate::execution::{
     callbacks::{Duration, SpawnCallback},
     program::{Program, ScenePlan, Schedule, Slot, SpawnAt, Step},
-    scene::Names,
 };
 use crate::{
+    execution::scene::{Expiry, Plan},
     run::{bindings::STRUCTURE, dispatch::dispatch},
-    scene::{Definition, Expiry},
 };
 impl Step {
     fn register_names(
@@ -42,7 +43,7 @@ impl Step {
                 if let Some(module) = module {
                     read.check_module(module, "lasts")?;
                 }
-                return names.register(read, origin);
+                return read.register(names, origin);
             }
             Self::Deal(_, deal) => {
                 let read = &deal.0;
@@ -50,7 +51,7 @@ impl Step {
                 if let Some(module) = module {
                     read.check_module(module, "scene.deals")?;
                 }
-                return names.register(read, origin);
+                return read.register(names, origin);
             }
             Self::Spawn(_, _, _, spawn) => return spawn.register(names, origin, module),
             _ => return Ok(()),
@@ -61,7 +62,7 @@ impl Step {
         if let Some(module) = module {
             rule.invoke.check_module(module, route)?;
         }
-        names.register(&rule.invoke, origin)?;
+        rule.invoke.register(names, origin)?;
         for condition in &rule.conditions {
             condition.register(names, origin, module)?;
         }
@@ -238,7 +239,7 @@ impl Program {
     )]
     pub(crate) fn compile(
         mut names: Names,
-        definitions: Vec<Definition>,
+        definitions: impl Iterator<Item = Plan>,
         epoch: crate::ids::Epoch,
         mut columns: Vec<Column>,
         global: &[TypeId],
@@ -264,7 +265,7 @@ impl Program {
         let mut phases = Vec::new();
         let mut deals = Vec::new();
         let mut deal_identities = std::collections::HashMap::new();
-        for (scene, definition) in definitions.into_iter().enumerate() {
+        for (scene, definition) in definitions.enumerate() {
             let level_limit = definition.level_limit();
             for value in definition
                 .resources

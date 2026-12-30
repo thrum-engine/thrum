@@ -124,7 +124,7 @@ thrum = { package = "thrum-named", path = "named" }
 thrum-transport = { path = "../thrum-transport" }
 # A local TLS listener for the match-service courier's tests.
 rcgen = "0.14.10"
-thrum-test-support = { path = "../thrum-test-support", features = ["no-gpu"] }
+thrum-test-support = { path = "../thrum-test-support" }
 
 [[test]]
 name = "it"

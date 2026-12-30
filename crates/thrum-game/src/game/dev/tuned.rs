@@ -13,10 +13,10 @@ use super::TestGame;
 use crate::{
     Camera3d, Error, Look, Result, Sky,
     dev::SceneValue,
+    execution::program::Program,
     frame::ViewerScreen,
     ids::location::{Made, Origin},
     runtime::collect_entities,
-    scene::Program,
     settings::Panel,
 };
 

@@ -6,9 +6,9 @@ use crate::{
     Entity, Error, Result, Transform2d, Transform3d,
     data::Stored,
     definition::column::{Bindings, Column, ComponentChange, component},
+    execution::params::{Context, Param, ParameterList, ReadContext},
     physics::Change as BodyChange,
     prefab::Pose,
-    rule::params::{Context, Param, ParameterList, ReadContext},
     runtime::{Candidate, spawn_edit},
     transform::{Transform, preserve},
 };

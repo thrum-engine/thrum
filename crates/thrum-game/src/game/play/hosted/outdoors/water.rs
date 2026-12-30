@@ -82,7 +82,7 @@ struct Waves {
 
 /// Make the water that stands in the level already, and a place for what is poured later.
 pub(super) fn prepare(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     scene: &mut SyntheticScene,
 ) -> Result<(Lakes, FeaturePlace), GameError> {
     scene.sun_path = Some(thrum_water::dormant_sun_path());
@@ -123,7 +123,7 @@ fn direct_sun_visible(weather: Option<&Weather>) -> bool {
 }
 
 /// The wind over the water in x and z, ice cover from 0 to 1, and whether direct sun reaches the bed.
-fn water_weather(game: crate::game::PublishedView<'_>) -> WaterWeather {
+fn water_weather(game: crate::game::screen::published::PublishedView<'_>) -> WaterWeather {
     let weather = game.state().weather();
     let direct_sun = direct_sun_visible(weather);
     weather.map_or(
@@ -146,7 +146,7 @@ fn water_weather(game: crate::game::PublishedView<'_>) -> WaterWeather {
 
 impl Lakes {
     /// Bring the water to the level and the weather of the picture.
-    pub(in super::super) fn show(&self, game: crate::game::PublishedView<'_>) {
+    pub(in super::super) fn show(&self, game: crate::game::screen::published::PublishedView<'_>) {
         let shown = &mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let level = &game.state().environment.level3d;
         let land = level.flooded();

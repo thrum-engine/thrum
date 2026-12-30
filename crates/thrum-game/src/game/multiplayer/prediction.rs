@@ -1,6 +1,6 @@
 pub(crate) mod births;
 mod controller;
-pub(in crate::game::multiplayer) use controller::ControllerRules;
+pub(in crate::game) use controller::ControllerRules;
 mod emissions;
 mod snapshot;
 pub(crate) mod told;
@@ -13,22 +13,20 @@ pub(crate) use presentation::Presentation;
 
 use std::sync::Arc;
 
-use thrum_network::session::{Client, ControllerInput, ControllerView, PredictedController, World};
-
-use super::world::MatchWorld;
 use crate::{
-    Data, Entity, PlayerStatus,
+    Data, PlayerStatus,
     definition::column::controller::Columns,
-    input::frame::session::{Sample, Wire, admitted},
+    input::frame::session::{Sample, admitted},
+    run::WorldRun,
 };
-
+use thrum_network::session::{ControllerInput, ControllerView};
 /// Bind each selected column once at the controller boundary. Both the
 /// interpolated pose and the character run sample these same endpoints.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "playout fraction is within 0..=1"
 )]
-pub(super) fn project(view: &ControllerView<Snapshot>) -> presentation::Character<'_> {
+pub(in crate::game) fn project(view: &ControllerView<Snapshot>) -> presentation::Character<'_> {
     fn motion<T: Data>(view: &ControllerView<Snapshot>) -> Option<presentation::Motion<'_, T>> {
         Some(presentation::Motion {
             to: view.current.columns.get()?,
@@ -52,52 +50,40 @@ pub(super) fn project(view: &ControllerView<Snapshot>) -> presentation::Characte
     }
 }
 
-pub(super) enum Controller {}
-
-pub(super) type Replica = Client<MatchWorld, Wire, Controller>;
-
-pub(super) fn connect(world: MatchWorld, link: thrum_transport::Link, now: u64) -> Replica {
-    let wire = world.wire();
-    let rules = world.controller_rules.clone().map(|controller| Rules {
-        controller,
-        #[cfg(feature = "dev")]
-        diagnostics: world.game.session.diagnostics().clone(),
-    });
-    Replica::with_controller(world, wire, link, now, None, rules)
-}
-
 /// Prediction borrows the session's diagnostic output, not its world.
 #[derive(Clone)]
 pub(crate) struct Rules {
-    controller: Arc<ControllerRules>,
+    pub(in crate::game) controller: Arc<ControllerRules>,
     #[cfg(feature = "dev")]
-    diagnostics: crate::fault::Diagnostics,
+    pub(in crate::game) diagnostics: crate::fault::Diagnostics,
 }
 
-impl PredictedController<MatchWorld> for Controller {
-    type State = Snapshot;
-    type Rules = Rules;
+impl Snapshot {
+    pub(in crate::game) fn available(&self) -> bool {
+        !self.failed
+    }
 
-    fn read(world: &MatchWorld, slot: usize) -> Option<Snapshot> {
-        let game = &world.game;
-        let confirmed = game.session.world().state();
+    pub(in crate::game) fn capture(
+        world: &WorldRun,
+        tick: u64,
+        slot: usize,
+        controller: &ControllerRules,
+    ) -> Option<Self> {
+        let confirmed = world.state();
         let occupant = confirmed.players.roster.occupant(slot)?;
         let entity = occupant
             .character
             .filter(|_| occupant.status == PlayerStatus::Here)?;
-        let handle = game.session.world().runtime().handle(entity.stable())?;
-        let reads = world
-            .controller_rules
-            .as_ref()?
-            .reads(confirmed.stage.scene);
-        let bindings = game.session.world().authority().bindings();
-        let view = game.session.world().read();
+        let handle = world.runtime().handle(entity.stable())?;
+        let reads = controller.reads(confirmed.stage.scene);
+        let bindings = world.authority().bindings();
+        let view = world.read();
         let columns = Columns::read(&reads.columns, bindings, &view, handle);
         let state = confirmed.for_controller(occupant.player, entity);
         let resources = confirmed.resources.project(&reads.resources);
         let player = occupant.player;
         Some(Snapshot {
-            tick: world.tick(),
+            tick,
             entity,
             player,
             state,
@@ -107,11 +93,10 @@ impl PredictedController<MatchWorld> for Controller {
             emissions: EventHistory::default(),
         })
     }
-
-    fn step(
+    pub(in crate::game) fn step(
         mut snapshot: Snapshot,
-        input: ControllerInput<'_, Sample>,
-        rules: &Self::Rules,
+        input: &ControllerInput<'_, Sample>,
+        rules: &Rules,
     ) -> Snapshot {
         snapshot.tick += 1;
         if !snapshot.state.paused()
@@ -145,7 +130,7 @@ impl PredictedController<MatchWorld> for Controller {
         snapshot
     }
 
-    fn same_bits(first: &Snapshot, second: &Snapshot) -> bool {
+    pub(in crate::game) fn same_bits(first: &Snapshot, second: &Snapshot) -> bool {
         let a = &first.state;
         let b = &second.state;
         #[cfg(not(thrum_flat))]
@@ -175,60 +160,3 @@ impl PredictedController<MatchWorld> for Controller {
                 || a.environment.level.same_recipe(&b.environment.level))
     }
 }
-
-mod sealed {
-    pub trait Pose {}
-    impl Pose for crate::Pose2d {}
-    impl Pose for crate::Pose3d {}
-}
-
-/// A 2D or 3D pose read from a match picture.
-pub trait MatchPose: sealed::Pose + Sized {
-    /// Read the shown endpoint of this entity.
-    ///
-    /// # Errors
-    /// The entity does not have a transform of the requested dimension.
-    ///
-    /// ```
-    /// use thrum::{Entity, MatchPose, Pose2d, TestGame};
-    /// fn pose(game: &TestGame, hero: Entity) -> thrum::Result<Pose2d> {
-    ///     Pose2d::read(game, hero)
-    /// }
-    /// ```
-    fn read(game: &crate::TestGame, entity: Entity) -> crate::Result<Self>;
-}
-
-macro_rules! shown_pose {
-    ($pose:ident, $transform:ident) => {
-        impl MatchPose for crate::$pose {
-            fn read(game: &crate::TestGame, entity: Entity) -> crate::Result<Self> {
-                game.get::<crate::$transform>(entity)?;
-                let live = "an entity with a transform is alive";
-                let handle = game
-                    .session
-                    .world()
-                    .runtime()
-                    .handle(entity.stable())
-                    .expect(live);
-                let whole = &game.screens.active().primary().prediction.whole;
-                if whole.on()
-                    && let Some(page) = game.session.world().latest()
-                    && page.id().tick == game.session.world().tick()
-                {
-                    // A page holds what its pictures draw, and a game can draw nothing that has a place.
-                    let showing = game.standing(&page).showing(whole.alpha(), None);
-                    if let Some(stood) = showing.place::<crate::$transform>(handle, entity) {
-                        return Ok(stood.pose);
-                    }
-                }
-                // This reads the committed world, which can be ahead of the last page.
-                let showing = game.committed().showing(1.0, None);
-                let stood = showing.place::<crate::$transform>(handle, entity);
-                Ok(stood.expect(live).pose)
-            }
-        }
-    };
-}
-
-shown_pose!(Pose2d, Transform2d);
-shown_pose!(Pose3d, Transform3d);

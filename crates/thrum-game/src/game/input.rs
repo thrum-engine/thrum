@@ -58,12 +58,8 @@ impl Sampler {
 
     /// Put a recorded frame in the place of one player's devices.
     #[cfg(feature = "dev")]
-    pub(super) fn stand_in(
-        &mut self,
-        player: Player,
-        frame: &crate::input::frame::RecordedFrame,
-    ) -> crate::Result {
-        self.maps.stand_in(player, frame)
+    pub(super) fn stand_in(&mut self, player: Player, frame: &OfferedFrame) {
+        self.maps.stand_in(player, frame);
     }
 
     #[cfg(feature = "dev")]

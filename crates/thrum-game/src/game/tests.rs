@@ -24,23 +24,23 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
         });
     shared::<crate::frame::FrameTable>();
     shared::<crate::frame::FrameCallback>();
-    shared::<crate::rule::Invocation<()>>();
-    shared::<crate::rule::Condition>();
-    shared::<crate::rule::Rule>();
-    shared::<crate::scene::Program>();
-    shared::<super::GameDefinition>();
+    shared::<crate::execution::Invocation<()>>();
+    shared::<crate::execution::Condition>();
+    shared::<crate::execution::Rule>();
+    shared::<crate::execution::program::Program>();
+    shared::<crate::game::host::handle::GameDefinition>();
 
     let entry = super::restart::Entry::Ordinary;
     let value = (described.first)();
     let (definition, launch) = described.compile(value, entry.epoch()).unwrap();
-    let other = super::Launch {
+    let other = crate::game::host::description::Launch {
         #[cfg(feature = "dev")]
         diagnostics: crate::fault::Diagnostics::default(),
         value: Arc::clone(&launch.value),
         overrides: Vec::new(),
         setup: super::save::Setup::default(),
         crew: None,
-        mode: super::SessionMode::Solo,
+        mode: crate::game::session::SessionMode::Solo,
     };
     let mut open = definition
         .start(launch, 1, super::DEFAULT_HISTORY, &entry)
@@ -49,6 +49,12 @@ fn one_program_serves_two_worlds_with_opposite_conditions_and_private_loans() {
         .start(other, 2, super::DEFAULT_HISTORY, &entry)
         .unwrap();
     assert!(Arc::ptr_eq(&open.definition, &shut.definition));
+    for run in [&open, &shut] {
+        assert!(Arc::ptr_eq(
+            run.definition.program(),
+            &run.session.world().authority().program
+        ));
+    }
     assert!(std::ptr::eq(
         open.session.world().runtime().schedule(),
         shut.session.world().runtime().schedule()
@@ -160,11 +166,11 @@ fn a_water_content_field_is_a_declaration_even_without_a_pour_call_or_content_fi
     face(&game, false, true);
 }
 
-impl super::TestGame {
-    pub(crate) fn test_state(&self) -> &super::AuthorityState {
+impl crate::TestGame {
+    pub(crate) fn test_state(&self) -> &crate::runtime::AuthorityState {
         self.session.world().state()
     }
-    pub(crate) fn test_program(&self) -> &super::Program {
+    pub(crate) fn test_program(&self) -> &crate::execution::program::Program {
         self.definition.program()
     }
 

@@ -1,11 +1,10 @@
 //! Gather the rule's walker and watcher rows, apply the hearing and sight budgets,
 //! and return each memory to its original owner.
-use crate::{Collider3d, Entity, Family, Level3d, Result, Seconds, Tick, Transform3d};
+use crate::{Collider3d, Entity, Family, Level3d, Noises3d, Result, Seconds, Tick, Transform3d};
 
 use super::super::{
     ground::Rooms,
     rows::{Others, Walkers, Watchers},
-    senses::Noises3d,
 };
 use super::{
     Body, EVERY, Hides, LOOKS, Mind, View, Watcher, candidates, placed, waiting, watched_layers,
@@ -51,7 +50,7 @@ pub(in super::super) fn step<'a>(
         });
     }
     if minds.is_empty() {
-        noises.0.clear();
+        noises.clear();
         return Ok(());
     }
     let body = |who: Entity| {
@@ -66,23 +65,21 @@ pub(in super::super) fn step<'a>(
         Body::new(tree, who, &at, collider)
     };
     // What was told is a tick older too, or it would be news to whoever knows it already.
-    for (.., ago) in noises.0.iter_mut().filter_map(|noise| noise.tells.as_mut()) {
-        *ago += passed;
-    }
+    noises.age_reports(passed);
     // Partitioning the ground is only needed when somebody can hear.
     let listens = |mind: &Mind| !mind.down && mind.senses.hears != 0;
-    let rooms = if !noises.0.is_empty() && minds.iter().any(listens) {
-        rooms(noises.0.len())
+    let rooms = if !noises.is_empty() && minds.iter().any(listens) {
+        rooms(noises.len())
     } else {
         None
     };
     for mind in &mut minds {
         mind.remember(passed, tick, &body);
-        if !noises.0.is_empty() && listens(mind) {
-            mind.listen(&noises.0, rooms.as_ref(), tick, &body);
+        if !noises.is_empty() && listens(mind) {
+            mind.listen(noises, rooms.as_ref(), tick, &body);
         }
     }
-    noises.0.clear();
+    noises.clear();
     look(&mut minds, walkers, others, (level, family), tick);
     let mut minds = minds.into_iter();
     let sensing = walkers.iter_mut().filter_map(|(.., senses)| senses);

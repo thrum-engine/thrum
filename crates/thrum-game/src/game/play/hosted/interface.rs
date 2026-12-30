@@ -4,11 +4,11 @@
 pub(super) mod hands;
 #[cfg(feature = "dev")]
 mod marks;
-pub(in crate::game::play) use crate::game::screen::interface::{
+pub(in crate::game::play) use crate::game::host::screen::interface::{
     Display, reader, route::forward_wheel,
 };
 #[cfg(feature = "dev")]
-pub(super) use crate::game::screen::interface::{Painted, ink};
+pub(super) use crate::game::host::screen::interface::{Painted, ink};
 
 #[cfg(all(test, feature = "dev"))]
 mod tests;

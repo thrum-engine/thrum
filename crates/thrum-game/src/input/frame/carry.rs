@@ -324,22 +324,21 @@ impl Maps {
 
     /// Put a recorded frame where this player's devices would have sampled.
     #[cfg(feature = "dev")]
-    pub(crate) fn stand_in(&mut self, player: Player, frame: &RecordedFrame) -> crate::Result {
+    pub(crate) fn stand_in(&mut self, player: Player, frame: &OfferedFrame) {
         let seat = player.seat();
         if self.players[seat] != Some(player) {
             self.reset_seat(seat, Some(player));
         }
         // A tick whose sample was lost keeps the hands where they were.
-        let mut frame = match frame.clone().into_frame()? {
+        let mut frame = match *frame {
             OfferedFrame::Sample(frame) => frame,
-            OfferedFrame::Repeat => return Ok(()),
+            OfferedFrame::Repeat => return,
             OfferedFrame::Neutral => Frame::default(),
         };
         let mut cursor = Cursor::at(&mut frame, 1, 0);
         for (_, map) in &mut self.maps {
             map.unpack(seat, &mut cursor);
         }
-        Ok(())
     }
 }
 

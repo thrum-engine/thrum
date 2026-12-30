@@ -677,8 +677,21 @@ impl<T: Data> FrameArgument for Option<Res<'_, T>> {
     }
 }
 
+impl FrameContext<'_> {
+    fn phase<'a, P: crate::PhaseType>(
+        &self,
+        scratch: &'a mut crate::execution::phase::PhaseRequests<P>,
+    ) -> Result<crate::Phase<'a, P>> {
+        let stage = &self.world.stage;
+        let current = stage
+            .phase
+            .and_then(|phase| self.names.phase_value(stage.scene, phase));
+        crate::Phase::published(scratch, current, self.world.clock(self.frame.tick))
+    }
+}
+
 impl<P: crate::PhaseType> FrameArgument for Option<crate::Phase<'_, P>> {
-    type Scratch = crate::scene::PhaseRequests<P>;
+    type Scratch = crate::execution::phase::PhaseRequests<P>;
     type Item<'a> = Option<crate::Phase<'a, P>>;
 
     fn item<'a>(
@@ -686,14 +699,12 @@ impl<P: crate::PhaseType> FrameArgument for Option<crate::Phase<'_, P>> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Self::Item<'a>> {
-        let phase =
-            crate::Phase::published(scratch, context.world, context.names, context.frame.tick);
-        Ok(phase.ok())
+        Ok(context.phase(scratch).ok())
     }
 }
 
 impl<P: crate::PhaseType> FrameArgument for crate::Phase<'_, P> {
-    type Scratch = crate::scene::PhaseRequests<P>;
+    type Scratch = crate::execution::phase::PhaseRequests<P>;
     type Item<'a> = crate::Phase<'a, P>;
 
     fn needs(needs: &mut Vec<Need>) {
@@ -705,7 +716,7 @@ impl<P: crate::PhaseType> FrameArgument for crate::Phase<'_, P> {
         context: &'a FrameContext<'_>,
         _: &EventCursor,
     ) -> Result<Self::Item<'a>> {
-        crate::Phase::published(scratch, context.world, context.names, context.frame.tick)
+        context.phase(scratch)
     }
 }
 

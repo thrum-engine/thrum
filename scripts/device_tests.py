@@ -7,11 +7,13 @@
 without a row here fails there and prints its own `add` command. `tidy` merges repeated rows, drops the ones whose
 test is gone, marks each as its test is marked and sorts the rest; run it after a merge, which keeps the rows of both sides.
 """
+import hashlib
 from pathlib import Path
 import re
 import sys
 
-from shape_matchers import main_tier_lines, mask, package_for, test_targets, text_of
+import rust_imports
+from shape_matchers import main_tier_lines, mask, package_for, test_targets
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ".config/device-tests.tsv"
@@ -88,31 +90,51 @@ def known_builds(root):
     return builds
 
 
-def standing(root, paths, manifests, rows):
+def functions(root, sources, files):
+    """Cache per-file test attributes. Reattach them to packages and targets every time."""
+    cache = root / "target/device-test-functions.json"
+    script = Path(__file__)
+    version = hashlib.sha256(script.read_bytes() + script.with_name("shape_matchers.py").read_bytes()).hexdigest()
+    records = rust_imports.read_cache(cache, version)
+    dirty = False
+    for path, package in files:
+        digest, raw = sources.get(path)
+        entry = records.get(path)
+        if not entry or entry[0] != digest:
+            tests = list(test_functions(mask(raw.decode(), strings=True))) if b"test" in raw else []
+            records[path] = entry = [digest, tests]
+            dirty = True
+        for function, skipped in entry[1]:
+            yield package, function, skipped
+    if dirty and cache.parent.is_dir():
+        rust_imports.write_cache(cache, version, records)
+
+
+def standing(root, paths, manifests, rows, sources=None):
     """What the tree holds of these rows' tests: {(package, function): whether each is ignored}, and the
     IDs of the test binaries."""
-    folders = {manifest["package"]["name"]: folder.as_posix() + "/" for folder, manifest in manifests.items()
+    if not rows:
+        return {}, set()
+    wanted = {binary.split("::", 1)[0] for _, binary, *_ in rows}
+    folders = {folder.as_posix(): manifest["package"]["name"] for folder, manifest in manifests.items()
                if "package" in manifest}
-    wanted = {}
-    for _, binary, case, _ in rows:
-        wanted.setdefault(folders.get(binary.split("::", 1)[0]), set()).add(case.rsplit("::", 1)[-1])
-    wanted.pop(None, None)
-    names_of = {folder: package for package, folder in folders.items()}
-    name = re.compile(r"\bfn\s+(\w+)")
+
+    def owned_files():
+        for path in paths:
+            if not path.endswith(".rs"):
+                continue
+            folder = path.rpartition("/")[0]
+            while folder and folder not in folders:
+                folder = folder.rpartition("/")[0]
+            package = folders.get(folder or ".")
+            if package in wanted:
+                yield path, package
+
     ignored = {}
-    for path in paths if wanted else ():
-        if not path.endswith(".rs"):
-            continue
-        folder = package_for(Path(path), manifests)
-        names = wanted.get(folder.as_posix() + "/") if folder is not None else None
-        if not names:
-            continue
-        text = text_of(root / path)
-        if "test" not in text or names.isdisjoint(name.findall(text)):
-            continue
-        for function, skipped in test_functions(mask(text, strings=True)):
-            ignored.setdefault((names_of[folder.as_posix() + "/"], function), set()).add(skipped)
-    targets = {f"{package}::{target}" for package, target, *_ in test_targets(root, paths, manifests)} if rows else set()
+    for package, function, skipped in functions(root, sources or rust_imports.Sources(root), owned_files()):
+        ignored.setdefault((package, function), set()).add(skipped)
+    selected = {folder: manifest for folder, manifest in manifests.items() if folders.get(folder.as_posix()) in wanted}
+    targets = {f"{package}::{target}" for package, target, *_ in test_targets(root, paths, selected)}
     return ignored, targets
 
 
@@ -129,7 +151,7 @@ def function_of(binary, case):
     return binary.split("::", 1)[0], case.rsplit("::", 1)[-1]
 
 
-def guard(root, paths, manifests, changed=None):
+def guard(root, paths, manifests, changed=None, sources=None):
     """Refuse a row whose test is gone, repeated or in no known build: [(path, line, why)].
 
     `changed` looks only at the rows of the packages that own those paths, which may be deleted ones.
@@ -146,7 +168,7 @@ def guard(root, paths, manifests, changed=None):
         rows = [row for row in rows if row[1].split("::", 1)[0] in owners]
     refused = [(INVENTORY, number, f"a CPU test needs no row, and a device row has three fields: {TIDY}")
                for number in older[:1]]
-    ignored, targets = standing(root, paths, manifests, rows)
+    ignored, targets = standing(root, paths, manifests, rows, sources)
     builds, seen = known_builds(root), set()
     for number, binary, case, variants in rows:
         label = f"{binary} {case}"

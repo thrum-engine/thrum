@@ -124,7 +124,7 @@ use std::time::Instant;
 use web_time::Instant;
 
 #[cfg(feature = "multiplayer")]
-use super::super::multiplayer::live::RunningGame;
+use super::super::host::matches::live::RunningGame;
 #[cfg(not(feature = "multiplayer"))]
 use crate::TestGame as RunningGame;
 
@@ -574,7 +574,7 @@ fn can_lend(game: &TestGame) -> bool {
     if game.tools.link().is_some() {
         return false;
     }
-    matches!(game.session.mode(), crate::game::SessionMode::Solo)
+    matches!(game.session.mode(), crate::game::session::SessionMode::Solo)
         && !game.session.replaying()
         && game.session.world().runtime().has_current_publication()
 }

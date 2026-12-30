@@ -3,8 +3,8 @@ use crate::data::value::{LIMIT, encode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    execution::program::Program,
     runtime::{AuthorityState, EntryCounts, ValueRef},
-    scene::Program,
 };
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Restart {

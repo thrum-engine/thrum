@@ -102,6 +102,10 @@ pub(super) fn handoff(
     assets: &crate::game::assets::Assets,
 ) {
     let _ended = current.finish_recording_at_reload();
+    #[cfg(target_os = "macos")]
+    next.session
+        .record_mut()
+        .take_recovery(current.session.record_mut());
     #[cfg(all(
         feature = "sound",
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
@@ -123,7 +127,7 @@ pub(super) fn handoff(
     // What it draws next owes nothing to the last game's pictures.
     #[cfg(target_os = "macos")]
     if let Some(link) = next.tools.link_mut() {
-        link.unseen_ticks = crate::game::screen::MOST_UNSEEN;
+        link.unseen_ticks = crate::game::host::screen::MOST_UNSEEN;
     }
     next.screens.active_mut().primary_mut().tool_hold =
         current.screens.active().primary().tool_hold;

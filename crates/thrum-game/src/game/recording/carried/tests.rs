@@ -330,7 +330,7 @@ fn a_scene_entered_again_gives_out_the_same_identities_and_ends_on_the_same_tick
     played.start_recording()?;
     played.dev_step(6)?;
     let run = played.finish_recording().expect("a turn");
-    let run = || super::Recording(run.0.clone()).__starting_from(&start);
+    let run = || crate::game::recording::Recording(run.0.clone()).__starting_from(&start);
 
     let mut kept = fenced(false).carry(run()?)?;
     let mut again = fenced(true).carry(run()?)?;

@@ -18,6 +18,9 @@ play = ["dep:thrum-cli"]
 thrum-cli = { path = "../../crates/thrum-cli", optional = true }
 # Reads the workspace's packages from `cargo metadata` for the merge selection.
 serde_json = "=1.0.154"
+# The repository guard parses Rust before resolving imports and private owners.
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
+syn = { version = "=2.0.119", features = ["full", "visit"] }
 # Reads and writes the reference pictures.
 png = "=0.18.1"
 # Checks each compiled shader that the GPU tests share.

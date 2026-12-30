@@ -68,7 +68,7 @@ fn is_mesh(terrain: &Terrain, soils: Soils) -> bool {
 
 impl LevelModels {
     /// The most pieces any 3D scene of a game may hold.
-    pub(super) fn places_in(game: crate::game::PublishedView<'_>) -> u32 {
+    pub(super) fn places_in(game: crate::game::screen::published::PublishedView<'_>) -> u32 {
         let limits = game
             .definition
             .views()
@@ -82,7 +82,7 @@ impl LevelModels {
     }
 
     pub(super) fn new(
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         first_row: u32,
         first_material: u32,
         binding: u64,

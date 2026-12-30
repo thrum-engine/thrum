@@ -1,6 +1,6 @@
 //! Where a player's bindings and look settings are kept on this machine.
 
-use crate::game::TestGame;
+use crate::TestGame;
 use crate::save::file::KeptFile;
 
 /// The slot that keeps them in a browser.
@@ -8,7 +8,7 @@ use crate::save::file::KeptFile;
 pub(crate) const SLOT: crate::Slot = crate::Slot::new("thrum-bindings");
 
 #[cfg(any(test, all(thrum_play, any(target_os = "macos", target_os = "ios"))))]
-impl crate::game::Game {
+impl crate::Game {
     /// Have the world begin with the options a player keeps in a folder.
     pub(crate) fn begin_with_choices_in(&mut self, folder: &std::path::Path) {
         self.begin_with(&KeptFile::at(folder.join("settings.json")));

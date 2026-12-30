@@ -3,11 +3,12 @@
 
 #[cfg(not(thrum_flat))]
 use crate::Car;
-use crate::{
-    Error, Model, Result, Sprite,
-    data::Stored,
-    game::{PublishedView, RulesModule, TestGame, assets::Assets},
-    prefab::Prepared,
+use {
+    crate::data::Stored,
+    crate::game::assets::Assets,
+    crate::game::screen::published::PublishedView,
+    crate::prefab::Prepared,
+    crate::{Error, Model, Result, RulesModule, Sprite, TestGame},
 };
 
 impl Assets {

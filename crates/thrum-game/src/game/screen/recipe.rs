@@ -9,7 +9,7 @@
 use crate::game::adapters;
 #[cfg(not(thrum_flat))]
 use crate::game::figures;
-use crate::{frame::FrameTable, game::definition::GameDefinition, scene::Program};
+use crate::{execution::program::Program, frame::FrameTable, game::definition::GameDefinition};
 /// Only declarations can reach the constructors. In particular a replacement
 /// library cannot change an already compiled game's drawing or movement.
 #[derive(Clone, Copy, Default)]
@@ -45,7 +45,7 @@ pub(in crate::game) struct FrameSchedule {
     pub(in crate::game) frames: FrameTable,
     pub(in crate::game) views: Vec<SceneView>,
 }
-impl<G: thrum_core::sim::TickGame> GameDefinition<G, FrameSchedule> {
+impl<G: thrum_core::sim::TickGame, P, C> GameDefinition<G, FrameSchedule, P, C> {
     #[cfg(not(thrum_flat))]
     pub(in crate::game) fn art(&self) -> Art {
         self.schedule().art
@@ -65,6 +65,8 @@ impl<G: thrum_core::sim::TickGame> GameDefinition<G, FrameSchedule> {
 pub(crate) struct FrameRecipe<'a> {
     program: &'a Program,
     schedule: &'a FrameSchedule,
+    #[cfg(not(thrum_flat))]
+    pub(super) assets: &'a std::sync::Arc<crate::game::assets::Assets>,
     #[cfg(all(
         thrum_play,
         not(thrum_flat),
@@ -74,11 +76,13 @@ pub(crate) struct FrameRecipe<'a> {
     settings: &'a [crate::settings::Shared],
 }
 
-impl<G: thrum_core::sim::TickGame> GameDefinition<G, FrameSchedule> {
+impl<G: thrum_core::sim::TickGame, C> GameDefinition<G, FrameSchedule, Program, C> {
     pub(in crate::game) fn recipe(&self) -> FrameRecipe<'_> {
         FrameRecipe {
             program: self.program(),
             schedule: self.schedule(),
+            #[cfg(not(thrum_flat))]
+            assets: self.assets(),
             #[cfg(all(
                 thrum_play,
                 not(thrum_flat),
@@ -91,11 +95,7 @@ impl<G: thrum_core::sim::TickGame> GameDefinition<G, FrameSchedule> {
 }
 
 impl<'a> FrameRecipe<'a> {
-    #[cfg(all(
-        thrum_play,
-        not(thrum_flat),
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
+    #[cfg(not(thrum_flat))]
     pub(in crate::game) fn art(self) -> Art {
         self.schedule.art
     }

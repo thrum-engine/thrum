@@ -546,7 +546,7 @@ fn a_rejected_image_cannot_lend_its_tick_or_entities_to_fallback() -> Result {
 #[test]
 fn the_schedule_names_the_same_slot_and_permissions_as_the_tick_witness() -> Result {
     let mut game = arena().test()?;
-    let schedule = game.definition.rule_schedule();
+    let schedule = game.definition.program().rule_schedule();
     let rows = schedule.as_array().expect("schedule");
     let scoring = rows
         .iter()

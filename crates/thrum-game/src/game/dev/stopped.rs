@@ -5,7 +5,7 @@ use crate::observation::stopped::Stopped;
 pub(in crate::game) use crate::observation::stopped::refusal;
 use serde_json::json;
 
-use super::super::TestGame;
+use crate::TestGame;
 use crate::{Error, Result};
 impl TestGame {
     /// Whether the game waits at a failure of its own code.

@@ -14,8 +14,6 @@
 //! }
 //! let _ = Game::new("yard").scene(yard);
 //! ```
-use std::any::TypeId;
-
 use thrum_core::{
     StableId,
     profile::{Number as N, StateDecode, StateEncode, Vector},
@@ -30,8 +28,6 @@ use thrum_sim2d::{
 
 use crate::definition::steps::STEP_NAME;
 pub use crate::definition::steps::flat::{Contact2d, ContactKind, Physics2d};
-#[cfg(not(thrum_flat))]
-use crate::definition::steps::{DOORS3D_NAME, STEP3D_NAME, WALKERS3D_NAME};
 use crate::{
     Angle, Collider2d, Data, Emit, Entity, Family, Level2d, Num, Query, Res, ResMut, Tick,
     Transform2d, Vec2,
@@ -713,25 +709,5 @@ fn refusal(error: StepError, entries: &[BodyEntry]) -> crate::Error {
             SETTINGS,
         ),
         StepError::Duplicate(_) => refused(STEP_NAME, None, &error.to_string(), MOVED),
-    }
-}
-
-impl<O> crate::rule::Invocation<O> {
-    /// A function item's type, unlike its path, survives moving the engine implementation.
-    /// A game function with the same final word stays in its own random stream.
-    pub(crate) fn name_sdk_step(&mut self) {
-        self.bind_step(step, STEP_NAME);
-        #[cfg(not(thrum_flat))]
-        self.bind_step(crate::physics3d::step, STEP3D_NAME);
-        #[cfg(not(thrum_flat))]
-        self.bind_step(crate::walkers3d::step, WALKERS3D_NAME);
-        #[cfg(not(thrum_flat))]
-        self.bind_step(crate::doors3d::step, DOORS3D_NAME);
-    }
-
-    fn bind_step<T: 'static>(&mut self, _: T, name: &'static str) {
-        if self.identity.id() == Some(TypeId::of::<T>()) {
-            self.is_own::<T>(name);
-        }
     }
 }

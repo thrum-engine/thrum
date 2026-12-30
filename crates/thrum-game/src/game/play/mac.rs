@@ -208,7 +208,7 @@ fn play_alone(game: Game, options: &mut LaunchOptions, for_tool: bool) -> Result
         return recorded(game, options);
     }
     #[cfg(feature = "dev")]
-    let game = match game.go_on()? {
+    let game = match game.go_on(options.keep.as_deref())? {
         Ok(game) => return Ok(game),
         Err(game) => game,
     };
@@ -271,6 +271,10 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
     } else {
         play_alone(game, &mut options, output.is_some())?
     };
+    #[cfg(feature = "dev")]
+    {
+        game.session.record_mut().keep_in(options.keep.take());
+    }
     if let Some(tick) = options.replay_start {
         if !game.session.replaying() {
             return Err(Error::invalid(
@@ -346,7 +350,7 @@ fn launch_with_options(mut game: Game, mut options: LaunchOptions) -> Result {
     let source = assets.store.clone().map(Into::into);
     #[cfg(feature = "multiplayer")]
     let mut hosted = if let Some(table) = options.table.take() {
-        use super::super::multiplayer::live::RunningGame;
+        use super::super::host::matches::live::RunningGame;
         let identity = game.match_identity()?;
         let running = match table {
             TableMode::Listen(address) => RunningGame::listen(game, identity, address, true)?,
@@ -553,7 +557,7 @@ fn start_match(game: Game, _: bool) -> Result<crate::TestGame> {
 #[cfg(feature = "multiplayer")]
 enum TableMode {
     Listen(std::net::SocketAddr),
-    Join(super::super::multiplayer::live::MatchTicket),
+    Join(super::super::host::matches::live::MatchTicket),
 }
 
 /// What an offscreen run that times the picture does.
@@ -725,7 +729,7 @@ impl LaunchOptions {
         };
         diagnostics.beat(&folder.join(thrum_link::pulse::FILE));
         if self.check_candidate.is_none() {
-            super::super::recording::kept::keep_in(folder);
+            crate::notice::to_tool();
         }
     }
 
@@ -747,7 +751,7 @@ impl LaunchOptions {
             #[cfg(feature = "multiplayer")]
             "--thrum-join" => {
                 options.table = Some(TableMode::Join(
-                    super::super::multiplayer::live::MatchTicket::read(&value.to_string_lossy())?,
+                    super::super::host::matches::live::MatchTicket::read(&value.to_string_lossy())?,
                 ));
             }
             "--thrum-slot-directory" => options.slots = Some(value.into()),

@@ -1,10 +1,6 @@
 //! What somebody sees, hears and remembers, and the noises that rules make.
 
-use crate::{
-    Angle, Data, Entity, Layers, Num, Seconds, Vec3,
-    data::{DataReader, DataWriter, InvalidData},
-    num,
-};
+use crate::{Angle, Entity, Layers, Noises3d, Num, Seconds, Vec3, num};
 
 use super::{
     ground::{On, four},
@@ -14,9 +10,6 @@ use super::{
 
 /// How many people he keeps apart in his mind.
 const KNOWS: usize = 4;
-/// The most noises a tick takes in.
-const NOISES: usize = 1_024;
-
 /// How somebody is known.
 #[derive(crate::Data, Copy, Eq)]
 #[thrum_spatial]
@@ -260,81 +253,7 @@ impl Senses3d {
     }
 }
 
-/// A noise, or a cry that says what the caller noticed.
-#[derive(crate::Data, Copy)]
-#[thrum_spatial]
-#[thrum_schema("thrum::__internal::walkers3d::Noise", "walkers3d::senses")]
-pub(super) struct Noise {
-    pub(super) place: Vec3,
-    pub(super) carries: Num,
-    /// Who made it, and does not hear it.
-    pub(super) by: Option<Entity>,
-    /// Whom or what it tells of, where that was, and how long ago.
-    pub(super) tells: Option<(Option<Entity>, Vec3, Seconds)>,
-}
-
-/// The noises that nobody has heard yet. A rule makes one, and whoever has [`Senses3d`] and is near enough
-/// hears it in the walkers' [`step`](super::step), through walls too.
-/// ```
-/// use thrum::prelude::*;
-/// const GROUND: Layer = Layer::new("ground");
-/// #[derive(Component)] struct Bell;
-/// fn ring(bells: Query<&Transform3d, With<Bell>>, tick: Tick, mut noises: ResMut<Noises3d>) {
-///     for at in &bells {
-///         if tick.every(seconds(5)) { noises.make(at.position, 30); }
-///     }
-/// }
-/// fn square(scene: &mut Scene) {
-///     scene.ground(Ground::flat().on(GROUND));
-///     scene.rules((ring, walkers3d::step));
-/// }
-/// Game::new("Square").scene(square).test().unwrap().step().unwrap();
-/// ```
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Noises3d(pub(super) Vec<Noise>);
-
-impl crate::Resource for Noises3d {}
-
 impl Noises3d {
-    /// Make a noise that carries so many metres. Everybody within them hears it. For the steps of one who
-    /// listens himself, use [`make_by`](Self::make_by).
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Component)] struct Runs(bool);
-    /// fn footsteps(walkers: Query<(&Transform3d, &Runs)>, tick: Tick, mut noises: ResMut<Noises3d>) {
-    ///     for (at, runs) in &walkers {
-    ///         if runs.0 && tick.every(seconds(0.3)) { noises.make(at.position, 12); }
-    ///     }
-    /// }
-    /// ```
-    pub fn make(&mut self, place: Vec3, carries: impl Into<Num>) {
-        self.push(Noise {
-            place,
-            carries: carries.into().max(0),
-            by: None,
-            tells: None,
-        });
-    }
-
-    /// As [`make`](Self::make), for a noise that somebody makes himself and so does not hear.
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Component)] struct Guard;
-    /// fn boots(guards: Query<(Entity, &Transform3d), With<Guard>>, tick: Tick, mut noises: ResMut<Noises3d>) {
-    ///     for (guard, at) in &guards {
-    ///         if tick.every(seconds(0.5)) { noises.make_by(guard, at.position, 6); }
-    ///     }
-    /// }
-    /// ```
-    pub fn make_by(&mut self, who: Entity, place: Vec3, carries: impl Into<Num>) {
-        self.push(Noise {
-            place,
-            carries: carries.into().max(0),
-            by: Some(who),
-            tells: None,
-        });
-    }
-
     /// Cry out what somebody noticed. Whoever hears it and watches for such people has then lost that one
     /// where and when the caller did, or just now if the caller sees him, unless he knows better. To others it
     /// is a noise. News that is passed on grows old, so those who tell what they were told forget it in time.
@@ -350,55 +269,6 @@ impl Noises3d {
     /// ```
     pub fn tell(&mut self, place: Vec3, carries: impl Into<Num>, what: Noticed3d) {
         let ago = if what.seen { Seconds::ZERO } else { what.since };
-        self.push(Noise {
-            place,
-            carries: carries.into().max(0),
-            by: None,
-            tells: Some((what.who, what.place, ago)),
-        });
-    }
-
-    fn push(&mut self, noise: Noise) {
-        if self.0.len() < NOISES {
-            self.0.push(noise);
-        }
-    }
-}
-
-impl Data for Noises3d {
-    fn provided() -> Option<Self> {
-        Some(Self::default())
-    }
-
-    const SPATIAL: bool = true;
-    const SCHEMA: &'static str = "thrum::Noises3d";
-    const FORMER_SCHEMA: &'static str = "thrum::walkers3d::Noises3d(place, carries, by, tells)";
-    const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
-    const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
-
-    fn same_encoding(&self, other: &Self) -> bool {
-        let mut pairs = self.0.iter().zip(&other.0);
-        self.0.len() == other.0.len() && pairs.all(|(one, two)| one.same_encoding(two))
-    }
-
-    fn write(&self, writer: &mut DataWriter<'_, '_>) {
-        u32::try_from(self.0.len()).unwrap_or(0).write(writer);
-        for noise in &self.0 {
-            noise.write(writer);
-        }
-    }
-
-    fn read(reader: &mut DataReader<'_, '_>) -> Result<Self, InvalidData> {
-        let count = u32::read(reader)?;
-        if usize::try_from(count).map_or(true, |count| count > NOISES) {
-            return Err(InvalidData);
-        }
-        let noises = (0..count).map(|_| Noise::read(reader));
-        noises.collect::<Result<_, _>>().map(Self)
-    }
-
-    #[cfg(feature = "dev")]
-    fn dev_read(&self) -> crate::ids::FieldValue {
-        self.0.iter().map(Data::dev_read).collect()
+        self.report(place, carries.into(), what.who, what.place, ago);
     }
 }

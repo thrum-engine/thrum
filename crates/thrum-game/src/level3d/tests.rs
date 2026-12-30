@@ -14,7 +14,7 @@ struct Building<'t> {
 fn the_readers_and_editor_share_one_current_recipe_until_the_barrier() -> Result {
     const WALL: Layer = Layer::new("wall");
     assert_eq!(
-        size_of::<<Level3d<'static> as crate::rule::params::Param>::State>(),
+        size_of::<<Level3d<'static> as crate::execution::params::Param>::State>(),
         0
     );
     let mut game = Game::new("One 3D recipe")

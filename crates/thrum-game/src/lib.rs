@@ -27,6 +27,7 @@ mod dev;
 pub use simulation::doors3d;
 mod entity;
 mod error;
+mod execution;
 mod fault;
 mod frame;
 mod game;
@@ -58,7 +59,6 @@ mod scene;
 #[cfg(not(thrum_flat))]
 mod scenery;
 mod settings;
-#[cfg(not(thrum_flat))]
 mod simulation;
 pub mod sketch;
 mod sound;
@@ -101,6 +101,8 @@ pub use definition::light::{Light2d, Light3d, Lighting2d};
 pub use definition::material::Material;
 pub use definition::model::Model;
 pub use definition::monitor::View3d;
+#[cfg(not(thrum_flat))]
+pub use definition::noises::Noises3d;
 pub use definition::picture::{
     ClipAsset, Color, EffectAsset, Shape2d, Sprite, SpriteAsset, TileAsset, TilesAsset,
 };
@@ -113,6 +115,18 @@ pub use doors3d::Doors3d;
 pub use entity::Entity;
 pub use entity::family::Part;
 pub use error::{Diagnostic, Error, Result};
+pub use execution::input::{BotInputs, Inputs};
+pub use execution::params::{Emit, Events, Random, Res, ResMut};
+pub use execution::query::{
+    Disabled, Filter, Iter, IterMut, Query, QueryData, Single, With, WithDisabled, Without,
+};
+pub use execution::tiles::Tileset;
+pub use execution::{ConfiguredRules, Rules, Scheduling};
+pub use execution::{
+    hit_stop::HitStop,
+    phase::{Phase, PhaseMut, Scenes},
+    scene::players::PlayerLine,
+};
 pub use frame::camera3d::{Camera3d, Ray3d};
 pub use frame::cloth::{ClothLook, ClothPart};
 pub use frame::draw3d::{
@@ -162,11 +176,9 @@ pub use game::host::hands::TestPad;
 #[cfg(feature = "multiplayer")]
 pub use game::host::lobby::{HostPanel, StandardLobby};
 #[cfg(feature = "multiplayer")]
-pub use game::multiplayer::{Link, MatchPose, Peer, TestMatch, TestMatchSetup, TestService};
-pub use game::{
-    BotTurn, Game, LocalPlayers, NewGame, Playtest, PlaytestNumber, Recording, RulesModule,
-    StepReport, TestGame, TestPlayer, TestScreen, TestSetup,
-};
+pub use game::host::matches::{Link, MatchPose, Peer, TestMatch, TestMatchSetup, TestService};
+pub use game::host::playtest::{Playtest, PlaytestNumber};
+pub use game::host::scene::{PhaseBlock, Scene, SceneCamera};
 #[cfg(feature = "multiplayer")]
 pub use game::{Invite, Lobby, Multiplayer, Pausing, Session, SessionState};
 pub use ids::ViewName;
@@ -185,7 +197,6 @@ pub use level::{
     identity::LevelPiece,
     placement::Placed,
     tilemap::{Cell, Mark, Tilemap},
-    tiles::Tileset,
 };
 #[cfg(not(thrum_flat))]
 pub use level3d::{
@@ -208,15 +219,8 @@ pub use player::{
 };
 pub use prefab::Spawn;
 pub use prefab::{Bundle, Place, Pose, Prefab, PrefabDef, PrefabSpawn, SpawnEdits};
-pub use rule::input::{BotInputs, Inputs};
-pub use rule::params::{Emit, Events, Random, Res, ResMut};
-pub use rule::query::{
-    Disabled, Filter, Iter, IterMut, Query, QueryData, Single, With, WithDisabled, Without,
-};
-pub use rule::{ConfiguredRules, Rules, Scheduling};
 pub use run::edits::family::Family;
 pub use run::edits::{Attach, Detach, Entities, Reparenting};
-pub use scene::{HitStop, Phase, PhaseBlock, PhaseMut, PlayerLine, Scene, SceneCamera, Scenes};
 pub use settings::Settings;
 pub use sound::{
     Acoustics, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlayedSound, PlayingMusic, Sound,
@@ -248,10 +252,13 @@ pub use thrum_derive::Command;
 pub use time::{Cooldown, PhaseClock, Seconds, Tick, TickNumber, Timer, seconds};
 pub use transform::{Angle, Rot3, Transform2d, Transform3d, Vec3, vec3};
 #[cfg(not(thrum_flat))]
-pub use walkers3d::{
-    Goal3d, Going, Noises3d, Noticed3d, Senses3d, Walkable3d, Walker3d, Walkers3d,
-};
+pub use walkers3d::{Goal3d, Going, Noticed3d, Senses3d, Walkable3d, Walker3d, Walkers3d};
 pub use weather::{LightningStrike, Thunderhead, Weather};
+pub use {
+    game::host::description::{Game, NewGame, RulesModule, TestSetup},
+    game::host::handle::{TestGame, TestScreen},
+    game::{BotTurn, LocalPlayers, Recording, StepReport, TestPlayer},
+};
 
 /// Declare data attached to an entity.
 /// ```
@@ -438,8 +445,53 @@ pub mod prelude {
     };
 }
 
+    /// Declare the rules module of a checked game at its entry point.
+    ///
+    /// ```standalone_crate
+    /// mod rules { pub fn advance() {} }
+    /// fn main() {
+    /// let _game = thrum::Game::new("Rockfall").add(thrum::rules_module!(crate::rules))
+    ///     .scene(|scene: &mut thrum::Scene| scene.rules(rules::advance));
+    /// }
+    /// ```
+    #[macro_export]
+    #[expect(
+        clippy::crate_in_macro_def,
+        reason = "a local rules module belongs to the game invoking the macro"
+    )]
+    macro_rules! rules_module {
+        (crate::rules) => {{
+            use crate::rules as _;
+            let (layers,names):(&[&str],&[(&str,&str)])=$crate::__derive::layer_names!();
+            let (source, tokens, entry, water) = $crate::__derive::rules_sources!(rules);
+            $crate::RulesModule::declared(
+                module_path!(),
+                "crate::rules",
+                source,
+                option_env!("THRUM_CHECKED_RULES_DIGEST"),
+                (option_env!("THRUM_SDK_CATALOG_JSON"), option_env!("THRUM_SDK_CONTENT_JSON"), match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE")),
+            ).__with_pass_digest(tokens,entry).__with_water(water).__with_names(names).__with_layers(layers)
+        }};
+        (crate::$($module:ident)::+) => {{
+            use crate::$($module)::+ as _;
+            let (layers,names):(&[&str],&[(&str,&str)])=$crate::__derive::layer_names!();
+            $crate::RulesModule::declared(module_path!(), stringify!(crate::$($module)::+), None, None, (None, None, match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE"))).__with_names(names).__with_layers(layers)
+        }};
+        ($dependency:ident) => {{
+            use ::$dependency as _;
+            let (layers,names):(&[&str],&[(&str,&str)])=$crate::__derive::layer_names!();
+            let (name, (source,tokens,entry,water)) = $crate::__derive::rules_dependency!($dependency);
+            $crate::RulesModule::dependency(
+                stringify!($dependency),
+                (name,source),
+                option_env!("THRUM_CHECKED_RULES_DIGEST"),
+                (option_env!("THRUM_SDK_CATALOG_JSON"), option_env!("THRUM_SDK_CONTENT_JSON"), match option_env!("CARGO_PKG_NAME") { Some(name) => name, None => "" }, option_env!("THRUM_SDK_STORE")),
+            ).__with_pass_digest(tokens,entry).__with_water(water).__with_names(names).__with_layers(layers)
+        }};
+    }
+
+    pub use crate::execution::Scheduling as _;
     pub use crate::log;
-    pub use crate::rule::Scheduling as _;
     pub use crate::{
         Accessibility, Acoustics, Action, Actions, Aim, Align, Angle, Answer, Asked, Audio, Away,
         Axis, Below, Binding, Bindings, Body2d, BotInputs, Bundle, Button, Camera2d, Camera3d,
@@ -498,7 +550,7 @@ pub mod __derive {
     #[cfg(feature = "dev")]
     pub use crate::fault::said::said;
     #[cfg(feature = "dev")]
-    pub use crate::game::made;
+    pub use crate::game::host::description::made;
     /// Whether [`log!`](crate::log) says anything in this build.
     /// ```
     /// assert!(thrum::__derive::SAYS || !thrum::__derive::SAYS);
@@ -523,7 +575,7 @@ pub mod __derive {
     #[cfg(feature = "dev")]
     #[cfg_attr(docsrs, doc(cfg(feature = "dev")))]
     pub use crate::dev::{ActionEdit, FieldValue, field_unknown, fields_value, variants_shape};
-    pub use crate::level::tiles::{GlyphSpawn, TileSpawn};
+    pub use crate::execution::tiles::{GlyphSpawn, TileSpawn};
     pub use crate::rule::{PhaseSelection, RuleShape};
     pub use crate::save::{SaveCheck, SaveHeader, read_save_data, read_saved};
     #[cfg(feature = "dev")]
@@ -536,6 +588,19 @@ pub mod __derive {
         DataReader, DataWriter, FrameComponent, InvalidData, PlayerSeats, WritableComponent,
         schema_id,
     };
+    pub use crate::execution::params::{
+        Context, ControlArgument, Param, ParameterList, ReadContext, ReadOnly, StepWork,
+    };
+    pub use crate::execution::query::Rows;
+    pub use crate::execution::{
+        Deal, Deals, Invocation, ReadFunction, Rule, RuleFunction, ScheduledFunction,
+    };
+    pub use crate::execution::{
+        callbacks::{Duration, SpawnCallback},
+        hit_stop::StillRequests,
+        phase::{PhaseRequests, SceneRequests},
+        scene::players::PlayerSpawn,
+    };
     pub use crate::frame::actions::ActionMap;
     pub use crate::frame::input::{BoundField, DeviceInput, Field, Look, ScreenActions};
     pub use crate::frame::pad::{FieldBinding, PadReading};
@@ -545,7 +610,8 @@ pub mod __derive {
         FrameShape, FrameTime, MakeValue, Need,
     };
     pub use crate::game::host::art::{link_cloths, link_figures, link_models};
-    pub use crate::game::{FirstScene, GamePart, Measured, Steering};
+    pub use crate::game::host::playtest::Measured;
+    pub use crate::game::host::scene::{PhaseDuration, SceneDescription};
     #[cfg(feature = "dev")]
     pub use crate::ids::layer::{EditNames, LayerNames};
     pub use crate::ids::prefab::{Declaration, PrefabNames};
@@ -557,22 +623,17 @@ pub mod __derive {
     pub use crate::input::{ActionField, command::CommandRead, offer::OfferScratch};
     pub use crate::prefab::{MultipleInputs, SpawnInput};
     pub use crate::rule::access::Column;
-    pub use crate::rule::params::{
-        Context, ControlArgument, Param, ParameterList, ReadContext, ReadOnly, StepWork,
-    };
-    pub use crate::rule::query::Rows;
-    pub use crate::rule::{
-        Deal, Deals, Function, Group, Invocation, ReadFunction, Rule, RuleFunction, RuleOutput,
-        ScheduledFunction,
-    };
+    pub use crate::rule::{Function, Group, RuleOutput};
     pub use crate::run::edits::{Changes, family::FamilyRows};
     pub use crate::scene::authored::{AuthoredField, OwnDefault, ReadSceneField, SceneField};
-    pub use crate::scene::{Duration, PhaseDuration, PlayerSpawn, SceneDescription, SpawnCallback};
-    pub use crate::scene::{PhaseRequests, SceneRequests, StillRequests};
     #[cfg(not(thrum_flat))]
     pub use crate::scenery::{NO_SCENERY, carry_scenery};
     pub use crate::settings::{
         Panel, ReadoutField, SettingFields, SettingValue, SliderField, StoredReadout,
     };
     pub use thrum_derive::{layer_names, rules_dependency, rules_sources};
+    pub use {
+        crate::game::Steering,
+        crate::game::host::description::{FirstScene, GamePart},
+    };
 }

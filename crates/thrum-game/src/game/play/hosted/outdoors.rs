@@ -109,7 +109,7 @@ pub(super) struct Parts {
 
 /// Test the state too. A scene or an incoming image may add a lake after startup.
 #[cfg(not(all(feature = "weather", feature = "water")))]
-fn missing(game: crate::game::PublishedView<'_>) -> Result<(), String> {
+fn missing(game: crate::game::screen::published::PublishedView<'_>) -> Result<(), String> {
     let refusal = |name, feature| {
         crate::Error::refused(
             "T0623",
@@ -133,7 +133,7 @@ fn missing(game: crate::game::PublishedView<'_>) -> Result<(), String> {
 }
 
 pub(super) fn prepare(
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     scene: &mut SyntheticScene,
 ) -> Result<(Outdoors, Parts), GameError> {
     #[cfg(not(all(feature = "weather", feature = "water")))]
@@ -170,7 +170,9 @@ pub(super) fn prepare(
 }
 
 #[cfg(feature = "weather")]
-fn prepare_rain(game: crate::game::PublishedView<'_>) -> (rain::Rains, FeaturePlace) {
+fn prepare_rain(
+    game: crate::game::screen::published::PublishedView<'_>,
+) -> (rain::Rains, FeaturePlace) {
     rain::prepare(
         game.state().weather(),
         game.state().environment.level3d.land().is_some(),
@@ -180,7 +182,7 @@ fn prepare_rain(game: crate::game::PublishedView<'_>) -> (rain::Rains, FeaturePl
 #[cfg(feature = "weather")]
 fn show_rain(
     rains: &rain::Rains,
-    game: crate::game::PublishedView<'_>,
+    game: crate::game::screen::published::PublishedView<'_>,
     (source, alpha): (SourceTick, f32),
     view: &thrum_render::synthetic::SyntheticView,
 ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
@@ -199,7 +201,7 @@ fn show_rain(
 impl Outdoors {
     pub(super) fn show(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         assets: &AssetReader,
         (source, alpha): (SourceTick, f32),
     ) -> Result<(), FrameError> {
@@ -218,7 +220,7 @@ impl Outdoors {
     #[cfg(feature = "weather")]
     pub(super) fn rain(
         &self,
-        game: crate::game::PublishedView<'_>,
+        game: crate::game::screen::published::PublishedView<'_>,
         moment: (SourceTick, f32),
         view: &thrum_render::synthetic::SyntheticView,
     ) -> Result<thrum_render::synthetic::SyntheticView, FrameError> {
@@ -226,7 +228,10 @@ impl Outdoors {
     }
 
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    pub(super) fn draws(outside: Option<&Self>, game: crate::game::PublishedView<'_>) -> bool {
+    pub(super) fn draws(
+        outside: Option<&Self>,
+        game: crate::game::screen::published::PublishedView<'_>,
+    ) -> bool {
         #[cfg(not(all(feature = "weather", feature = "water")))]
         if missing(game).is_err() {
             return false;

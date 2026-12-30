@@ -2,11 +2,10 @@
 
 pub(super) use super::session::handoff::Restart;
 
-use super::{Game, TestGame};
 use crate::{
     Result,
+    execution::program::Program,
     runtime::{AuthorityState, EntryCounts, ValueRef},
-    scene::Program,
 };
 
 pub(super) enum Entry {
@@ -109,42 +108,6 @@ impl Entry {
     }
 }
 
-impl Restart {
-    pub(super) fn record_struct(game: &TestGame) -> Option<Self> {
-        Self::at_current(game.session.world().state())
-    }
-    pub(super) fn record(game: &TestGame) -> Option<String> {
-        let state = game.session.world().state();
-        let data = Self::at_start(state, state.entry_counts?)?;
-        serde_json::to_string(&data).ok()
-    }
-}
-
-impl Game {
-    pub(super) fn start_for_tool(
-        self,
-        scene: Option<&str>,
-        restart: Option<Restart>,
-    ) -> Result<TestGame> {
-        let first = (self.first)();
-        let value = if restart.is_none() {
-            if let Some(scene) = scene {
-                self.authored_value(scene)?
-            } else {
-                first
-            }
-        } else {
-            first
-        };
-        self.start_with_entry(
-            value,
-            0,
-            super::DEFAULT_HISTORY,
-            &restart.map_or(Entry::Fresh, Entry::Resume),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::data::value::{decode, encode};
@@ -171,7 +134,7 @@ mod tests {
     use crate::prelude::{
         Offer, OfferId, Offers, PlayerStatus, Players, PlayersMut, Res, ResMut, Scenes,
     };
-    use crate::{Scene, SceneType};
+    use crate::{Game, Scene, SceneType, TestGame};
 
     #[derive(crate::Scene, Default)]
     struct First;

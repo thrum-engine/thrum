@@ -8,7 +8,7 @@ use super::super::assets::{Assets, Frame};
 #[cfg(not(thrum_flat))]
 use super::hosted::{loading::Loading, props::Props, scene_state::SceneState, shades::Shades};
 #[cfg(not(thrum_flat))]
-use crate::game::PublishedView;
+use crate::game::screen::published::PublishedView;
 #[cfg(not(thrum_flat))]
 use thrum_render::solid::Solid;
 
@@ -44,8 +44,8 @@ pub(super) struct AssetReader {
 
 impl AssetReader {
     #[cfg(thrum_ui)]
-    pub(super) fn interface_sheets(&self) -> crate::game::screen::interface::Sheets<'_> {
-        crate::game::screen::interface::Sheets {
+    pub(super) fn interface_sheets(&self) -> crate::game::host::screen::interface::Sheets<'_> {
+        crate::game::host::screen::interface::Sheets {
             catalog: &self.catalog,
             lease: self.lease.as_ref(),
         }
