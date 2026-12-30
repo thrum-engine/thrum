@@ -181,7 +181,7 @@ impl<'a, W: FrameWorld, V: SceneSource<W::Page>> AdvancedFrame<'a, W, V> {
             .take()
             .ok_or(FrameError::InvalidState("advanced host consumed"))?;
         if ready.is_some() {
-            host.ticks.timing_slot = None;
+            host.ticks.bind_timing(None);
         } else {
             host.discard_tick_timing_without_view();
         }
@@ -459,11 +459,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
         {
             native.refuse_acquisition();
         }
-        if let Some(index) = recorded.capture_slot
-            && let Some(tap) = host.submitted_capture.as_mut()
-        {
-            tap.abandon(index);
-        }
+        host.captures.abandon(recorded.capture_slot);
         let discarded = host.active.slots[recorded.slot_index]
             .discard_timing(host.generation, &mut host.timing_stats);
         debug_assert!(discarded.is_ok(), "unsubmitted scene timing state changed");

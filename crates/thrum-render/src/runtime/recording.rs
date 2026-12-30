@@ -6,12 +6,7 @@ use super::{CaptureSource, PreparedSynthetic, RenderViewId};
 use super::{
     Clock, CommandRecording, FrameError, FrameTarget, FrameWorld, Instant, PreparedRenderer,
     PreparedSample, RecordedScene, RenderError, RenderWorld, SceneSource, command_recording,
-    submitted_capture,
 };
-
-/// The labels of the encoders that record a picture and the work of its ticks. What they record may be
-/// thrown away before it is submitted, and is then recorded anew. Every other encoder's work is done once.
-pub const PICTURE_ENCODERS: [&str; 2] = ["picture", "tick submission"];
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn encode_scene_only(
@@ -31,7 +26,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some(PICTURE_ENCODERS[0]),
+                label: Some(command_recording::PICTURE_ENCODERS[0]),
             });
         let slot = &mut self.active.slots[slot_index];
         let native = slot
@@ -56,8 +51,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         let timing_requested = prepared.sample.timing_requested;
         let capture = if self.active.id == RenderViewId::PRIMARY && self.panes.is_none() {
-            submitted_capture::reserve(
-                &mut self.submitted_capture,
+            self.captures.reserve(
                 self.generation,
                 slot.target.capture_extent(),
                 slot.target.capture_source(),
@@ -67,13 +61,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             None
         };
         let capture_slot = capture.as_ref().map(|(index, _)| *index);
-        let timings = timing_requested.then_some(&mut slot.timing.queries);
+        let encoding = slot.encoding(timing_requested);
+        let timings = encoding.timings;
         let readback = capture.map(|(_, readback)| readback);
         let contribution = self.contribution.as_deref_mut();
         let prepare = Clock::stop(preparation);
-        slot.target.draws().take();
+        encoding.target.draws().take();
         let scene = Clock::start(observed);
-        let encoded = match (&self.prepared, &slot.target) {
+        let encoded = match (&self.prepared, encoding.target) {
             (PreparedRenderer::ThreeD(scene), FrameTarget::ThreeD(target)) => scene
                 .encode_contributed(
                     &mut encoder,
@@ -107,14 +102,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             _ => Err(RenderError::StaleTarget),
         };
         let scene = Clock::stop(scene);
-        let (direct_commands, prepared_draws) = slot.target.draws().take();
+        let (direct_commands, prepared_draws) = encoding.target.draws().take();
         if let Err(error) = encoded {
             drop(encoder);
-            if let Some(index) = capture_slot
-                && let Some(tap) = self.submitted_capture.as_mut()
-            {
-                tap.abandon(index);
-            }
+            self.captures.abandon(capture_slot);
             let discarded = slot.discard_timing(self.generation, &mut self.timing_stats);
             self.flush_staged_uploads()?;
             discarded.map_err(|timing| FrameError::gpu("render timing discard", timing))?;
@@ -144,8 +135,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .ok_or(FrameError::InvalidState("missing primary pane"))?;
             let canvas = &panes.output[slot_index];
             pane.copy(&mut encoder, slot.target.pane_texture(), canvas)?;
-            if let Some((index, pixels)) = submitted_capture::reserve(
-                &mut self.submitted_capture,
+            if let Some((index, pixels)) = self.captures.reserve(
                 self.generation,
                 panes.window,
                 CaptureSource::Sdr,

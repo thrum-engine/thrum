@@ -1,9 +1,9 @@
 use super::*;
-use crate::graph::IN_FLIGHT;
 use crate::{
     atmosphere::AtmosphereFrame, resources::presentation::SurfaceProfile, runtime::FrameError,
     synthetic::CullMode,
 };
+use crate::{graph::IN_FLIGHT, runtime::slot::FrameSlot};
 use std::{
     cell::Cell,
     sync::{Arc, atomic::Ordering},
@@ -147,12 +147,7 @@ fn timing_demand_switches_with_both_slots_in_flight_and_survives_replacement() {
         for sample in metal::drain_samples(&mut host) {
             assert!(sample.timing_requested && sample.gpu_pass_ns.is_some());
         }
-        assert!(
-            host.active
-                .slots
-                .iter()
-                .all(|slot| matches!(slot.state, super::super::SlotState::Free))
-        );
+        assert!(host.active.slots.iter().all(FrameSlot::is_free));
         pending_slots(&mut host);
         host.set_timing_requested(true);
         for sample in metal::drain_samples(&mut host) {
@@ -187,14 +182,11 @@ fn timing_demand_switches_with_both_slots_in_flight_and_survives_replacement() {
 
 #[test]
 fn timing_replay_across_slots_and_after_a_refusal_never_publishes() {
-    use crate::{runtime::SlotState, timing::TimingRefusal};
+    use crate::timing::TimingRefusal;
 
     fn complete_mapping(host: &mut Host, index: usize, pair: impl Fn(usize) -> [u64; 2]) {
         let slot = &mut host.active.slots[index];
-        let state = std::mem::replace(&mut slot.state, SlotState::Free);
-        let SlotState::Rendering(sample) = state else {
-            panic!("the frame must have submitted");
-        };
+        let sample = slot.take_test_submission();
         host.device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -202,16 +194,16 @@ fn timing_replay_across_slots_and_after_a_refusal_never_publishes() {
             })
             .unwrap();
         let resolve = crate::timing::tests::inject_readback(
-            &mut slot.timing.queries,
+            slot.queries_mut(),
             &host.device,
             &host.queue,
             pair,
         );
         if index == 1 {
             slot.defer_timing(sample);
-            assert!(matches!(slot.state, SlotState::Free));
+            assert!(slot.is_free());
         } else {
-            slot.state = SlotState::Resolving(sample);
+            slot.begin_resolving(sample);
         }
         host.device
             .poll(wgpu::PollType::Wait {
@@ -1350,7 +1342,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
             .active
             .slots
             .iter()
-            .map(|slot| Arc::clone(&slot.render_done))
+            .map(FrameSlot::completion_gate)
             .collect::<Vec<_>>();
         let order = host.next_submission_order;
         let dropped = host.dropped_reports();
@@ -1430,9 +1422,9 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
             current.pack_view(&current, 0.125)
         );
         for (old, new) in old_done.iter().zip(&host.active.slots) {
-            assert!(!Arc::ptr_eq(old, &new.render_done));
+            assert!(!Arc::ptr_eq(old, &new.completion_gate()));
             old.store(true, Ordering::Release); // Delivery to an old callback mailbox.
-            assert!(!new.render_done.load(Ordering::Acquire));
+            assert!(!new.completion_observed());
         }
         assert!(
             host.publish_visual(&mut cooked).is_err(),

@@ -294,11 +294,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             } else {
                 self.active.slots[0].target.capture_source()
             },
-            capture: self
-                .submitted_capture
-                .as_ref()
-                .and_then(|tap| tap.spec_for_generation(self.generation)),
-            capture_owner: self.submitted_capture.as_ref().map(Tap::owner),
+            capture: self.captures.spec_for_generation(self.generation),
+            capture_owner: self.captures.owner(),
             contribution: replacement,
         })
     }
@@ -310,11 +307,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             && Arc::ptr_eq(&self.visual_owner, &candidate.owner)
             && (candidate.contribution.is_none()
                 || (self.prepared.three_d().is_some() && self.contribution.is_some()))
-            && match (&self.submitted_capture, &candidate.capture_owner) {
-                (Some(tap), Some(owner)) => tap.owns(owner),
-                (None, None) => true,
-                _ => false,
-            }
+            && self.captures.admits(candidate.capture_owner.as_ref())
     }
 
     /// Take a generation after the matching configure succeeds. The old

@@ -4,10 +4,7 @@
 //! from a replaced device cannot release a new render.
 
 use super::*;
-use crate::{
-    runtime::{SlotPhase, SlotState},
-    timing::TimingRefusal,
-};
+use crate::{runtime::SlotPhase, timing::TimingRefusal};
 use std::sync::atomic::AtomicBool;
 
 fn wait_idle(host: &Host) {
@@ -28,7 +25,7 @@ fn submit_ring(host: &mut Host) -> Vec<u64> {
         .expect("no optional view");
     let mut orders = Vec::new();
     for slot in 0..IN_FLIGHT {
-        assert!(matches!(host.active.slots[slot].state, SlotState::Free));
+        assert!(host.active.slots[slot].is_free());
         orders.push(host.next_submission_order);
         let frame = host.extract_serial(Duration::ZERO, 0, 0).expect("extract");
         host.submit_extracted(
@@ -46,7 +43,7 @@ fn submit_ring(host: &mut Host) -> Vec<u64> {
 /// Replace a slot's completion flag with one only the test sets.
 fn gate(host: &mut Host, slot: usize) -> Arc<AtomicBool> {
     let gate = Arc::new(AtomicBool::new(false));
-    host.active.slots[slot].render_done = Arc::clone(&gate);
+    host.active.slots[slot].replace_completion_gate(Arc::clone(&gate));
     gate
 }
 

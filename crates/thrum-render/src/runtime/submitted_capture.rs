@@ -1,12 +1,16 @@
 //! Optional bounded readback of ordinary submitted frames.
 
-use super::Instant;
-use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
+use super::sample::FrameSample;
 use crate::extract::SourceTick;
 use crate::resources::presentation::SurfacePresenter;
 use crate::resources::readback::{
     CaptureLayout, CaptureSource, CopyTiming, DepthPlane, PixelReadback,
 };
+use crate::{
+    command_recording::Instant, error::frame::FrameError,
+    resources::presentation::output::SurfaceOutput, runtime_host::renderer::FrameTarget,
+};
+use std::collections::VecDeque;
 
 /// Operational capture working-set policy, validated before allocation.
 #[derive(Clone, Copy, Debug)]
@@ -46,7 +50,7 @@ pub struct SubmittedImage {
     /// submitted serial lo/hi and display selectors.
     pub exposure_gpu_words: Option<[u32; 8]>,
     /// The nearest opaque surface of every scene pixel, from the same submission, when the session
-    /// asked for it with [`RenderWorld::enable_depth_capture`].
+    /// asked for it with [`RenderWorld::enable_depth_capture`](crate::runtime::RenderWorld::enable_depth_capture).
     pub depth: Option<DepthPlane>,
     /// Capture session selected by the caller.
     pub session: u64,
@@ -144,7 +148,6 @@ impl AsRef<[u8]> for SubmittedImage {
     }
 }
 
-#[derive(Clone)]
 pub(super) struct Stamp {
     pub sample: FrameSample,
     pub source: SourceTick,
@@ -176,12 +179,38 @@ pub(super) struct TapSpec {
 }
 
 impl TapSpec {
+    pub(super) fn prepare(
+        self,
+        source: CaptureSource,
+        extent: [u32; 2],
+        generation: u64,
+        target: &FrameTarget,
+        capabilities: &crate::capabilities::DeviceContext,
+        queue: &wgpu::Queue,
+    ) -> Result<Tap, FrameError> {
+        let mut tap = Tap::empty(self, source, self.limits, generation, extent);
+        tap.spare_timers = CopyTiming::prepare(capabilities, queue, self.limits.staging_slots)
+            .map_err(|error| {
+                FrameError::gpu(
+                    "copy timing prepare",
+                    crate::error::RenderError::from(error),
+                )
+            })?;
+        tap.grow(
+            tap.limits.staging_slots,
+            tap.limits.cpu_buffers,
+            target,
+            capabilities.device(),
+        );
+        Ok(tap)
+    }
+
     pub(super) fn source_for_format(self, format: Option<wgpu::TextureFormat>) -> CaptureSource {
         self.source.unwrap_or_else(|| default_source(format))
     }
 }
 
-fn default_source(format: Option<wgpu::TextureFormat>) -> CaptureSource {
+pub(super) fn default_source(format: Option<wgpu::TextureFormat>) -> CaptureSource {
     if format == Some(wgpu::TextureFormat::Rgba16Float) {
         CaptureSource::Edr
     } else {
@@ -192,7 +221,7 @@ fn default_source(format: Option<wgpu::TextureFormat>) -> CaptureSource {
 pub(super) struct Tap {
     limits: CaptureLimits,
     spec: TapSpec,
-    pub(super) source: CaptureSource,
+    source: CaptureSource,
     #[cfg(not(target_arch = "wasm32"))]
     owner: std::sync::Arc<()>,
     leases: std::sync::Arc<()>,
@@ -200,7 +229,7 @@ pub(super) struct Tap {
     generation: u64,
     extent: [u32; 2],
     started_at: Instant,
-    pub(super) accepting: bool,
+    accepting: bool,
     slots: Vec<Slot>,
     omitted: u64,
     free_cpu: Vec<Vec<u8>>,
@@ -208,75 +237,328 @@ pub(super) struct Tap {
     spare_timers: Vec<CopyTiming>,
 }
 
-pub(super) fn reserve(
-    tap: &mut Option<Tap>,
-    generation: u64,
-    extent: [u32; 2],
-    source: CaptureSource,
-    timing_requested: bool,
-) -> Option<(usize, &mut PixelReadback)> {
-    tap.as_mut()
-        .filter(|tap| tap.source != CaptureSource::Edr)
-        .and_then(|tap| tap.reserve(generation, extent, source, timing_requested))
+/// One capture session holds the active grid and all retired grids
+/// whose pixels, GPU maps or writer leases still occupy its budget.
+#[derive(Default)]
+pub(super) struct Captures {
+    active: Option<Tap>,
+    retired: VecDeque<Tap>,
 }
 
-pub(super) fn copy_drawable(
-    tap: Option<&mut Tap>,
-    generation: u64,
-    surface: Option<&super::SurfaceOutput<'_>>,
-    prepared: &super::PreparedRenderer,
-    encoder: &mut wgpu::CommandEncoder,
-    timing_requested: bool,
-) -> Result<Option<usize>, FrameError> {
-    let (Some(tap), Some(surface)) = (tap, surface) else {
-        return Ok(None);
-    };
-    if !tap.accepting {
-        return Ok(None);
+impl Captures {
+    pub(super) fn request(
+        &self,
+        session: u64,
+        limits: CaptureLimits,
+        source: Option<CaptureSource>,
+        depth: bool,
+    ) -> Result<TapSpec, FrameError> {
+        if self.active.is_some() {
+            return Err(FrameError::InvalidState("capture session already enabled"));
+        }
+        Ok(TapSpec {
+            source,
+            session,
+            started_at: Instant::now(),
+            limits,
+            depth,
+        })
     }
-    let texture = surface.view.texture();
-    if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) {
-        tap.omitted += 1;
-        return Ok(None);
+
+    pub(super) fn install(&mut self, tap: Tap) {
+        debug_assert!(self.active.is_none());
+        self.active = Some(tap);
     }
-    let Some((index, readback)) = tap.reserve(
-        generation,
-        surface.extent,
-        CaptureSource::Edr,
-        timing_requested,
-    ) else {
-        return Ok(None);
-    };
-    let exposure = prepared
-        .three_d()
-        .map(crate::synthetic::PreparedSynthetic::pending_exposure_sample);
-    if let Err(error) = readback.copy_texture(encoder, texture, exposure) {
-        tap.abandon(index);
-        return Err(FrameError::gpu("EDR drawable copy", error));
+
+    pub(super) fn set_accepting(&mut self, accepting: bool) {
+        if let Some(tap) = &mut self.active {
+            tap.accepting = accepting;
+        }
     }
-    Ok(Some(index))
+
+    pub(super) fn omissions(&self) -> u64 {
+        self.active.as_ref().map_or(0, |tap| tap.omitted)
+    }
+
+    pub(super) fn matches(&self, generation: u64, source: CaptureSource) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|tap| tap.generation == generation && tap.source == source)
+    }
+
+    pub(super) fn try_image(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        generation: u64,
+        gate: &mut super::submission::SubmissionGate,
+        extent: Option<[u32; 2]>,
+    ) -> Result<Option<SubmittedImage>, FrameError> {
+        if let Some(tap) = self.retired.iter_mut().find(|tap| tap.pending()) {
+            let before = tap.omitted;
+            let result = tap.try_image(device, queue, generation, gate);
+            if let Some(active) = &mut self.active {
+                active.omitted += tap.omitted - before;
+                tap.trim_retired(&mut active.spare_timers);
+            }
+            return result;
+        }
+        let Some(tap) = self.active.as_mut() else {
+            return Err(FrameError::InvalidState("no capture session"));
+        };
+        if tap.generation != generation || Some(tap.extent) != extent {
+            return Err(FrameError::InvalidState("retired capture generation"));
+        }
+        tap.try_image(device, queue, generation, gate)
+    }
+
+    pub(super) fn resize(&mut self, generation: u64, extent: [u32; 2], sprites: bool) {
+        // The 2D scene grid follows the canvas. Its SDR and scene-linear taps
+        // change extent with the scene even when the drawable is also SDR.
+        let replacement = self.active.as_ref().and_then(|tap| {
+            ((tap.source == CaptureSource::Edr || sprites)
+                && tap.generation == generation
+                && tap.extent != extent)
+                .then(|| Tap::replacement(tap.spec, tap.source, tap.generation, extent))
+        });
+        self.switch_extent(replacement);
+    }
+
+    pub(super) fn recycle(&mut self, generation: u64, image: SubmittedImage) {
+        if let Some(tap) = self
+            .active
+            .iter_mut()
+            .chain(&mut self.retired)
+            .find(|tap| std::sync::Arc::ptr_eq(&tap.leases, &image.lease))
+            && tap.generation == generation
+            && image.rgba.capacity()
+                == tap.extent[0] as usize
+                    * tap.extent[1] as usize
+                    * tap.source.bytes_per_pixel() as usize
+        {
+            tap.free_cpu.push(image.rgba);
+        }
+    }
+    pub(super) fn switch_extent(&mut self, capture: Option<Tap>) {
+        // An invalidated device session remains visible to its caller until closed.
+        // An extent publication cannot reactivate or retire that old-device tap.
+        let Some(mut next) = capture else {
+            return;
+        };
+        if let Some(mut previous) = self.active.take() {
+            if previous.source == next.source && previous.extent == next.extent {
+                self.active = Some(previous);
+                return;
+            }
+            next.accepting = previous.accepting;
+            next.omitted = previous.omitted;
+            next.spare_timers = std::mem::take(&mut previous.spare_timers);
+            previous.trim_retired(&mut next.spare_timers);
+            if previous.pending() || previous.outstanding() != 0 {
+                self.retired.push_back(previous);
+            }
+        }
+        self.active = Some(next);
+    }
+    pub(super) fn refresh(
+        &mut self,
+        generation: u64,
+        target: &FrameTarget,
+        presenter: Option<&SurfacePresenter>,
+        window: Option<[u32; 2]>,
+        device: &wgpu::Device,
+    ) {
+        let Some(tap) = self.active.as_mut() else {
+            return;
+        };
+        let extent = capture_extent(tap.source, target, presenter, window);
+        let mut available = tap.limits;
+        self.retired.retain_mut(|retired| {
+            retired.trim_retired(&mut tap.spare_timers);
+            if tap.limits.staging_slots != 0 {
+                available.staging_slots -= retired.slots.len();
+                available.cpu_buffers -= retired.cpu_capacity;
+                available.byte_allowance -= retired.allocation_bytes();
+            }
+            retired.pending() || retired.outstanding() != 0
+        });
+        if !tap.accepting
+            || tap.generation != generation
+            || tap.extent != extent
+            || tap.limits.staging_slots == 0
+            || (tap.slots.len() == tap.limits.staging_slots
+                && tap.cpu_capacity == tap.limits.cpu_buffers)
+        {
+            return;
+        }
+        if tap.source != CaptureSource::Edr && target.capture_source() != tap.source {
+            return;
+        }
+        let (staging_bytes, cpu_bytes) = tap.source.buffer_bytes(tap.extent);
+        // Keep every active allocation and find room for one CPU buffer before
+        // adding staging slots. A queue of copies with no CPU capacity can't drain.
+        let min_cpu = tap.cpu_capacity.max(1);
+        if available.cpu_buffers < min_cpu
+            || available.staging_slots == 0
+            || available.byte_allowance < staging_bytes + cpu_bytes * min_cpu as u64
+        {
+            return;
+        }
+        let staging_slots = available.staging_slots.min(
+            ((available.byte_allowance - cpu_bytes * min_cpu as u64) / staging_bytes)
+                .try_into()
+                .unwrap_or(usize::MAX),
+        );
+        let cpu_buffers = available.cpu_buffers.min(
+            ((available.byte_allowance - staging_bytes * staging_slots as u64) / cpu_bytes)
+                .try_into()
+                .unwrap_or(usize::MAX),
+        );
+        tap.grow(staging_slots, cpu_buffers, target, device);
+    }
+    pub(super) fn invalidate(&mut self) {
+        for tap in self.active.iter_mut().chain(&mut self.retired) {
+            tap.slots.clear();
+            tap.spare_timers.clear();
+            tap.cpu_capacity = tap.outstanding();
+            tap.free_cpu.clear();
+        }
+    }
+    pub(super) fn usage(&self) -> Option<(usize, usize)> {
+        self.active.as_ref().map(|active| {
+            std::iter::once(active)
+                .chain(&self.retired)
+                .fold((0, 0), |(staging, cpu), tap| {
+                    (
+                        staging + tap.slots.iter().filter(|slot| slot.reserved).count(),
+                        cpu + tap.outstanding(),
+                    )
+                })
+        })
+    }
+
+    pub(super) fn accepting(&self) -> bool {
+        self.active.as_ref().is_some_and(|tap| tap.accepting)
+    }
+
+    pub(super) fn source(&self) -> Option<CaptureSource> {
+        self.active.as_ref().map(|tap| tap.source)
+    }
+
+    pub(super) fn copies_depth(&self) -> bool {
+        self.active.as_ref().is_some_and(|tap| tap.spec.depth)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn owner(&self) -> Option<std::sync::Arc<()>> {
+        self.active.as_ref().map(Tap::owner)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn admits(&self, owner: Option<&std::sync::Arc<()>>) -> bool {
+        match (&self.active, owner) {
+            (Some(tap), Some(owner)) => tap.owns(owner),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    pub(super) fn spec_for_generation(&self, generation: u64) -> Option<TapSpec> {
+        self.active
+            .as_ref()
+            .and_then(|tap| tap.spec_for_generation(generation))
+    }
+
+    pub(super) fn reserve(
+        &mut self,
+        generation: u64,
+        extent: [u32; 2],
+        source: CaptureSource,
+        timing_requested: bool,
+    ) -> Option<(usize, &mut PixelReadback)> {
+        self.active
+            .as_mut()
+            .filter(|tap| tap.source != CaptureSource::Edr)
+            .and_then(|tap| tap.reserve(generation, extent, source, timing_requested))
+    }
+
+    pub(super) fn copy_drawable(
+        &mut self,
+        generation: u64,
+        surface: Option<&SurfaceOutput<'_>>,
+        exposure: Option<&wgpu::Buffer>,
+        encoder: &mut wgpu::CommandEncoder,
+        timing_requested: bool,
+    ) -> Result<Option<usize>, FrameError> {
+        let (Some(tap), Some(surface)) = (self.active.as_mut(), surface) else {
+            return Ok(None);
+        };
+        if !tap.accepting {
+            return Ok(None);
+        }
+        let texture = surface.view.texture();
+        if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+            tap.omitted += 1;
+            return Ok(None);
+        }
+        let Some((index, readback)) = tap.reserve(
+            generation,
+            surface.extent,
+            CaptureSource::Edr,
+            timing_requested,
+        ) else {
+            return Ok(None);
+        };
+        if let Err(error) = readback.copy_texture(encoder, texture, exposure) {
+            tap.abandon(index);
+            return Err(FrameError::gpu("EDR drawable copy", error));
+        }
+        Ok(Some(index))
+    }
+
+    pub(super) fn abandon(&mut self, index: Option<usize>) {
+        if let (Some(index), Some(tap)) = (index, &mut self.active) {
+            tap.abandon(index);
+        }
+    }
+
+    pub(super) fn finish_timing(
+        &mut self,
+        index: Option<usize>,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), FrameError> {
+        if let (Some(index), Some(tap)) = (index, &mut self.active)
+            && let Err(error) = tap.finish_timing(index, encoder)
+        {
+            tap.abandon(index);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(super) fn submitted(&mut self, index: usize, stamp: Stamp) {
+        if let Some(tap) = &mut self.active {
+            tap.slots[index].sample = Some(stamp);
+        }
+    }
 }
 
 impl Tap {
-    pub(super) fn spec_for_generation(&self, generation: u64) -> Option<TapSpec> {
+    fn spec_for_generation(&self, generation: u64) -> Option<TapSpec> {
         (self.generation == generation).then_some(self.spec)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn owner(&self) -> std::sync::Arc<()> {
+    fn owner(&self) -> std::sync::Arc<()> {
         std::sync::Arc::clone(&self.owner)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn owns(&self, owner: &std::sync::Arc<()>) -> bool {
+    fn owns(&self, owner: &std::sync::Arc<()>) -> bool {
         std::sync::Arc::ptr_eq(&self.owner, owner)
     }
 
-    pub(super) fn copies_depth(&self) -> bool {
-        self.spec.depth
-    }
-
-    pub(super) fn pending(&self) -> bool {
+    fn pending(&self) -> bool {
         self.slots.iter().any(|slot| slot.reserved)
     }
 
@@ -341,22 +623,21 @@ impl Tap {
         &mut self,
         staging_slots: usize,
         cpu_buffers: usize,
-        target: &super::FrameTarget,
+        target: &FrameTarget,
         device: &wgpu::Device,
     ) {
         for _ in self.slots.len()..staging_slots {
-            let mut readback = if self.source == CaptureSource::Edr
-                || self.extent != target.capture_extent()
-            {
-                let layout = CaptureLayout::for_extent(self.extent, self.source)
-                    .expect("admitted window capture");
-                PixelReadback::new(device, self.generation, layout, "window readback")
-            } else {
-                match target {
-                    super::FrameTarget::TwoD(target) => target.readback_from(device, self.source),
-                    super::FrameTarget::ThreeD(_) => target.readback(device),
-                }
-            };
+            let mut readback =
+                if self.source == CaptureSource::Edr || self.extent != target.capture_extent() {
+                    let layout = CaptureLayout::for_extent(self.extent, self.source)
+                        .expect("admitted window capture");
+                    PixelReadback::new(device, self.generation, layout, "window readback")
+                } else {
+                    match target {
+                        FrameTarget::TwoD(target) => target.readback_from(device, self.source),
+                        FrameTarget::ThreeD(_) => target.readback(device),
+                    }
+                };
             if self.spec.depth
                 && let Some(target) = target.three_d()
             {
@@ -415,7 +696,7 @@ impl Tap {
         })
     }
 
-    pub(super) fn reserve(
+    fn reserve(
         &mut self,
         generation: u64,
         extent: [u32; 2],
@@ -447,11 +728,7 @@ impl Tap {
         }
     }
 
-    pub(super) fn submitted(&mut self, index: usize, stamp: &Stamp) {
-        self.slots[index].sample = Some(stamp.clone());
-    }
-
-    pub(super) fn finish_timing(
+    fn finish_timing(
         &mut self,
         index: usize,
         encoder: &wgpu::CommandEncoder,
@@ -461,7 +738,7 @@ impl Tap {
             .finish_copy_timing(encoder)
             .map_err(|e| FrameError::gpu("copy timing", e))
     }
-    pub(super) fn abandon(&mut self, index: usize) {
+    fn abandon(&mut self, index: usize) {
         let slot = &mut self.slots[index];
         slot.readback.cancel_unsubmitted();
         slot.reserved = false;
@@ -472,433 +749,16 @@ impl Tap {
 
 pub(super) fn capture_extent(
     source: CaptureSource,
-    target: &super::FrameTarget,
+    target: &FrameTarget,
     presenter: Option<&SurfacePresenter>,
-    panes: Option<&super::SplitViews>,
+    window: Option<[u32; 2]>,
 ) -> [u32; 2] {
     if source == CaptureSource::Edr
         && let Some(presenter) = presenter
     {
         return presenter.extent();
     }
-    panes.map_or_else(|| target.capture_extent(), |grid| grid.window)
-}
-
-impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
-    /// Enable a three-slot submitted-image tap that follows the output mode.
-    /// This never renders or submits.
-    /// The caller must drain images into its own bounded writer or mark them
-    /// missing. Replacing a session abandons its outstanding images.
-    /// # Errors
-    /// Refuses an already enabled session.
-    pub fn enable_submitted_capture(&mut self, session: u64) -> Result<(), FrameError> {
-        self.enable_submitted_capture_with_limits(session, CaptureLimits::default())
-    }
-
-    /// Enable with a declared finite pixel-byte allowance, before allocating.
-    /// After an extent or format transition, frames that exceed the allowance are omitted
-    /// until the session reaches a grid and format that fit again.
-    /// # Errors
-    /// Refuses zero capacities, overflow, allowance exhaustion or an active session.
-    pub fn enable_submitted_capture_with_limits(
-        &mut self,
-        session: u64,
-        limits: CaptureLimits,
-    ) -> Result<(), FrameError> {
-        self.enable_submitted_capture_at(session, limits, None, false)
-    }
-
-    /// Enable the existing tap at a prepared engine stage. Stage changes prepare
-    /// and publish replacement targets only after all ordinary frames retire.
-    /// A float-mode sprite host can enable the 8-bit stage with frames in flight.
-    /// A subsequent visual/extent replacement that changes the target stage
-    /// refuses capture admission and increments omissions, while rendering continues.
-    /// # Errors
-    /// Refuses active sessions, pending frames during a stage change, invalid
-    /// capacities, allowance overflow or target preparation failure.
-    pub fn enable_submitted_capture_from(
-        &mut self,
-        session: u64,
-        limits: CaptureLimits,
-        source: CaptureSource,
-    ) -> Result<(), FrameError> {
-        self.enable_submitted_capture_at(session, limits, Some(source), false)
-    }
-
-    /// Enable a one-picture tap of the scene's light before its display curve, with its exposure
-    /// and its opaque depth from the same submission, for a tool that asks about a pixel. The
-    /// frame history survives the change of targets.
-    /// # Errors
-    /// Refuses a 2D scene, a device that cannot copy depth, an active session, pending frames, or a
-    /// target preparation failure.
-    pub fn enable_depth_capture(&mut self, session: u64) -> Result<(), FrameError> {
-        if self.prepared.three_d().is_none() {
-            return Err(FrameError::InvalidState("a 2D scene has no depth to copy"));
-        }
-        let limits = CaptureLimits {
-            staging_slots: 1,
-            cpu_buffers: 1,
-            ..CaptureLimits::default()
-        };
-        self.enable_submitted_capture_at(session, limits, Some(CaptureSource::SceneLinear), true)?;
-        if !self.active.slots[0].target.copies_depth() {
-            self.disable_submitted_capture();
-            return Err(FrameError::InvalidState(
-                "this device cannot copy the scene's depth",
-            ));
-        }
-        Ok(())
-    }
-
-    fn enable_submitted_capture_at(
-        &mut self,
-        session: u64,
-        limits: CaptureLimits,
-        source: Option<CaptureSource>,
-        depth: bool,
-    ) -> Result<(), FrameError> {
-        if self.submitted_capture.is_some() {
-            return Err(FrameError::InvalidState("capture session already enabled"));
-        }
-        let spec = TapSpec {
-            source,
-            session,
-            started_at: Instant::now(),
-            limits,
-            depth,
-        };
-        let source = spec.source_for_format(self.presenter.as_ref().map(|p| p.profile().format));
-        let _region = self
-            .creations
-            .region(super::CreationPhase::Transition, "capture-stage");
-        if source == CaptureSource::Edr && !self.is_edr() {
-            return Err(FrameError::InvalidState("capture requires an EDR drawable"));
-        }
-        let sprite_sdr = source == CaptureSource::Sdr
-            && self.is_edr()
-            && matches!(self.prepared, super::PreparedRenderer::TwoD(_));
-        let replacement = if sprite_sdr
-            || source == CaptureSource::Edr
-            || (self.active.slots[0].target.capture_source() == source
-                && (!depth || self.active.slots[0].target.copies_depth()))
-        {
-            let extent = capture_extent(
-                source,
-                &self.active.slots[0].target,
-                self.presenter.as_ref(),
-                self.panes.as_ref(),
-            );
-            validate_capture_budget(extent, source, limits)?;
-            None
-        } else {
-            if self.pending_frames() != 0 {
-                return Err(FrameError::InvalidState(
-                    "capture stage change requires retired frames",
-                ));
-            }
-            let mut slots = super::preparation::TargetPreparation::new(&self.prepared)
-                .with_depth_copy(depth)
-                .shown_on(self.destination())
-                .prepare_slots(
-                    &self.queue,
-                    self.active.render_extent,
-                    source,
-                    None,
-                    Some(limits),
-                )?;
-            super::preparation::bind_presenter(
-                &self.prepared,
-                &mut slots,
-                self.presenter.as_ref(),
-            )?;
-            if let Some(prepared) = self.prepared.three_d() {
-                let inputs = prepared.target_inputs();
-                let active = self.active.slots[0].target.require_3d()?;
-                for slot in &mut slots {
-                    slot.target
-                        .require_3d_mut()?
-                        .share_view_history(&inputs, active);
-                }
-            }
-            Some(slots)
-        };
-        let target = &replacement.as_ref().unwrap_or(&self.active.slots)[0].target;
-        let extent = capture_extent(source, target, self.presenter.as_ref(), self.panes.as_ref());
-        let mut tap = Tap::empty(spec, source, limits, self.generation, extent);
-        tap.spare_timers = CopyTiming::prepare(
-            self.prepared.capabilities(),
-            &self.queue,
-            limits.staging_slots,
-        )
-        .map_err(|error| {
-            FrameError::gpu(
-                "copy timing prepare",
-                crate::error::RenderError::from(error),
-            )
-        })?;
-        tap.grow(
-            tap.limits.staging_slots,
-            tap.limits.cpu_buffers,
-            target,
-            &self.device,
-        );
-        if let Some(slots) = replacement {
-            self.discard_split();
-            self.active.slots = slots;
-            self.presenter_generation += 1;
-        }
-        self.submitted_capture = Some(tap);
-        if sprite_sdr {
-            self.sync_sprite_capture_stage();
-        }
-        Ok(())
-    }
-
-    /// Collect one image without waiting for GPU completion. No endpoint redraw
-    /// or temporal-history change occurs. The caller polls normal GPU progress.
-    /// # Errors
-    /// Refuses old-device sessions and mapping failure. The interval must then
-    /// be reported incomplete; lost devices are never polled here.
-    pub fn try_submitted_image(&mut self) -> Result<Option<SubmittedImage>, FrameError> {
-        // The tap may be drained before normal frame reports. Its timestamp
-        // resolution is queue work too, and must respect native failure admission.
-        self.check_native_completion()?;
-        if let Some(tap) = self.retired_capture.iter_mut().find(|tap| tap.pending()) {
-            let before = tap.omitted;
-            let result = tap.try_image(&self.device, &self.queue, self.generation, &mut self.gate);
-            if let Some(active) = &mut self.submitted_capture {
-                active.omitted += tap.omitted - before;
-                tap.trim_retired(&mut active.spare_timers);
-            }
-            return result;
-        }
-        let Some(tap) = self.submitted_capture.as_mut() else {
-            return Err(FrameError::InvalidState("no capture session"));
-        };
-        if tap.generation != self.generation
-            || tap.extent
-                != capture_extent(
-                    tap.source,
-                    &self.active.slots[0].target,
-                    self.presenter.as_ref(),
-                    self.panes.as_ref(),
-                )
-        {
-            return Err(FrameError::InvalidState("retired capture generation"));
-        }
-        tap.try_image(&self.device, &self.queue, self.generation, &mut self.gate)
-    }
-
-    /// Return a writer's CPU lease to the bounded pool that issued it.
-    pub fn recycle_submitted_image(&mut self, image: SubmittedImage) {
-        if let Some(tap) = self
-            .submitted_capture
-            .iter_mut()
-            .chain(&mut self.retired_capture)
-            .find(|tap| std::sync::Arc::ptr_eq(&tap.leases, &image.lease))
-            && tap.generation == self.generation
-            && image.rgba.capacity()
-                == tap.extent[0] as usize
-                    * tap.extent[1] as usize
-                    * tap.source.bytes_per_pixel() as usize
-        {
-            tap.free_cpu.push(image.rgba);
-        }
-    }
-
-    pub(super) fn switch_capture_extent(&mut self, capture: Option<Tap>) {
-        // An invalidated device session remains visible to its caller until closed.
-        // An extent publication cannot reactivate or retire that old-device tap.
-        let Some(mut next) = capture else {
-            return;
-        };
-        if let Some(mut previous) = self.submitted_capture.take() {
-            if previous.source == next.source && previous.extent == next.extent {
-                self.submitted_capture = Some(previous);
-                return;
-            }
-            next.accepting = previous.accepting;
-            next.omitted = previous.omitted;
-            next.spare_timers = std::mem::take(&mut previous.spare_timers);
-            previous.trim_retired(&mut next.spare_timers);
-            if previous.pending() || previous.outstanding() != 0 {
-                self.retired_capture.push_back(previous);
-            }
-        }
-        self.submitted_capture = Some(next);
-    }
-
-    pub(super) fn resize_drawable_capture(&mut self) {
-        // The 2D scene grid follows the canvas. Its SDR and scene-linear taps
-        // change extent with the scene even when the drawable is also SDR.
-        let replacement = self.submitted_capture.as_ref().and_then(|tap| {
-            let extent = capture_extent(
-                tap.source,
-                &self.active.slots[0].target,
-                self.presenter.as_ref(),
-                self.panes.as_ref(),
-            );
-            ((tap.source == CaptureSource::Edr
-                || matches!(self.prepared, super::PreparedRenderer::TwoD(_)))
-                && tap.generation == self.generation
-                && tap.extent != extent)
-                .then(|| Tap::replacement(tap.spec, tap.source, tap.generation, extent))
-        });
-        self.switch_capture_extent(replacement);
-    }
-
-    pub(super) fn sprite_capture_source_for_format(
-        &self,
-        format: wgpu::TextureFormat,
-    ) -> CaptureSource {
-        let format = Some(format);
-        self.submitted_capture
-            .as_ref()
-            .and_then(|tap| tap.spec_for_generation(self.generation))
-            .map_or_else(
-                || default_source(format),
-                |spec| spec.source_for_format(format),
-            )
-    }
-
-    pub(super) fn sprite_sdr_capture_enabled(&self) -> bool {
-        self.submitted_capture.as_ref().is_some_and(|tap| {
-            tap.generation == self.generation && tap.source == CaptureSource::Sdr
-        })
-    }
-
-    pub(super) fn sync_sprite_capture_stage(&mut self) {
-        if !matches!(self.prepared, super::PreparedRenderer::TwoD(_)) || !self.is_edr() {
-            return;
-        }
-        let enabled = self.sprite_sdr_capture_enabled();
-        // Keep an in-flight slot's graph and image until its frame and timing
-        // retire. Free slots reflect the tap state before their next recording.
-        for slot in &mut self.active.slots {
-            if !slot.is_pending()
-                && let super::FrameTarget::TwoD(target) = &mut slot.target
-            {
-                if enabled {
-                    target.enable_sdr(&self.device);
-                } else {
-                    target.release_sdr();
-                }
-            }
-        }
-    }
-
-    pub(super) fn refresh_capture_capacity(&mut self) {
-        let Some(tap) = self.submitted_capture.as_mut() else {
-            return;
-        };
-        let extent = capture_extent(
-            tap.source,
-            &self.active.slots[0].target,
-            self.presenter.as_ref(),
-            self.panes.as_ref(),
-        );
-        let mut available = tap.limits;
-        self.retired_capture.retain_mut(|retired| {
-            retired.trim_retired(&mut tap.spare_timers);
-            if tap.limits.staging_slots != 0 {
-                available.staging_slots -= retired.slots.len();
-                available.cpu_buffers -= retired.cpu_capacity;
-                available.byte_allowance -= retired.allocation_bytes();
-            }
-            retired.pending() || retired.outstanding() != 0
-        });
-        if !tap.accepting
-            || tap.generation != self.generation
-            || tap.extent != extent
-            || tap.limits.staging_slots == 0
-            || (tap.slots.len() == tap.limits.staging_slots
-                && tap.cpu_capacity == tap.limits.cpu_buffers)
-        {
-            return;
-        }
-        let target = &self.active.slots[0].target;
-        if tap.source != CaptureSource::Edr && target.capture_source() != tap.source {
-            return;
-        }
-        let (staging_bytes, cpu_bytes) = tap.source.buffer_bytes(tap.extent);
-        // Keep every active allocation and find room for one CPU buffer before
-        // adding staging slots. A queue of copies with no CPU capacity can't drain.
-        let min_cpu = tap.cpu_capacity.max(1);
-        if available.cpu_buffers < min_cpu
-            || available.staging_slots == 0
-            || available.byte_allowance < staging_bytes + cpu_bytes * min_cpu as u64
-        {
-            return;
-        }
-        let staging_slots = available.staging_slots.min(
-            ((available.byte_allowance - cpu_bytes * min_cpu as u64) / staging_bytes)
-                .try_into()
-                .unwrap_or(usize::MAX),
-        );
-        let cpu_buffers = available.cpu_buffers.min(
-            ((available.byte_allowance - staging_bytes * staging_slots as u64) / cpu_bytes)
-                .try_into()
-                .unwrap_or(usize::MAX),
-        );
-        tap.grow(staging_slots, cpu_buffers, target, &self.device);
-    }
-
-    pub(super) fn invalidate_submitted_capture(&mut self) {
-        for tap in self
-            .submitted_capture
-            .iter_mut()
-            .chain(&mut self.retired_capture)
-        {
-            tap.slots.clear();
-            tap.spare_timers.clear();
-            tap.cpu_capacity = tap.outstanding();
-            tap.free_cpu.clear();
-        }
-    }
-
-    /// Stop admitting copies while pending mappings drain. Does not submit or wait.
-    pub fn stop_submitted_capture(&mut self) {
-        self.set_submitted_capture_accepting(false);
-    }
-
-    pub(super) fn set_submitted_capture_accepting(&mut self, accepting: bool) {
-        if let Some(tap) = &mut self.submitted_capture {
-            tap.accepting = accepting;
-        }
-    }
-
-    /// Number of samples omitted by ring exhaustion or unsubmitted abandonment.
-    /// Any nonzero count makes continuous-image evidence incomplete.
-    pub fn submitted_capture_omissions(&self) -> u64 {
-        self.submitted_capture.as_ref().map_or(0, |tap| tap.omitted)
-    }
-
-    /// Reserved staging slots and outstanding CPU leases across the session,
-    /// or no resources when capture is disabled.
-    pub fn submitted_capture_usage(&self) -> Option<(usize, usize)> {
-        self.submitted_capture.as_ref().map(|active| {
-            std::iter::once(active).chain(&self.retired_capture).fold(
-                (0, 0),
-                |(staging, cpu), tap| {
-                    (
-                        staging + tap.slots.iter().filter(|slot| slot.reserved).count(),
-                        cpu + tap.outstanding(),
-                    )
-                },
-            )
-        })
-    }
-
-    /// End capture without waiting for pending GPU work or mapping callbacks.
-    /// wgpu retains resources needed by already submitted commands. Late
-    /// callbacks own only the discarded readback mailboxes. Free sprite slots
-    /// release their optional 8-bit display image here; pending slots keep it
-    /// until retirement.
-    pub fn disable_submitted_capture(&mut self) {
-        self.submitted_capture = None;
-        self.retired_capture.clear();
-        self.sync_sprite_capture_stage();
-    }
+    window.unwrap_or_else(|| target.capture_extent())
 }
 
 pub(super) fn validate_capture_budget(
@@ -934,11 +794,20 @@ impl Tap {
             return Ok(None);
         }
         let tap = self;
-        if let Some(segment) = tap
+        // A writer may hold the last CPU buffer through many polls.
+        // Borrow timestamps for ordering and leave the stamp with its map
+        // until every requested plane is ready to transfer to the caller.
+        let oldest = tap
             .slots
             .iter()
-            .filter_map(|slot| slot.sample.as_ref())
-            .min_by_key(|stamp| stamp.sample.submission_order)
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                Some((index, slot.sample.as_ref()?.sample.submission_order))
+            })
+            .min_by_key(|(_, order)| *order)
+            .map(|(index, _)| index);
+        if let Some(segment) = oldest
+            .and_then(|index| tap.slots[index].sample.as_ref())
             .and_then(|stamp| stamp.sample.native_segment.as_ref())
         {
             match segment.outcome() {
@@ -970,13 +839,7 @@ impl Tap {
             }
             stage.resolve(queue, encoder);
         }
-        let oldest = tap
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(i, slot)| slot.sample.as_ref().map(|stamp| (i, stamp.clone())))
-            .min_by_key(|(_, stamp)| stamp.sample.submission_order);
-        if let Some((index, stamp)) = oldest {
+        if let Some(index) = oldest {
             let Some(mut rgba) = tap.take_cpu() else {
                 return Ok(None);
             };
@@ -1014,7 +877,7 @@ impl Tap {
                 }
                 Ok(true) => {}
             }
-            slot.sample = None;
+            let stamp = slot.sample.take().expect("selected submitted image");
             slot.reserved = false;
             return Ok(Some(SubmittedImage {
                 lease: std::sync::Arc::clone(&tap.leases),
@@ -1036,5 +899,26 @@ impl Tap {
             }));
         }
         Ok(None)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod probes {
+    use super::*;
+    impl Captures {
+        /// Opt the waiting samples into boxed recording diagnostics without
+        /// changing the process-wide diagnostic selection for other tests.
+        pub(in crate::runtime) fn instrument_pending(&mut self) -> usize {
+            let mut observed = 0;
+            if let Some(tap) = &mut self.active {
+                for slot in &mut tap.slots {
+                    if let Some(stamp) = &mut slot.sample {
+                        stamp.sample.command_recording = Some(Box::default());
+                        observed += 1;
+                    }
+                }
+            }
+            observed
+        }
     }
 }

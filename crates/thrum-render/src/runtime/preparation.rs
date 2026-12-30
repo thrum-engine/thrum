@@ -1,8 +1,7 @@
 //! One preparation body for initial and replacement scene resources.
 
 use super::{
-    CaptureLimits, DeferredFrameTiming, FrameError, FrameSlot, FrameTimingBatch, IN_FLIGHT,
-    SlotState, submitted_capture::validate_capture_budget,
+    CaptureLimits, FrameError, FrameSlot, IN_FLIGHT, submitted_capture::validate_capture_budget,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::contribution::ContributionCandidate;
@@ -21,7 +20,7 @@ use crate::{
         PreparedSynthetic, RetainedRayMeshes, SyntheticScene, SyntheticTargetInputs,
         select_forward_observation_for_capabilities,
     },
-    timing::{GpuTimings, TimingRecords},
+    timing::GpuTimings,
 };
 use std::sync::{
     Arc,
@@ -911,57 +910,12 @@ impl TargetPreparation {
         .map_err(|error| FrameError::gpu("scene timings", error))?;
         let mut slots = Vec::with_capacity(IN_FLIGHT);
         for ((target, timing_layout, _), timings) in targets.into_iter().zip(timings) {
-            let graph_passes = match &target {
-                FrameTarget::ThreeD(target) => target.timing_metadata_capacity(),
-                FrameTarget::TwoD(target) => target.timing_metadata_capacity(),
-            };
-            // Governed 3D releases the render slot while a separate batch maps.
-            let three_d = matches!(&target, FrameTarget::ThreeD(_));
-            let deferred_readback = three_d && timings.is_enabled();
-            // The numbered Mac path also queues reports when the device has
-            // no query support. Its spare then owns no buffers or metadata.
-            let deferred_report = deferred_readback || (three_d && cfg!(target_os = "macos"));
-            let metadata = || super::frame_timing::FrameTimingMetadata::new(graph_passes);
-            let deferred_timing = if deferred_report {
-                let queries = timings.spare_readback(capabilities.device());
-                Some(DeferredFrameTiming {
-                    batch: FrameTimingBatch {
-                        queries,
-                        layout: None,
-                        metadata: deferred_readback.then(metadata),
-                        readback: false,
-                        refused_pair: None,
-                        refused_pass: None,
-                    },
-                    sample: None,
-                })
-            } else {
-                None
-            };
-            let timing_records = if timings.is_enabled() {
-                // The host can queue IN_FLIGHT samples while callers hold earlier reports.
-                TimingRecords::new(2 * IN_FLIGHT + 1, timings.capacity() as usize, graph_passes)
-            } else {
-                TimingRecords::new(0, 0, 0)
-            };
-            let resolved_counters = vec![[0; 2]; timings.capacity() as usize];
-            slots.push(FrameSlot {
+            slots.push(FrameSlot::new(
                 target,
-                presentation: None,
-                timing: FrameTimingBatch {
-                    queries: timings,
-                    layout: timing_layout,
-                    metadata: deferred_readback.then(metadata),
-                    readback: false,
-                    refused_pair: None,
-                    refused_pass: None,
-                },
-                deferred_timing,
-                timing_records,
-                resolved_counters,
-                render_done: Arc::new(AtomicBool::new(false)),
-                state: SlotState::Free,
-            });
+                timing_layout,
+                timings,
+                capabilities.device(),
+            ));
         }
         Ok(slots)
     }

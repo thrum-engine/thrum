@@ -447,10 +447,8 @@ fn submit(
         .active
         .slots
         .iter()
-        .find_map(|slot| match &slot.state {
-            crate::runtime::SlotState::Rendering(sample) => sample.native_segment.clone(),
-            _ => None,
-        })
+        .filter(|slot| slot.is_rendering())
+        .find_map(|slot| slot.active_sample()?.native_segment.clone())
         .expect("candidate reached the host mailbox");
     assert_eq!(segment.outcome(), NativeOutcome::Pending);
     assert_eq!(segment.submission, host.last_submission().unwrap());

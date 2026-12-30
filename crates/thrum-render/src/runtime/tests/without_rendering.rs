@@ -218,7 +218,7 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
             .active
             .slots
             .iter()
-            .map(|s| std::mem::discriminant(&s.state))
+            .map(|s| (s.is_free(), s.is_rendering()))
             .collect();
         let history = (
             host.active.last_view_source,
@@ -264,7 +264,7 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
             host.active
                 .slots
                 .iter()
-                .map(|s| std::mem::discriminant(&s.state))
+                .map(|s| (s.is_free(), s.is_rendering()))
                 .collect::<Vec<_>>(),
             states
         );

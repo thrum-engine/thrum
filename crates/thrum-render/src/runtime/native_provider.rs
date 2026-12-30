@@ -92,11 +92,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             true
         };
         self.request_history_reset(history_reset);
-        if let Some(index) = capture_slot
-            && let Some(tap) = self.submitted_capture.as_mut()
-        {
-            tap.abandon(index);
-        }
+        self.captures.abandon(capture_slot);
         self.active.slots[slot_index]
             .discard_timing(self.generation, &mut self.timing_stats)
             .map_err(|error| FrameError::gpu("native presentation discard", error))?;

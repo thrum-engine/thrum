@@ -1,14 +1,7 @@
 //! Bounded committed-world presentation using the prepared V1 renderer.
 
 use crate::command_recording::Instant;
-use std::{
-    collections::VecDeque,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 #[cfg(target_os = "macos")]
 pub use crate::command_recording::RecordingDiagnostic;
@@ -17,7 +10,6 @@ pub use crate::command_recording::set_recording_diagnostic;
 use crate::command_recording::{self, Clock};
 pub use crate::command_recording::{CommandRecording, NativeRecording, RecordingSpan};
 use crate::contribution::{ContributionPasses, FeatureEntry};
-use crate::features::frame_timing::SceneTimingLayout;
 use crate::runtime_host::renderer::{FrameTarget, PreparedRenderer};
 use crate::{
     capabilities::DeviceContext,
@@ -26,7 +18,7 @@ use crate::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     history::{RenderViewId, ViewDiscontinuity},
     render_config::scale::RenderScale,
-    resources::presentation::{PresentError, PresentationBinding, SurfacePresenter},
+    resources::presentation::{PresentError, SurfacePresenter},
     resources::{
         native::NativeFrame,
         readback::{CaptureSource, PixelReadback},
@@ -35,12 +27,13 @@ use crate::{
         FrameLighting, OffscreenTarget, PreparedSynthetic, SceneApplyReport, SyntheticScene,
         SyntheticView, ViewStorage,
     },
-    timing::{FrameCounters, GpuTimings, TimingFrame, TimingRecords, TimingStats},
+    timing::{FrameCounters, TimingFrame, TimingStats},
 };
 use thrum_core::sim::{WorldAdvance, WorldPublication};
 
 use crate::device::creation;
 mod account;
+mod admission;
 mod admission_trace;
 mod between;
 mod completion;
@@ -53,6 +46,8 @@ mod extent;
 #[cfg(not(target_arch = "wasm32"))]
 mod extent_transition;
 mod frame_timing;
+mod slot;
+use slot::FrameSlot;
 mod monitors;
 mod panes;
 mod reports;
@@ -75,6 +70,7 @@ pub use crate::runtime_host::input::{SceneFrame, SceneSource, SpriteSceneRequest
 use interface::prepare_interface;
 pub use picture_part::PicturePart;
 pub use sample::{FrameOutput, FrameSample, GovernorFrame, SubmittedFrameClock};
+mod capture;
 mod native_provider;
 mod preparation;
 mod presentation;
@@ -93,6 +89,7 @@ mod tokens;
 #[cfg(not(target_arch = "wasm32"))]
 mod visual;
 mod world;
+pub use crate::command_recording::PICTURE_ENCODERS;
 pub use crate::device::{ComputePipeline, PipelineDevice, RenderPipeline};
 #[cfg(not(feature = "creation-counters"))]
 use creation::CreationPhase;
@@ -108,13 +105,12 @@ pub use extent::FrameExtent;
 pub use extent::{ExtentPrepareInputs, PreparedExtent};
 #[cfg(not(target_arch = "wasm32"))]
 pub use extent_transition::{ExtentRequest, ExtentTransition};
-pub use recording::PICTURE_ENCODERS;
 pub use submission::SubmissionLease;
+pub use submission::TickSubmissionStats;
 pub use submitted_capture::{CaptureLimits, SubmittedExposure, SubmittedImage};
 #[cfg(target_os = "macos")]
 pub use surface_switch::SurfaceLease;
 pub use surface_switch::{SurfaceSwitch, SurfaceSwitchOutcome, SurfaceSwitchRecord};
-pub use tick::TickSubmissionStats;
 pub use together::{CompileTogether, compile_together};
 pub use tokens::{AdvancedFrame, EncodedFrame};
 #[cfg(not(target_arch = "wasm32"))]
@@ -164,28 +160,6 @@ impl FrameError {
     }
 }
 
-impl SurfaceFault {
-    fn from_encode(error: &RenderError) -> Self {
-        match error {
-            RenderError::StaleTarget | RenderError::Present(PresentError::StaleTarget) => {
-                Self::StaleBinding
-            }
-            RenderError::Present(PresentError::Extent) => Self::ExtentMismatch,
-            RenderError::Timing(error) | RenderError::Present(PresentError::Timing(error)) => {
-                Self::Timing(*error)
-            }
-            RenderError::GraphPassMismatch
-            | RenderError::Graph(_)
-            | RenderError::Present(PresentError::GraphPassMismatch) => Self::Graph,
-            _ => Self::Render,
-        }
-    }
-
-    fn is_transient(self) -> bool {
-        matches!(self, Self::StaleBinding | Self::ExtentMismatch)
-    }
-}
-
 fn surface_encode_outcome(
     report: &DriveReport,
     error: Option<RenderError>,
@@ -197,41 +171,6 @@ fn surface_encode_outcome(
         }),
         None => Ok(()),
     }
-}
-
-enum SlotState {
-    Free,
-    Rendering(FrameSample),
-    Resolving(FrameSample),
-}
-
-struct FrameSlot {
-    target: FrameTarget,
-    presentation: Option<PresentationBinding>,
-    timing: FrameTimingBatch,
-    deferred_timing: Option<DeferredFrameTiming>,
-    timing_records: TimingRecords,
-    /// Counters this slot's query set last resolved, one entry per pass pair.
-    resolved_counters: Vec<[u64; 2]>,
-    render_done: Arc<AtomicBool>,
-    state: SlotState,
-}
-
-struct FrameTimingBatch {
-    queries: GpuTimings,
-    layout: Option<SceneTimingLayout>,
-    metadata: Option<frame_timing::FrameTimingMetadata>,
-    readback: bool,
-    /// Raw start and end of the last pair this batch refused, and the repeat
-    /// witness when it repeated an earlier pair.
-    refused_pair: Option<[u64; 3]>,
-    /// The timed pass that pair belonged to.
-    refused_pass: Option<Arc<str>>,
-}
-
-struct DeferredFrameTiming {
-    batch: FrameTimingBatch,
-    sample: Option<FrameSample>,
 }
 
 #[derive(Clone, Copy)]
@@ -327,8 +266,7 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     queue: wgpu::Queue,
     /// Stable across visual changes. Backend device IDs can repeat across instances.
     capture_owner: Arc<()>,
-    submitted_capture: Option<submitted_capture::Tap>,
-    retired_capture: VecDeque<submitted_capture::Tap>,
+    captures: submitted_capture::Captures,
     presentation_lead: Duration,
     presentation_lead_limit: Duration,
     observation: Duration,
@@ -368,7 +306,7 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     frame_counters: FrameCounters,
     submitted_clock: Option<SubmittedFrameClock>,
     timing_requested: bool,
-    ticks: tick::TickStage,
+    ticks: submission::TickStage,
     gate: submission::SubmissionGate,
     native_failed_generation: Option<u64>,
     dropped_views: u64,
@@ -1076,8 +1014,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             device: wgpu::Device::clone(capabilities.device()),
             queue: queue.clone(),
             capture_owner: Arc::new(()),
-            submitted_capture: None,
-            retired_capture: VecDeque::new(),
+            captures: submitted_capture::Captures::default(),
             presentation_lead: Duration::ZERO,
             presentation_lead_limit: Duration::MAX,
             observation: Duration::ZERO,
@@ -1117,7 +1054,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             frame_counters: FrameCounters::default(),
             submitted_clock: None,
             timing_requested: true,
-            ticks: tick::TickStage::default(),
+            ticks: submission::TickStage::default(),
             gate: submission::SubmissionGate::default(),
             native_failed_generation: None,
             dropped_views: 0,
@@ -1435,10 +1372,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// Whether a frame slot was free at the last poll, so the next encode can take one.
     pub fn has_free_slot(&self) -> bool {
-        self.active
-            .slots
-            .iter()
-            .any(|slot| matches!(slot.state, SlotState::Free))
+        self.active.slots.iter().any(FrameSlot::is_free)
     }
 
     /// Progress native callbacks without blocking and return the oldest completed
@@ -1990,21 +1924,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let slot = &mut self.active.slots[slot_index];
         if let Err(error) = admission {
             drop(encoder);
-            if let Some(index) = capture_slot
-                && let Some(tap) = self.submitted_capture.as_mut()
-            {
-                tap.abandon(index);
-            }
+            self.captures.abandon(capture_slot);
             slot.discard_timing(self.generation, &mut self.timing_stats)
                 .map_err(|e| FrameError::gpu("submission discard", e))?;
             self.request_history_reset(true);
             return Err(error);
         }
 
-        let edr_capture = self
-            .submitted_capture
-            .as_ref()
-            .is_some_and(|tap| tap.source == CaptureSource::Edr);
+        let edr_capture = self.captures.source() == Some(CaptureSource::Edr);
         slot.target.draws().take();
         if makes_up {
             let site = self.prepared.capabilities().site();
@@ -2015,25 +1942,20 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             );
         }
         let canvas = self.making_up.by.as_ref().map(between::Between::canvas);
-        let (surface_presented, surface_error) = presentation::encode_surface_pass(
-            &self.prepared,
-            self.active
-                .interface
-                .as_deref()
-                .filter(|_| canvas.is_none()),
-            self.presenter.as_ref(),
-            slot,
-            canvas.as_ref().or(surface),
-            &mut encoder,
-            sample.timing_requested,
-            capture_slot.is_some(),
-            capture_slot.is_some()
-                && self
-                    .submitted_capture
-                    .as_ref()
-                    .is_some_and(submitted_capture::Tap::copies_depth),
-            report,
-        );
+        let (surface_presented, surface_error) =
+            slot.encoding(sample.timing_requested).encode_surface_pass(
+                &self.prepared,
+                self.active
+                    .interface
+                    .as_deref()
+                    .filter(|_| canvas.is_none()),
+                self.presenter.as_ref(),
+                canvas.as_ref().or(surface),
+                &mut encoder,
+                capture_slot.is_some(),
+                capture_slot.is_some() && self.captures.copies_depth(),
+                report,
+            );
         if surface_presented
             && let (Some(between), Some(surface)) = (&mut self.making_up.by, surface)
             && let (PreparedRenderer::ThreeD(scene), FrameTarget::ThreeD(target)) =
@@ -2069,11 +1991,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             return surface_encode_outcome(report, surface_error);
         }
         if edr_capture {
-            match submitted_capture::copy_drawable(
-                self.submitted_capture.as_mut(),
+            match self.captures.copy_drawable(
                 self.generation,
                 surface.filter(|_| surface_presented),
-                &self.prepared,
+                self.prepared.exposure_sample(),
                 &mut encoder,
                 sample.timing_requested,
             ) {
@@ -2087,12 +2008,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 }
             }
         }
-        if let Some(index) = capture_slot
-            && let Some(tap) = self.submitted_capture.as_mut()
-            && let Err(error) = tap.finish_timing(index, &encoder)
-        {
+        if let Err(error) = self.captures.finish_timing(capture_slot, &encoder) {
             drop(encoder);
-            tap.abandon(index);
             slot.discard_timing(self.generation, &mut self.timing_stats)
                 .map_err(|discard| FrameError::gpu("capture submission discard", discard))?;
             self.flush_staged_uploads()?;
@@ -2104,15 +2021,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 device_generation: self.generation,
                 submission_order: sample.submission_order,
             };
-            match slot.timing.queries.finish_frame(frame, &encoder) {
+            match slot.queries_mut().finish_frame(frame, &encoder) {
                 Ok(gathered) => self.timing_stats.gathered += u64::from(gathered),
                 Err(error) => {
                     drop(encoder);
-                    if let Some(index) = capture_slot
-                        && let Some(tap) = self.submitted_capture.as_mut()
-                    {
-                        tap.abandon(index);
-                    }
+                    self.captures.abandon(capture_slot);
                     let discarded = slot.discard_timing(self.generation, &mut self.timing_stats);
                     self.flush_staged_uploads()?;
                     discarded.map_err(|discard| FrameError::TimingDiscard {
@@ -2138,14 +2051,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             output_clock,
             (direct_commands, prepared_draws),
         ) {
-            if let Some(index) = capture_slot
-                && let Some(tap) = self.submitted_capture.as_mut()
-            {
-                tap.abandon(index);
-            }
+            self.captures.abandon(capture_slot);
             if slot
-                .timing
-                .queries
+                .queries_mut()
                 .cancel_unsubmitted(self.generation)
                 .map_err(|error| FrameError::gpu("cancel frame at submission", error))?
             {
@@ -2163,8 +2071,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             report.wall = wall_start.elapsed();
             return Ok(());
         }
-        slot.render_done.store(false, Ordering::Release);
-        if let Some(frame) = slot.timing.queries.pending_frame() {
+        let done = slot.arm_completion();
+        if let Some(frame) = slot.pending_frame() {
             self.track_frame_counters(frame.submission_order);
         }
         let native = native.map(|native| {
@@ -2185,7 +2093,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if let Some(contribution) = self.contribution.as_mut() {
             contribution.submitted(true);
         }
-        let done = Arc::clone(&slot.render_done);
+
         let (submitted, order) = (Instant::now(), sample.submission_order);
         self.queue.on_submitted_work_done(move || {
             if let Some(finished) = finished {
@@ -2197,7 +2105,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             if let Some(stamp) = stamp {
                 stamp.ran();
             }
-            done.store(true, Ordering::Release);
+            done();
         });
         let draw_counts = slot
             .target
@@ -2232,12 +2140,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             tick_due_time: sample.tick_due_time,
             surface_presented,
         });
-        if let Some(index) = capture_slot
-            && let Some(tap) = self.submitted_capture.as_mut()
-        {
-            tap.submitted(
+        if let Some(index) = capture_slot {
+            self.captures.submitted(
                 index,
-                &submitted_capture::Stamp {
+                submitted_capture::Stamp {
                     sample: sample.clone(),
                     source,
                     history_epoch: view_history_epoch,
@@ -2248,12 +2154,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 },
             );
         }
-        let (submission, timed) = (
-            sample.submission_order,
-            slot.timing.queries.pending_frame().is_some(),
-        );
+        let (submission, timed) = (sample.submission_order, slot.pending_frame().is_some());
         self.next_submission_order = self.next_submission_order.wrapping_add(1);
-        slot.state = SlotState::Rendering(sample);
+        slot.begin_rendering(sample);
         self.trace_event(|at, generation| AdmissionEvent::Submitted {
             at,
             generation,

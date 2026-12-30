@@ -288,20 +288,15 @@ fn m2_temporal_passes_preserve_named_timing_layout() {
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
         let slot = &mut host.active.slots[0];
+        let layout = slot.timing_layout().expect("3D timing layout");
         let passes = slot
-            .timing
-            .queries
+            .queries_mut()
             .try_collect(7)
             .expect("real timestamp batch")
             .expect("resolved batch");
         println!("M2 actual named timings: {passes:?}");
         assert!(
-            crate::features::frame_timing::tests::pass_durations(
-                passes,
-                false,
-                slot.timing.layout.expect("3D timing layout"),
-            )
-            .is_some(),
+            crate::features::frame_timing::tests::pass_durations(passes, false, layout,).is_some(),
             "M2 pass layout"
         );
     });

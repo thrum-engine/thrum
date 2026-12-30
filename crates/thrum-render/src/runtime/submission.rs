@@ -1,5 +1,10 @@
 //! One revocable permission for tick, view, readback and staging commands.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 /// A platform’s revocable right to submit work. Checked again at the actual queue boundary.
 pub trait SubmissionLease: wgpu::WasmNotSend {
     /// May the prepared work enter the queue now? Never acquire a surface lock
@@ -76,5 +81,82 @@ impl SubmissionGate {
             queue.submit(self.deferred.drain(..));
         }
         true
+    }
+}
+
+/// View-independent submissions and backpressure, counted over the host's lifetime.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TickSubmissionStats {
+    /// Tick encoders submitted.
+    pub submitted: u64,
+    /// Askings with work refused at the outstanding submission bound.
+    pub refused_bound: u64,
+    /// Askings with work refused by the platform.
+    pub refused_permission: u64,
+}
+
+#[derive(Default)]
+pub(super) struct TickStage {
+    outstanding: Vec<Arc<AtomicBool>>,
+    stats: TickSubmissionStats,
+    timing_slot: Option<usize>,
+}
+
+impl TickStage {
+    pub(super) const fn stats(&self) -> TickSubmissionStats {
+        self.stats
+    }
+
+    pub(super) fn admit(&mut self, capacity: usize) -> bool {
+        self.outstanding
+            .retain(|done| !done.load(Ordering::Acquire));
+        if self.outstanding.len() >= capacity {
+            self.stats.refused_bound += 1;
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn refuse_permission(&mut self) {
+        self.stats.refused_permission += 1;
+    }
+
+    pub(super) fn submitted(&mut self, queue: &wgpu::Queue) {
+        let done = Arc::new(AtomicBool::new(false));
+        let completion = Arc::clone(&done);
+        queue.on_submitted_work_done(move || completion.store(true, Ordering::Release));
+        self.outstanding.push(done);
+        self.stats.submitted += 1;
+    }
+
+    pub(super) fn bind_timing(&mut self, slot: Option<usize>) {
+        self.timing_slot = slot;
+    }
+
+    pub(super) fn take_timing(&mut self) -> Option<usize> {
+        self.timing_slot.take()
+    }
+
+    pub(super) fn retire_device(&mut self) {
+        self.outstanding.clear();
+        self.timing_slot = None;
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod probes {
+    use super::*;
+    impl TickStage {
+        pub(in crate::runtime) fn hold_last(&mut self) -> Arc<AtomicBool> {
+            std::mem::take(self.outstanding.last_mut().expect("submitted tick"))
+        }
+
+        pub(in crate::runtime) fn outstanding(&self) -> usize {
+            self.outstanding.len()
+        }
+
+        pub(in crate::runtime) fn release(&mut self, completed: Vec<Arc<AtomicBool>>) {
+            self.outstanding = completed;
+        }
     }
 }

@@ -140,10 +140,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn idle_readiness(&self, picture_waits: bool) -> Option<IdleReadiness> {
         let view = &self.active;
         if self.numbered_frame_timing
-            || self
-                .submitted_capture
-                .as_ref()
-                .is_some_and(|tap| tap.accepting)
+            || self.captures.accepting()
             || self.monitors.as_ref().is_some_and(|bank| bank.visible)
             || view.pick.asked.is_some()
             || view.pick.flying.is_some()

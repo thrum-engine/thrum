@@ -16,18 +16,13 @@ fn disabled_capture_frame_hook_allocates_nothing_and_has_no_readback_graph_pass(
     ) else {
         return;
     };
-    let mut disabled = None;
+    let mut disabled = super::super::submitted_capture::Captures::default();
     let ((), allocations) = thrum_test_support::allocations::count(|| {
         for _ in 0..10000 {
             assert!(
-                super::super::submitted_capture::reserve(
-                    &mut disabled,
-                    1,
-                    [65, 37],
-                    CaptureSource::Sdr,
-                    true
-                )
-                .is_none()
+                disabled
+                    .reserve(1, [65, 37], CaptureSource::Sdr, true)
+                    .is_none()
             );
         }
     });
@@ -704,7 +699,7 @@ fn submitted_tap_matches_the_actual_odd_width_surface_and_preserves_history() {
             host.disable_submitted_capture();
             submit(&mut host, &output);
             assert_eq!(host.active.submitted_view_history_epoch, epoch);
-            assert!(host.submitted_capture.is_none());
+            assert!(host.captures.source().is_none());
             assert_eq!(host.submitted_capture_omissions(), 0);
         });
     }
@@ -733,6 +728,16 @@ fn saturated_cpu_and_gpu_leases_do_not_stop_ordinary_submissions() {
         assert!(host.try_submitted_image().unwrap().is_none());
         assert_eq!(host.submitted_capture_omissions(), 4);
         assert_eq!(host.next_submission_order, 15);
+        assert_eq!(host.submitted_capture_usage(), Some((3, 8)));
+        // A paused writer can keep every CPU lease while the host polls
+        // repeatedly. Even boxed timing records must stay in their slots.
+        assert_eq!(host.captures.instrument_pending(), 3);
+        let ((), allocations) = thrum_test_support::allocations::count(|| {
+            for _ in 0..100 {
+                assert!(host.try_submitted_image().unwrap().is_none());
+            }
+        });
+        assert_eq!(allocations.count, 0);
         assert_eq!(host.submitted_capture_usage(), Some((3, 8)));
         for image in held {
             host.recycle_submitted_image(image);
@@ -1101,7 +1106,7 @@ fn linear_capture_allowance_is_validated_before_target_replacement() {
             host.active.slots[0].target.capture_source(),
             CaptureSource::Sdr
         );
-        assert!(host.submitted_capture.is_none());
+        assert!(host.captures.source().is_none());
         host.enable_submitted_capture_with_limits(2, limits)
             .unwrap();
         submit(&mut host, &output);

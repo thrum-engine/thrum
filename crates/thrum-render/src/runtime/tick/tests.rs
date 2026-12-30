@@ -2,7 +2,7 @@ mod field;
 
 use super::super::{
     DriveReport, FrameConfig, FrameError, FrameSample, FrameWorld, IN_FLIGHT, RenderWorld,
-    SlotState, SurfaceOutput,
+    SurfaceOutput,
     tests::{StaticScene, StaticWorld, sample},
 };
 use super::SubmissionLease;
@@ -277,16 +277,16 @@ impl Fixture {
 
     fn hold_view_slots(&mut self) {
         for slot in &mut self.host.active.slots {
-            assert!(matches!(slot.state, SlotState::Free));
+            assert!(slot.is_free());
             // Model completed slots withheld from the host by their owner.
-            slot.render_done = Arc::new(AtomicBool::new(false));
-            slot.state = SlotState::Rendering(sample(0));
+            slot.replace_completion_gate(Arc::new(AtomicBool::new(false)));
+            slot.begin_rendering(sample(0));
         }
     }
 
     fn release_view_slots(&mut self) {
         for slot in &mut self.host.active.slots {
-            slot.state = SlotState::Free;
+            slot.take_test_submission();
         }
     }
 }
@@ -567,7 +567,7 @@ fn tick_stage_lifecycle_permission_capture_without_rendering_and_timing() {
                 .active
                 .slots
                 .iter()
-                .all(|slot| slot.timing.queries.pending_frame().is_none())
+                .all(|slot| slot.pending_frame().is_none())
         );
         let untimed = f.finish_view();
         assert!(!untimed.timing_requested && untimed.gpu_pass_ns.is_none());
@@ -622,10 +622,9 @@ fn tick_stage_lifecycle_outstanding_submissions_refuse_at_the_bound_and_retry() 
             f.host.ask_tick_stage().unwrap();
             // Hold delivery of these two real completion notifications so the
             // advance's nonblocking poll cannot empty the bound mid-test.
-            let done = f.host.ticks.outstanding.last_mut().unwrap();
-            completed_on_device.push(std::mem::take(done));
+            completed_on_device.push(f.host.ticks.hold_last());
         }
-        assert_eq!(f.host.ticks.outstanding.len(), bound);
+        assert_eq!(f.host.ticks.outstanding(), bound);
         assert_eq!(f.host.tick_submission_stats().submitted, bound as u64);
         let post = f.schedule(&[3])[0];
         let recorded = f.mail.lock().unwrap().events.len();
@@ -636,7 +635,7 @@ fn tick_stage_lifecycle_outstanding_submissions_refuse_at_the_bound_and_retry() 
         assert_eq!(f.host.tick_submission_stats().refused_permission, 0);
         assert_eq!(f.host.tick_submission_stats().submitted, bound as u64);
         f.expect_answers(&expected);
-        f.host.ticks.outstanding = completed_on_device;
+        f.host.ticks.release(completed_on_device);
         drop(f.host.advance(Duration::ZERO).unwrap());
         f.expect_answers(&[oracle.answer(post)]);
         assert_eq!(f.host.tick_submission_stats().submitted, bound as u64 + 1);

@@ -4,16 +4,12 @@
 use super::reports::{FrameSlotObservation, FrameSlotPoll};
 use super::reports::{NUMBERED_REPORT_LIMIT, NumberedFrameAdmission};
 use super::{
-    AdmissionEvent, FrameSample, FrameSlot, FrameTarget, FrameTimingBatch, FrameWorld, IN_FLIGHT,
-    PreparedRenderer, RenderWorld, SceneSource, SlotState,
+    AdmissionEvent, FrameSample, FrameSlot, FrameWorld, RenderWorld, SceneSource,
+    slot::ResolvedReport,
 };
-use std::sync::Arc;
-
-use crate::{
-    features::frame_timing::validate_pass_timings,
-    sprite::graph::validate_sprite_timings,
-    timing::{FrameCounters, TimingError, TimingFrame, TimingRecords, TimingRefusal, TimingStats},
-};
+#[cfg(target_os = "macos")]
+use crate::graph::IN_FLIGHT;
+use crate::timing::{TimingRefusal, TimingStats};
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Select bounded report admission for the governed Mac 3D numbered window.
@@ -43,11 +39,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         submission: u64,
     ) -> Option<crate::timing::held_mapping::HeldMapping> {
         (self.numbered_frame_timing).then_some(())?;
-        self.active.slots.iter_mut().find_map(|slot| {
-            let deferred = slot.deferred_timing.as_mut()?;
-            (deferred.sample.as_ref()?.submission_order == submission)
-                .then(|| crate::timing::held_mapping::hold_mapping(&mut deferred.batch.queries))
-        })
+        self.active
+            .slots
+            .iter_mut()
+            .find_map(|slot| slot.hold_report(submission))
     }
 
     /// Current capacity and refusal causes for the selected numbered path.
@@ -63,7 +58,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut rendering = 0;
         for slot in self.active.slots.iter().chain(&self.active.retired_slots) {
             pending_reports += slot.samples().count();
-            rendering += usize::from(matches!(slot.state, SlotState::Rendering(_)));
+            rendering += usize::from(slot.is_rendering());
         }
         NumberedFrameAdmission::from_occupancy(pending_reports, rendering, self.has_free_slot())
     }
@@ -83,7 +78,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .slots
             .iter()
             .enumerate()
-            .filter(|(_, slot)| matches!(slot.state, SlotState::Free));
+            .filter(|(_, slot)| slot.is_free());
         if numbered.is_some() {
             // Prefer a free slot that can release its next target as soon as
             // rendering ends. At the hard cap a third report may resolve in place.
@@ -159,14 +154,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn track_frame_counters(&mut self, order: u64) {
         let mut oldest_pending: Option<u64> = None;
         let mut pending_capacity = 0;
-        for (frame, batch) in self
+        for (frame, capacity) in self
             .active
             .slots
             .iter()
             .chain(&self.active.retired_slots)
             .flat_map(FrameSlot::pending_timing_batches)
         {
-            pending_capacity += batch.queries.capacity() as usize;
+            pending_capacity += capacity as usize;
             if frame.submission_order != order {
                 oldest_pending = Some(oldest_pending.map_or(frame.submission_order, |oldest| {
                     oldest.min(frame.submission_order)
@@ -198,70 +193,21 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .min_by_key(|(order, _, _)| *order)
         {
             let current_index = (index < current).then_some(index);
-            let (batch, sample) = if deferred {
-                let deferred = slot.deferred_timing.as_mut().expect("deferred timing");
-                (
-                    &mut deferred.batch,
-                    deferred.sample.as_mut().expect("deferred sample"),
-                )
-            } else {
-                let SlotState::Resolving(sample) = &mut slot.state else {
-                    // The oldest render has not completed yet.
-                    break;
-                };
-                sample.camera_culling = sample
-                    .camera_culling
-                    .or_else(|| slot.target.take_culling_counts_if_3d());
-                (&mut slot.timing, sample)
-            };
             let before = self.timing_stats;
-            batch.refused_pair = None;
-            batch.refused_pass = None;
-            self.frame_counters.last_repeat = None;
-            if batch.queries.pending_frame().is_some()
-                && !batch.collect_or_refuse(
-                    &self.device,
-                    self.generation,
-                    &slot.target,
-                    &mut slot.timing_records,
-                    sample,
-                    &mut self.timing_stats,
-                    (&mut self.frame_counters, &mut slot.resolved_counters),
-                )
-            {
+            let Some(ResolvedReport {
+                sample,
+                refused_pair,
+                refused_pass,
+            }) = slot.collect_report(
+                &self.device,
+                self.generation,
+                &mut self.timing_stats,
+                &mut self.frame_counters,
+                deferred,
+                numbered,
+            )
+            else {
                 break;
-            }
-            let mut refused_pair = batch.refused_pair.take();
-            let refused_pass = batch.refused_pass.take();
-            if let (Some(pair), Some((index, previous))) = (
-                refused_pair.as_mut(),
-                self.frame_counters.last_repeat.take(),
-            ) {
-                // A pair repeated from an earlier submission: the first repeated pass, how many of the batch's
-                // pairs repeated, and the earlier submission.
-                let counters = &self.frame_counters;
-                pair[2] = (u64::from(index) << 48)
-                    | (u64::from(counters.repeats.min(0xff)) << 40)
-                    | (u64::from(counters.pair.min(0xff)) << 32)
-                    | (previous & 0xffff_ffff);
-            }
-            let sample = if deferred {
-                let sample = slot
-                    .deferred_timing
-                    .as_mut()
-                    .and_then(|timing| timing.sample.take())
-                    .expect("collected deferred sample");
-                if numbered {
-                    slot.defer_waiting_report();
-                }
-                sample
-            } else {
-                let SlotState::Resolving(sample) =
-                    std::mem::replace(&mut slot.state, SlotState::Free)
-                else {
-                    unreachable!();
-                };
-                sample
             };
             if let Some(governor) = &mut self.governor {
                 let observed = governor.observe(&sample);
@@ -303,350 +249,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 }
 
-impl FrameSlot {
-    pub(super) fn prepare_submitted_readbacks(
-        &mut self,
-        prepared: &PreparedRenderer,
-        timed: bool,
-        readback: bool,
-        presented: bool,
-    ) {
-        self.timing.readback = readback;
-        if let (PreparedRenderer::ThreeD(scene), FrameTarget::ThreeD(target)) =
-            (prepared, &mut self.target)
-        {
-            target.map_culling_stats(scene);
-            if timed {
-                self.timing.layout = Some(target.timing_layout(scene.timing_layout(), readback));
-                if let Some(metadata) = &mut self.timing.metadata {
-                    metadata.capture(target, readback, presented);
-                }
-            }
-        }
-    }
-
-    fn pending_timing_batches(&self) -> impl Iterator<Item = (TimingFrame, &FrameTimingBatch)> {
-        std::iter::once(&self.timing)
-            .chain(
-                self.deferred_timing
-                    .as_ref()
-                    .map(|deferred| &deferred.batch),
-            )
-            .filter_map(|batch| Some((batch.queries.pending_frame()?, batch)))
-    }
-
-    fn oldest_report(&self, numbered: bool) -> Option<(u64, bool)> {
-        let active = if numbered {
-            self.active_sample().map(|sample| sample.submission_order)
-        } else {
-            self.timing
-                .queries
-                .pending_frame()
-                .map(|frame| frame.submission_order)
-        };
-        let deferred = self
-            .deferred_sample()
-            .map(|sample| (sample.submission_order, true));
-        active
-            .map(|order| (order, false))
-            .into_iter()
-            .chain(deferred)
-            .min()
-    }
-
-    // Render and native completion are already known. Rotate the prepared
-    // readback batches so mapping can finish independently of target reuse.
-    pub(super) fn defer_timing(&mut self, sample: FrameSample) {
-        if let Some(deferred) = &mut self.deferred_timing
-            && deferred.sample.is_none()
-        {
-            self.timing
-                .queries
-                .swap_readback(&mut deferred.batch.queries);
-            std::mem::swap(&mut self.timing.layout, &mut deferred.batch.layout);
-            std::mem::swap(&mut self.timing.metadata, &mut deferred.batch.metadata);
-            std::mem::swap(&mut self.timing.readback, &mut deferred.batch.readback);
-            std::mem::swap(
-                &mut self.timing.refused_pair,
-                &mut deferred.batch.refused_pair,
-            );
-            std::mem::swap(
-                &mut self.timing.refused_pass,
-                &mut deferred.batch.refused_pass,
-            );
-            deferred.sample = Some(sample);
-        } else {
-            self.state = SlotState::Resolving(sample);
-        }
-    }
-
-    // The preceding deferred report just drained. A completed render that
-    // was waiting for this batch can now free its target, even if its own map
-    // or an earlier submission on another slot still blocks publication.
-    fn defer_waiting_report(&mut self) {
-        if matches!(self.state, SlotState::Resolving(_)) {
-            let SlotState::Resolving(mut sample) =
-                std::mem::replace(&mut self.state, SlotState::Free)
-            else {
-                unreachable!();
-            };
-            sample.camera_culling = sample
-                .camera_culling
-                .or_else(|| self.target.take_culling_counts_if_3d());
-            self.defer_timing(sample);
-        }
-    }
-
-    /// A rendered timing batch needs storage that exists but is still taken.
-    pub(super) fn report_storage_exhausted(&self) -> bool {
-        self.timing.queries.pending_frame().is_some()
-            && self.deferred_timing.is_some()
-            && !self.report_storage_free()
-    }
-
-    /// Count a completed render's optional report unavailable without resolving
-    /// it, so the target can be reused. `None` until its render callback has run.
-    pub(super) fn refuse_report_capacity(
-        &mut self,
-        sample: &mut FrameSample,
-        generation: u64,
-        stats: &mut TimingStats,
-        device: &wgpu::Device,
-    ) -> Option<TimingRefusal> {
-        match self.timing.queries.abandon_rendered(generation) {
-            Ok(false) => None,
-            Ok(true) => {
-                self.timing
-                    .reject_sample(sample, stats, TimingRefusal::ReportCapacity);
-                Some(TimingRefusal::ReportCapacity)
-            }
-            Err(error) => {
-                let reason = self.timing.refuse_timing(sample, stats, error);
-                self.timing.queries.recover_readback(device);
-                Some(reason)
-            }
-        }
-    }
-
-    /// Independent report storage exists and holds no report.
-    pub(super) fn report_storage_free(&self) -> bool {
-        self.deferred_timing
-            .as_ref()
-            .is_some_and(|deferred| deferred.sample.is_none())
-    }
-
-    /// Reports this slot stores apart from its target or holds with it.
-    pub(super) fn stored_reports(&self) -> usize {
-        usize::from(self.deferred_sample().is_some())
-            + usize::from(matches!(self.state, SlotState::Resolving(_)))
-    }
-
-    pub(super) fn deferred_sample(&self) -> Option<&FrameSample> {
-        self.deferred_timing.as_ref()?.sample.as_ref()
-    }
-
-    pub(super) fn active_sample(&self) -> Option<&FrameSample> {
-        match &self.state {
-            SlotState::Rendering(sample) | SlotState::Resolving(sample) => Some(sample),
-            SlotState::Free => None,
-        }
-    }
-
-    pub(super) fn samples(&self) -> impl Iterator<Item = &FrameSample> {
-        self.active_sample()
-            .into_iter()
-            .chain(self.deferred_sample())
-    }
-
-    pub(super) fn is_pending(&self) -> bool {
-        self.active_sample().is_some() || self.deferred_sample().is_some()
-    }
-
-    pub(super) fn discard_timing(
-        &mut self,
-        generation: u64,
-        stats: &mut TimingStats,
-    ) -> Result<(), TimingError> {
-        if self.timing.queries.discard_recorded(generation)? {
-            stats.gathered += 1;
-            stats.refuse(TimingRefusal::Discarded);
-        }
-        Ok(())
-    }
-}
-
-// Target reuse or a surface rebind can change the graph before timing resolves.
-// Retain the submitted graph's metadata using prepared storage and shared names.
-pub(super) struct FrameTimingMetadata {
-    unmeasured: Vec<Arc<str>>,
-    skippable: Vec<Arc<str>>,
-    first_late_pass: Option<Arc<str>>,
-}
-
-impl FrameTimingMetadata {
-    pub(super) fn new(graph_passes: usize) -> Self {
-        Self {
-            unmeasured: Vec::with_capacity(graph_passes),
-            skippable: Vec::with_capacity(graph_passes),
-            first_late_pass: None,
-        }
-    }
-
-    fn capture(
-        &mut self,
-        target: &crate::synthetic::OffscreenTarget,
-        readback: bool,
-        presented: bool,
-    ) {
-        self.unmeasured.clear();
-        self.unmeasured
-            .extend(target.untimed_pass_names(readback, presented));
-        self.skippable.clear();
-        self.skippable.extend(target.skippable_pass_names(readback));
-        self.first_late_pass = target.first_late_pass().cloned();
-    }
-}
-
-impl FrameTimingBatch {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "publication uses the slot metadata and host counter history"
-    )]
-    fn collect_or_refuse(
-        &mut self,
-        device: &wgpu::Device,
-        generation: u64,
-        target: &FrameTarget,
-        records: &mut TimingRecords,
-        sample: &mut FrameSample,
-        stats: &mut TimingStats,
-        counters: (&mut FrameCounters, &mut [[u64; 2]]),
-    ) -> bool {
-        match self.collect_timing(generation, target, records, sample, stats, counters) {
-            Ok(ready) => ready,
-            Err(error) => {
-                self.refuse_timing(sample, stats, error);
-                if !matches!(error, TimingError::InvalidTimestamp { .. }) {
-                    self.queries.recover_readback(device);
-                }
-                true
-            }
-        }
-    }
-
-    pub(super) fn refuse_timing(
-        &mut self,
-        sample: &mut FrameSample,
-        stats: &mut TimingStats,
-        error: TimingError,
-    ) -> TimingRefusal {
-        let reason = match error {
-            TimingError::InvalidTimestamp { reason, start, end } => {
-                self.refused_pair = Some([start, end, 0]);
-                self.refused_pass = self.queries.take_refused_pass();
-                reason
-            }
-            TimingError::StaleGeneration => TimingRefusal::RetiredDevice,
-            _ => TimingRefusal::Readback,
-        };
-        self.reject_sample(sample, stats, reason);
-        reason
-    }
-
-    pub(super) fn reject_sample(
-        &mut self,
-        sample: &mut FrameSample,
-        stats: &mut TimingStats,
-        reason: TimingRefusal,
-    ) {
-        self.queries.clear_frame();
-        stats.refuse(reason);
-        sample.timing_fault = true;
-    }
-
-    fn collect_timing(
-        &mut self,
-        generation: u64,
-        target: &FrameTarget,
-        records: &mut TimingRecords,
-        sample: &mut FrameSample,
-        stats: &mut TimingStats,
-        (frame_counters, resolved): (&mut FrameCounters, &mut [[u64; 2]]),
-    ) -> Result<bool, TimingError> {
-        let frame = self.queries.pending_frame();
-        if self
-            .queries
-            .collect_in_submission_order(
-                generation,
-                frame_counters,
-                resolved,
-                sample.submission_order,
-            )?
-            .is_none()
-        {
-            return Ok(false);
-        }
-        let (passes, cleared) = self.queries.collected().expect("collected a timed batch");
-        let presented = sample.surface_presented;
-        let durations = match target {
-            FrameTarget::ThreeD(_) => self
-                .layout
-                .and_then(|layout| validate_pass_timings(passes, cleared, presented, layout)),
-            FrameTarget::TwoD(target) => cleared
-                .is_empty()
-                .then(|| validate_sprite_timings(passes, presented, target.is_float()))
-                .flatten(),
-        };
-        let Some((present, contribution)) = durations else {
-            self.reject_sample(sample, stats, TimingRefusal::Layout);
-            return Ok(true);
-        };
-        if frame
-            != Some(TimingFrame {
-                device_generation: generation,
-                submission_order: sample.submission_order,
-            })
-        {
-            self.reject_sample(sample, stats, TimingRefusal::Layout);
-            return Ok(true);
-        }
-        let timing = records.publish(|record| match (target, self.metadata.as_mut()) {
-            (_, Some(metadata)) => {
-                let boundary = metadata
-                    .first_late_pass
-                    .as_deref()
-                    .and_then(|name| self.queries.effect_boundary(name));
-                self.queries.move_frame_results(record);
-                record.skippable_passes(metadata.skippable.drain(..));
-                record.set_effect_boundary(boundary);
-                record.unmeasured(metadata.unmeasured.drain(..));
-            }
-            (FrameTarget::ThreeD(target), None) => {
-                let boundary = target
-                    .first_late_pass()
-                    .and_then(|name| self.queries.effect_boundary(name));
-                self.queries.move_frame_results(record);
-                record.skippable_passes(target.skippable_pass_names(self.readback));
-                record.set_effect_boundary(boundary);
-                record.unmeasured(target.untimed_pass_names(self.readback, presented));
-            }
-            (FrameTarget::TwoD(target), None) => {
-                self.queries.move_frame_results(record);
-                target.timing_metadata(record, self.readback, presented);
-            }
-        });
-        if let Some(timing) = timing {
-            stats.published += 1;
-            sample.gpu_pass_ns = Some(timing);
-            sample.gpu_present_ns = present;
-            sample.gpu_contribution_ns = contribution;
-        } else {
-            self.reject_sample(sample, stats, TimingRefusal::ReportsHeld);
-        }
-        Ok(true)
-    }
-}
-
 #[cfg(target_os = "macos")]
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Enable bounded, opt-in host slot diagnostics for the active device.
@@ -662,7 +264,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             let sample = slot.active_sample()?;
             Some(FrameSlotObservation {
                 submission: sample.submission_order,
-                completion_observed: slot.render_done.load(std::sync::atomic::Ordering::Acquire),
+                completion_observed: slot.completion_observed(),
             })
         })
     }

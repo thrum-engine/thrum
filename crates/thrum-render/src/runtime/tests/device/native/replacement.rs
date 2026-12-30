@@ -1,5 +1,4 @@
 use super::*;
-use crate::runtime::SlotState;
 use crate::synthetic::NativeOutcome;
 
 #[test]
@@ -220,9 +219,10 @@ fn metal_native_timing_is_completion_gated_and_submission_identified() {
                     extent: [64, 64],
                 }))
                 .unwrap();
-            let SlotState::Rendering(sample) = &host.active.slots[0].state else {
-                panic!("rendering slot")
-            };
+            assert!(host.active.slots[0].is_rendering());
+            let sample = host.active.slots[0]
+                .active_sample()
+                .expect("rendering slot");
             let segment = sample.native_segment.clone().unwrap();
             assert_eq!(segment.outcome(), NativeOutcome::Pending);
             assert_eq!(segment.submission, sample.submission_order);

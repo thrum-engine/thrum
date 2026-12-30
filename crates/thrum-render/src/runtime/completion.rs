@@ -1,10 +1,7 @@
 //! GPU completion polling: completed renders release their frame slots, and
 //! their optional reports move to report storage or publish in submission order.
 
-use super::{
-    FrameError, FrameSlot, FrameWorld, Ordering, RenderWorld, SceneSource, SlotState,
-    admission_trace,
-};
+use super::{FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource, admission_trace};
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn poll_gpu(&mut self) -> Result<(), FrameError> {
@@ -47,116 +44,104 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .chain(&mut self.active.retired_slots)
             .enumerate()
         {
-            let state = std::mem::replace(&mut slot.state, SlotState::Free);
-            match state {
-                SlotState::Free => {}
-                SlotState::Rendering(mut sample) => {
-                    if !slot.render_done.load(Ordering::Acquire) {
-                        slot.state = SlotState::Rendering(sample);
-                        continue;
-                    }
-                    // Counts never hold the slot: take them if their mapping
-                    // has settled, keeping any an earlier pass took.
-                    let counted = sample.camera_culling.is_some();
-                    let taking = self.admission_trace.as_ref().map(|trace| trace.now());
-                    sample.camera_culling = sample
-                        .camera_culling
-                        .or_else(|| slot.target.take_culling_counts_if_3d());
-                    let generation = self.generation;
-                    let trace = &mut self.admission_trace;
-                    admission_trace::collected(trace, generation, &sample, counted, taking);
-                    let mut refusal = None;
-                    if release && slot.report_storage_exhausted() {
-                        let Some(refused) = slot.refuse_report_capacity(
-                            &mut sample,
-                            generation,
-                            &mut self.timing_stats,
-                            &self.device,
-                        ) else {
-                            slot.state = SlotState::Rendering(sample);
-                            continue;
-                        };
-                        refusal = Some(refused);
-                        admission_trace::refused(trace, generation, &sample, outstanding);
-                    } else if slot.timing.queries.pending_frame().is_some() {
-                        if !self.gate.resume(&self.queue) {
-                            slot.state = SlotState::Rendering(sample);
-                            continue;
+            let Some(mut sample) = slot.take_completed_render() else {
+                continue;
+            };
+            // Counts never hold the slot: take them if their mapping
+            // has settled, keeping any an earlier pass took.
+            let counted = sample.camera_culling.is_some();
+            let taking = self.admission_trace.as_ref().map(|trace| trace.now());
+            sample.camera_culling = sample
+                .camera_culling
+                .or_else(|| slot.target.take_culling_counts_if_3d());
+            let generation = self.generation;
+            let trace = &mut self.admission_trace;
+            admission_trace::collected(trace, generation, &sample, counted, taking);
+            let mut refusal = None;
+            if release && slot.report_storage_exhausted() {
+                let Some(refused) = slot.refuse_report_capacity(
+                    &mut sample,
+                    generation,
+                    &mut self.timing_stats,
+                    &self.device,
+                ) else {
+                    slot.begin_rendering(sample);
+                    continue;
+                };
+                refusal = Some(refused);
+                admission_trace::refused(trace, generation, &sample, outstanding);
+            } else if slot.pending_frame().is_some() {
+                if !self.gate.resume(&self.queue) {
+                    slot.begin_rendering(sample);
+                    continue;
+                }
+                let mut encoder = self
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                match slot
+                    .queries_mut()
+                    .resolve_if_ready(generation, &mut encoder)
+                {
+                    Ok(true) => {
+                        self.gate.resolve(&self.queue, encoder);
+                        let submission = sample.submission_order;
+                        let free = usize::from(slot.report_storage_free());
+                        if can_defer {
+                            slot.defer_timing(sample);
+                        } else {
+                            slot.begin_resolving(sample);
                         }
-                        let mut encoder = self
-                            .device
-                            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                        match slot
-                            .timing
-                            .queries
-                            .resolve_if_ready(generation, &mut encoder)
-                        {
-                            Ok(true) => {
-                                self.gate.resolve(&self.queue, encoder);
-                                let submission = sample.submission_order;
-                                let free = usize::from(slot.report_storage_free());
-                                if can_defer {
-                                    slot.defer_timing(sample);
-                                } else {
-                                    slot.state = SlotState::Resolving(sample);
-                                }
-                                let held = matches!(slot.state, SlotState::Resolving(_));
-                                admission_trace::stored(
-                                    trace,
-                                    generation,
-                                    submission,
-                                    held,
-                                    [free, outstanding],
-                                    (!held && index < current).then_some(index),
-                                );
-                                outstanding += 1;
-                                continue;
-                            }
-                            Ok(false) => {
-                                slot.state = SlotState::Rendering(sample);
-                                continue;
-                            }
-                            Err(error) => {
-                                refusal = Some(slot.timing.refuse_timing(
-                                    &mut sample,
-                                    &mut self.timing_stats,
-                                    error,
-                                ));
-                                slot.timing.queries.recover_readback(&self.device);
-                            }
-                        }
-                    }
-                    let submission = sample.submission_order;
-                    if numbered {
-                        // Queue the outcome even if there was no timestamp batch.
-                        // Timing requested without a batch is unavailable, not a
-                        // failed batch in the timestamp ledger.
-                        slot.defer_timing(sample);
-                        ready_refusal = true;
-                    } else {
-                        if let Some(governor) = &mut self.governor {
-                            let observed = governor.observe(&sample);
-                            admission_trace::governor_observed(
-                                trace, generation, &sample, observed,
-                            );
-                        }
-                        let supported = slot.timing.queries.is_enabled();
-                        let pair = slot.timing.refused_pair.take();
-                        let pass = slot.timing.refused_pass.take();
-                        admission_trace::published(
+                        let held = !slot.is_free();
+                        admission_trace::stored(
                             trace,
                             generation,
-                            &sample,
-                            admission_trace::report_timing(&sample, supported, refusal),
-                            (pair, pass),
+                            submission,
+                            held,
+                            [free, outstanding],
+                            (!held && index < current).then_some(index),
                         );
-                        self.completed.retain(sample);
+                        outstanding += 1;
+                        continue;
                     }
-                    if index < current && matches!(slot.state, SlotState::Free) {
-                        admission_trace::released(trace, generation, submission, index);
+                    Ok(false) => {
+                        slot.begin_rendering(sample);
+                        continue;
+                    }
+                    Err(error) => {
+                        refusal = Some(slot.refuse_timing(
+                            &mut sample,
+                            &mut self.timing_stats,
+                            error,
+                            &self.device,
+                        ));
                     }
                 }
-                SlotState::Resolving(_) => slot.state = state,
+            }
+            let submission = sample.submission_order;
+            if numbered {
+                // Queue the outcome even if there was no timestamp batch.
+                // Timing requested without a batch is unavailable, not a
+                // failed batch in the timestamp ledger.
+                slot.defer_timing(sample);
+                ready_refusal = true;
+            } else {
+                if let Some(governor) = &mut self.governor {
+                    let observed = governor.observe(&sample);
+                    admission_trace::governor_observed(trace, generation, &sample, observed);
+                }
+                let supported = slot.has_queries();
+                let (pair, pass) = slot.take_refusal();
+                admission_trace::published(
+                    trace,
+                    generation,
+                    &sample,
+                    admission_trace::report_timing(&sample, supported, refusal),
+                    (pair, pass),
+                );
+                self.completed.retain(sample);
+            }
+            if index < current && slot.is_free() {
+                admission_trace::released(trace, generation, submission, index);
             }
         }
         if ready_refusal {

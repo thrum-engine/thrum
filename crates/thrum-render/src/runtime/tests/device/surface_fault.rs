@@ -113,7 +113,7 @@ fn surface_encode_faults_reach_both_routes_and_completed_samples() {
                             GpuTimings::new(&capabilities, &queue, u32::try_from(passes).unwrap())
                                 .unwrap();
                         assert!(queries.is_enabled(), "Metal timestamp queries required");
-                        host.active.slots[0].timing.queries = queries;
+                        *host.active.slots[0].queries_mut() = queries;
                         profile.extent
                     }
                     _ => unreachable!(),

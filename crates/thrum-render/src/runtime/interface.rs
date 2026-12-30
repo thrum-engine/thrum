@@ -69,10 +69,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .filter(|presenter| presenter.profile().format == wgpu::TextureFormat::Rgba16Float)
             .map(SurfacePresenter::extent);
         let sdr = float_extent.is_none()
-            || self
-                .submitted_capture
-                .as_ref()
-                .is_some_and(|tap| tap.source == crate::resources::readback::CaptureSource::Sdr);
+            || self.captures.source() == Some(crate::resources::readback::CaptureSource::Sdr);
         let sdr_extent = sdr.then(|| match &self.active.slots[slot_index].target {
             FrameTarget::TwoD(target) => target.extent,
             FrameTarget::ThreeD(target) => {

@@ -8,6 +8,10 @@ pub(crate) use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web_time::Instant;
 
+/// The labels of the encoders that record a picture and the work of its ticks. What they record may be
+/// thrown away before it is submitted, and is then recorded anew. Every other encoder's work is done once.
+pub const PICTURE_ENCODERS: [&str; 2] = ["picture", "tick submission"];
+
 /// Explicit arm of a Mac command-recording diagnostic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg(target_os = "macos")]

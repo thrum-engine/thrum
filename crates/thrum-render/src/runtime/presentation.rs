@@ -1,9 +1,6 @@
-//! Display headroom and late drawable encoding on the render owner.
-use super::{
-    DriveReport, FrameSlot, FrameTarget, FrameWorld, PreparedRenderer, RenderWorld, SceneSource,
-    SurfaceFault, SurfaceOutput,
-};
-use crate::{error::RenderError, resources::presentation::SurfacePresenter};
+//! Current display headroom, including the handoff to a newly installed scene.
+
+use super::{FrameWorld, PreparedRenderer, RenderWorld, SceneSource};
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Headroom consumed by the current display mode, with 1.0 as SDR white.
@@ -41,50 +38,5 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         prepared.initialize_display(&self.queue, self.display_headroom);
         self.discard_split();
         self.prepared = prepared;
-    }
-}
-
-// Validate binding and timing before opening the drawable pass. The portable
-// scene can still be submitted independently when one of those checks fails.
-pub(super) fn encode_surface_pass(
-    prepared: &PreparedRenderer,
-    interface: Option<&crate::sprite::interface::PreparedInterface>,
-    presenter: Option<&SurfacePresenter>,
-    slot: &mut FrameSlot,
-    surface: Option<&SurfaceOutput<'_>>,
-    encoder: &mut wgpu::CommandEncoder,
-    timing_requested: bool,
-    readback: bool,
-    depth: bool,
-    report: &mut DriveReport,
-) -> (bool, Option<RenderError>) {
-    match (presenter, slot.presentation.as_ref(), surface) {
-        (Some(presenter), Some(binding), Some(surface)) => {
-            let surface = (presenter, binding, surface.view, surface.extent);
-            let timings = timing_requested.then_some(&mut slot.timing.queries);
-            let encoded = match (prepared, &slot.target) {
-                (PreparedRenderer::ThreeD(scene), FrameTarget::ThreeD(target)) => scene
-                    .encode_surface(
-                        target, encoder, surface, timings, readback, depth, interface,
-                    ),
-                (PreparedRenderer::TwoD(scene), FrameTarget::TwoD(target)) => {
-                    scene.present(encoder, target, timings, readback, surface, interface)
-                }
-                _ => Err(RenderError::StaleTarget),
-            };
-            match encoded {
-                Ok(()) => (true, None),
-                Err(error) => {
-                    let fault = SurfaceFault::from_encode(&error);
-                    report.surface_fault = Some(fault);
-                    (false, (!fault.is_transient()).then_some(error))
-                }
-            }
-        }
-        (Some(_), None, Some(_)) => {
-            report.surface_fault = Some(SurfaceFault::MissingBinding);
-            (false, None)
-        }
-        _ => (false, None),
     }
 }

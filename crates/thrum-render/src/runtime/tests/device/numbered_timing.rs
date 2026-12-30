@@ -16,10 +16,7 @@ use crate::{
 };
 #[cfg(target_os = "macos")]
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 #[cfg(target_os = "macos")]
@@ -179,8 +176,7 @@ fn submit(host: &mut Host, request: u64, view: &wgpu::TextureView, extent: [u32;
 
 #[cfg(target_os = "macos")]
 fn hold_deferred(host: &mut Host, slot: usize) -> timing_test::HeldMapping {
-    let deferred = host.active.slots[slot].deferred_timing.as_mut().unwrap();
-    timing_test::hold_mapping(&mut deferred.batch.queries)
+    timing_test::hold_mapping(host.active.slots[slot].deferred_queries())
 }
 
 #[cfg(target_os = "macos")]
@@ -263,12 +259,7 @@ thrum_test_support::macos_gpu_test! {
             capacity(&host, 2, 0, true);
             wait_queue(&host);
             assert!(timing_test::mapping_ready(
-                &host.active.slots[1]
-                    .deferred_timing
-                    .as_ref()
-                    .unwrap()
-                    .batch
-                    .queries
+                host.active.slots[1].deferred_queries()
             ));
             assert!(
                 host.poll_completed().unwrap().is_none(),
@@ -297,7 +288,7 @@ thrum_test_support::macos_gpu_test! {
             assert_eq!(host.last_submission(), Some(2));
 
             resolve_completed_renders(&mut host);
-            let third = timing_test::hold_mapping(&mut host.active.slots[0].timing.queries);
+            let third = timing_test::hold_mapping(host.active.slots[0].queries_mut());
             wait_queue(&host);
             third.deliver(false);
             capacity(&host, 3, 0, true);
@@ -363,7 +354,7 @@ thrum_test_support::macos_gpu_test! {
 
             assert_eq!(submit(&mut host, 3, view, extent), 2);
             resolve_completed_renders(&mut host);
-            let third = timing_test::hold_mapping(&mut host.active.slots[0].timing.queries);
+            let third = timing_test::hold_mapping(host.active.slots[0].queries_mut());
             wait_queue(&host);
             first.deliver(true);
             report(&mut host, 0, generation, true);
@@ -424,13 +415,13 @@ thrum_test_support::macos_gpu_test! {
             let extent = [target::SIZE; 2];
             let drawable = target::new(&host.device, target::Depth::Without);
             let view = &drawable.colour.view;
-            assert!(!host.active.slots[0].timing.queries.is_enabled());
+            assert!(!host.active.slots[0].has_queries());
             assert_eq!(submit(&mut host, 1, view, extent), 0);
             assert_eq!(submit(&mut host, 2, view, extent), 1);
             wait_queue(&host);
 
             // Hold the host's observation of submission 0, not its GPU work.
-            let oldest = Arc::clone(&host.active.slots[0].render_done);
+            let oldest = host.active.slots[0].completion_gate();
             assert!(oldest.swap(false, Ordering::AcqRel));
             assert!(host.poll_completed().unwrap().is_none());
             capacity(&host, 2, 1, true);

@@ -1,38 +1,8 @@
 //! View-independent tick submission on the frame host's queue.
 
-use super::{FrameError, FrameWorld, IN_FLIGHT, RenderWorld, SceneSource, SlotState};
+use super::submission::{SubmissionLease, TickSubmissionStats};
+use super::{FrameError, FrameWorld, IN_FLIGHT, RenderWorld, SceneSource};
 use crate::timing::{GpuTimings, TimingCategory};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
-use super::submission::SubmissionLease;
-
-/// View-independent submissions and backpressure, counted over the host's lifetime.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TickSubmissionStats {
-    /// Tick encoders submitted.
-    pub submitted: u64,
-    /// Askings with work refused at the outstanding submission bound.
-    pub refused_bound: u64,
-    /// Askings with work refused by the platform.
-    pub refused_permission: u64,
-}
-
-#[derive(Default)]
-pub(super) struct TickStage {
-    outstanding: Vec<Arc<AtomicBool>>,
-    stats: TickSubmissionStats,
-    pub(super) timing_slot: Option<usize>,
-}
-
-impl TickStage {
-    pub(super) fn retire_device(&mut self) {
-        self.outstanding.clear();
-        self.timing_slot = None;
-    }
-}
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Install the shell's submission permission. It survives device replacement.
@@ -45,7 +15,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// View-independent submission counts.
     pub const fn tick_submission_stats(&self) -> TickSubmissionStats {
-        self.ticks.stats
+        self.ticks.stats()
     }
 
     /// Ask for posted tick work before waiting for optional rendering.
@@ -78,18 +48,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if active.is_empty() {
             return Ok(());
         }
-        self.ticks
-            .outstanding
-            .retain(|done| !done.load(Ordering::Acquire));
-        if self.ticks.outstanding.len() >= Self::MAX_TICK_SUBMISSIONS {
-            self.ticks.stats.refused_bound += 1;
+        if !self.ticks.admit(Self::MAX_TICK_SUBMISSIONS) {
             return Ok(());
         }
         self.check_native_completion()?;
-        let scene = self
-            .prepared
-            .three_d()
-            .expect("tick passes belong to 3D scenes");
+        let scene = self.prepared.require_3d()?;
         let passes = &scene.effect_graph().tick_passes;
         let tick_duration = self.world.tick_duration();
         // Reserve alongside the next admitted view's queries without claiming its slot.
@@ -102,7 +65,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let contribution = self.contribution.as_deref_mut().expect("tick contribution");
         let mut recording = Some((
             contribution,
-            timing_slot.map(|index| &mut self.active.slots[index].timing.queries),
+            timing_slot.map(|index| self.active.slots[index].queries_mut()),
         ));
         let mut submitted = false;
         let mut error = None;
@@ -126,21 +89,16 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }
         };
         self.gate.with_entry(&mut record);
-        self.ticks.timing_slot = timing_slot;
+        self.ticks.bind_timing(timing_slot);
         if !submitted {
             self.discard_tick_timing_without_view();
             if let Some(error) = error {
                 return Err(error);
             }
-            self.ticks.stats.refused_permission += 1;
+            self.ticks.refuse_permission();
             return Ok(());
         }
-        let done = Arc::new(AtomicBool::new(false));
-        let completion = Arc::clone(&done);
-        self.queue
-            .on_submitted_work_done(move || completion.store(true, Ordering::Release));
-        self.ticks.outstanding.push(done);
-        self.ticks.stats.submitted += 1;
+        self.ticks.submitted(&self.queue);
         self.contribution
             .as_deref_mut()
             .expect("submitted tick contribution")
@@ -149,11 +107,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 
     pub(super) fn discard_tick_timing_without_view(&mut self) {
-        if let Some(index) = self.ticks.timing_slot.take()
+        if let Some(index) = self.ticks.take_timing()
             && let Some(slot) = self.active.slots.get_mut(index)
-            && matches!(slot.state, SlotState::Free)
+            && slot.is_free()
         {
-            let _ = slot.timing.queries.discard_unsubmitted(self.generation);
+            let _ = slot.queries_mut().discard_unsubmitted(self.generation);
         }
     }
 }

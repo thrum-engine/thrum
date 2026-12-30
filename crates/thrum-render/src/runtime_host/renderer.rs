@@ -45,6 +45,12 @@ impl PreparedRenderer {
         }
     }
 
+    /// Only a 3D scene has an exposure sample to copy with an EDR drawable.
+    pub(crate) fn exposure_sample(&self) -> Option<&wgpu::Buffer> {
+        self.three_d()
+            .map(PreparedSynthetic::pending_exposure_sample)
+    }
+
     pub(crate) fn has_monitors(&self) -> bool {
         self.three_d().is_some_and(PreparedSynthetic::has_monitors)
     }
