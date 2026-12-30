@@ -88,7 +88,7 @@ impl PreparedSynthetic {
             .is_some()
             .then_some("the driver does not say what the ray structures hold");
         accounts.push(lights.finish("lighting", traced));
-        if let Some(atmosphere) = &self.atmosphere {
+        if let Some(atmosphere) = &self.mounted.atmosphere {
             let mut air = MemoryTally::default();
             atmosphere.tally(&mut air);
             accounts.push(air.finish("sky and air", None));

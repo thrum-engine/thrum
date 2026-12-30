@@ -7,7 +7,29 @@ use super::{
 use std::mem::swap;
 
 impl ViewStorage {
-    /// Identity of the parked eye.
+    /// Reusing an eye requires its atmosphere and overlay to fit this frame.
+    pub(super) fn validate_lighting(
+        &self,
+        overlay: bool,
+        lighting: FrameLighting,
+    ) -> Result<(), RenderError> {
+        let fits = match lighting {
+            FrameLighting::Atmosphere(frame) => self
+                .atmosphere
+                .as_ref()
+                .is_some_and(|sky| sky.has_overlay() == overlay && sky.accepts(frame)),
+            FrameLighting::Diagnostic(_) | FrameLighting::Photometric(_) => {
+                self.atmosphere.is_none() && !overlay
+            }
+        };
+        if fits {
+            Ok(())
+        } else {
+            Err(RenderError::InvalidLighting)
+        }
+    }
+
+    /// Identity of this eye.
     pub fn id(&self) -> crate::history::RenderViewId {
         self.view_id
     }
@@ -21,12 +43,13 @@ impl PreparedSynthetic {
     ) -> bool {
         self.indirect_light_settled()
             && self
+                .mounted
                 .soft_sun
                 .as_ref()
                 .is_none_or(|sun| sun.settled(still_frames))
-            && (self.screen_occlusion.is_none()
+            && (self.mounted.screen_occlusion.is_none()
                 || still_frames >= super::SCREEN_OCCLUSION_SETTLE_FRAMES)
-            && (self.eye.is_none() || eye.settled())
+            && (self.mounted.eye.is_none() || eye.settled())
     }
 
     /// Allocate history, exposure, frustum and light bindings for a new eye.
@@ -38,7 +61,7 @@ impl PreparedSynthetic {
         id: crate::history::RenderViewId,
         scene: &SyntheticScene,
     ) -> Result<ViewStorage, RenderError> {
-        if id == self.view_id || scene.instances.len() != self.instance_count as usize {
+        if id == self.mounted.view_id || scene.instances.len() != self.instance_count as usize {
             return Err(RenderError::GraphPassMismatch);
         }
         let device = self.capabilities.device();
@@ -46,8 +69,8 @@ impl PreparedSynthetic {
         let exposure = f32::from_bits(self.exposure_bits);
         let mut record = scene.view.view_record(&scene.view, exposure);
         record.audience = u32::from(id.audience());
-        let view_uniform = self.view_uniform.for_camera(device, queue, &record);
-        let history = self.history.for_camera(
+        let view_uniform = self.mounted.view_uniform.for_camera(device, queue, &record);
+        let history = self.mounted.history.for_camera(
             device,
             queue,
             self.instance_upload.buffer(),
@@ -59,7 +82,7 @@ impl PreparedSynthetic {
             self.instance_count,
         );
         let exposure_samples = ExposureResolve::allocate_samples(device);
-        let atmosphere = if let Some(air) = &self.atmosphere {
+        let atmosphere = if let Some(air) = &self.mounted.atmosphere {
             preparation::camera_atmosphere(
                 &self.capabilities,
                 queue,
@@ -135,7 +158,7 @@ impl PreparedSynthetic {
         };
         Ok(ViewStorage {
             observer_sky,
-            world_owner: Arc::clone(&self.world_owner),
+            world_owner: Arc::clone(&self.mounted.world_owner),
             view_id: id,
             owner: Arc::new(()),
             view_uniform,
@@ -145,11 +168,13 @@ impl PreparedSynthetic {
             frame_revision: 0,
             atmosphere,
             visibility: self
+                .mounted
                 .visibility
                 .as_ref()
                 .map(|plan| plan.for_camera(device, queue)),
             history,
             eye: self
+                .mounted
                 .eye
                 .as_ref()
                 .map(|eye| eye.for_camera(device, &exposure_resolve)),
@@ -160,18 +185,22 @@ impl PreparedSynthetic {
             last_lamps: Vec::new(),
             lamps_jumped: [0.0; 4],
             screen_occlusion: self
+                .mounted
                 .screen_occlusion
                 .as_ref()
                 .map(screen_occlusion::ScreenOcclusion::for_camera),
             screen_reflection: self
+                .mounted
                 .screen_reflection
                 .as_ref()
                 .map(screen_reflection::ScreenReflection::for_camera),
             soft_sun: self
+                .mounted
                 .soft_sun
                 .as_ref()
                 .map(raytrace::soft::SoftSun::for_camera),
             ambient: self
+                .mounted
                 .ambient
                 .as_ref()
                 .map(raytrace::ambient::Ambient::for_camera),
@@ -183,33 +212,16 @@ impl PreparedSynthetic {
     /// # Errors
     /// A camera from a different world or generation is refused before mutation.
     pub fn exchange_view(&mut self, next: &mut ViewStorage) -> Result<(), RenderError> {
-        if !Arc::ptr_eq(&self.world_owner, &next.world_owner) {
+        if !Arc::ptr_eq(&self.mounted.world_owner, &next.world_owner) {
             return Err(RenderError::GraphPassMismatch);
         }
-        self.exchange_observer(next)?;
-        swap(&mut self.view_id, &mut next.view_id);
-        swap(&mut self.owner, &mut next.owner);
-        swap(&mut self.view_uniform, &mut next.view_uniform);
-        swap(&mut self.view_sample, &mut next.view_sample);
-        swap(&mut self.jitter_phase, &mut next.jitter_phase);
-        swap(&mut self.pending_view, &mut next.pending_view);
-        swap(&mut self.frame_revision, &mut next.frame_revision);
-        swap(&mut self.atmosphere, &mut next.atmosphere);
-        swap(&mut self.visibility, &mut next.visibility);
-        swap(&mut self.history, &mut next.history);
-        swap(&mut self.exposure, &mut next.exposure);
-        swap(&mut self.eye, &mut next.eye);
-        swap(&mut self.history_source, &mut next.history_source);
-        swap(&mut self.light, &mut next.light);
-        swap(&mut self.still_light_groups, &mut next.still_light_groups);
-        swap(&mut self.last_lamps, &mut next.last_lamps);
-        swap(&mut self.lamps_jumped, &mut next.lamps_jumped);
-        swap(&mut self.screen_occlusion, &mut next.screen_occlusion);
-        swap(&mut self.screen_reflection, &mut next.screen_reflection);
-        swap(&mut self.soft_sun, &mut next.soft_sun);
-        swap(&mut self.ambient, &mut next.ambient);
-
-        if let Some(visible) = &mut self.visibility {
+        self.prepare_observer(next)?;
+        swap(&mut self.mounted, next);
+        if let (Some(active), Some(sky)) = (&mut self.probe_volume, &mut self.mounted.observer_sky)
+        {
+            active.exchange_sky(sky);
+        }
+        if let Some(visible) = &mut self.mounted.visibility {
             visible.set_active(&self.queue, self.instance_upload.drawn_count());
             if let Some(route) = &self.bucket_route {
                 visible.set_member_counts(route.counts());
@@ -220,14 +232,14 @@ impl PreparedSynthetic {
 
     /// No in-world cameras still hold a turn on the sheet.
     pub(crate) fn retire_observer(&mut self) {
-        debug_assert!(self.observer_sky.is_none());
+        debug_assert!(self.mounted.observer_sky.is_none());
         self.shadow_pool.retire_observer();
     }
 
     /// Keep a single monitor history across sequential draws. Each camera
     /// brings its own sky. Exchanging a monitor must not touch the player's
     /// cluster selection, fill schedule or committed colour.
-    fn exchange_observer(&mut self, next: &mut ViewStorage) -> Result<(), RenderError> {
+    fn prepare_observer(&mut self, next: &ViewStorage) -> Result<(), RenderError> {
         if next.observer_sky.is_some() && self.shadow_pool.observer.is_none() {
             let sky = self
                 .scene_surface(&self.queue)
@@ -244,10 +256,10 @@ impl PreparedSynthetic {
         let Some(active) = &mut self.probe_volume else {
             return Ok(());
         };
-        if let Some(sky) = &mut self.observer_sky {
+        if let Some(sky) = &mut self.mounted.observer_sky {
             active.exchange_sky(sky);
         }
-        if self.observer_sky.is_some() != next.observer_sky.is_some() {
+        if self.mounted.observer_sky.is_some() != next.observer_sky.is_some() {
             let retained = self
                 .shadow_pool
                 .observer
@@ -256,10 +268,6 @@ impl PreparedSynthetic {
             // The governor controls the whole world, including pending steps.
             swap(&mut active.settings, &mut retained.settings);
             swap(active, retained);
-        }
-        swap(&mut self.observer_sky, &mut next.observer_sky);
-        if let Some(sky) = &mut self.observer_sky {
-            active.exchange_sky(sky);
         }
         Ok(())
     }

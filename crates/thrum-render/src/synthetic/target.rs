@@ -252,10 +252,10 @@ impl OffscreenTarget {
 impl PreparedSynthetic {
     pub(crate) fn target_inputs(&self) -> SyntheticTargetInputs {
         SyntheticTargetInputs {
-            view_id: self.view_id,
+            view_id: self.mounted.view_id,
             capabilities: self.capabilities.clone(),
             key: self.key,
-            owner: Arc::clone(&self.owner),
+            owner: Arc::clone(&self.mounted.owner),
             native: self.native.clone(),
             temporal_inputs: self.temporal_inputs,
             temporal: self.temporal.clone(),
@@ -279,20 +279,27 @@ impl PreparedSynthetic {
             uses_shadow_rays: self.uses_shadow_rays(),
             lamp_maps: self.shadow_selection.lamps,
             screen_occlusion: self
+                .mounted
                 .screen_occlusion
                 .as_ref()
                 .map(|screen| screen.pipelines.clone()),
             bloom: self.bloom.clone(),
-            eye: self.eye.clone(),
+            eye: self.mounted.eye.clone(),
             screen_reflection: self
+                .mounted
                 .screen_reflection
                 .as_ref()
                 .map(|screen| screen.pipelines.clone()),
             ambient: self
+                .mounted
                 .ambient
                 .as_ref()
                 .map(|ambient| ambient.pipelines().clone()),
-            soft_sun: self.soft_sun.as_ref().map(|soft| soft.pipelines().clone()),
+            soft_sun: self
+                .mounted
+                .soft_sun
+                .as_ref()
+                .map(|soft| soft.pipelines().clone()),
             bucket_route: self.bucket_route.as_ref().map(BucketRoute::target_members),
             surfaces: self
                 .surfaces
@@ -306,19 +313,19 @@ impl PreparedSynthetic {
             display: self.display.clone(),
             interface_inputs: self.interface_inputs.clone(),
             view_layout: (*self.view_layout).clone(),
-            view_buffer: self.view_uniform.buffer().clone(),
-            view_sample: self.view_sample,
-            pending_view: self.pending_view,
-            frame_revision: self.frame_revision,
+            view_buffer: self.mounted.view_uniform.buffer().clone(),
+            view_sample: self.mounted.view_sample,
+            pending_view: self.mounted.pending_view,
+            frame_revision: self.mounted.frame_revision,
             directional_buffer: self.directional_buffer.clone(),
             environment_light: self.environment_light.clone(),
             cluster_bounds_bytes: self
                 .cluster_compute
                 .as_ref()
                 .map(|compute| compute.bounds.size()),
-            exposure_samples: self.exposure.samples.clone(),
+            exposure_samples: self.mounted.exposure.samples.clone(),
             instance_buffer: self.instance_upload.buffer().clone(),
-            history_serials: self.history.serial_buffer().clone(),
+            history_serials: self.mounted.history.serial_buffer().clone(),
             material_bytes: self.material_bytes,
             instance_bytes: self.instance_bytes,
             instance_count: self.instance_count,
@@ -336,10 +343,10 @@ impl PreparedSynthetic {
                 .as_ref()
                 .map_or(0, super::ShadowPrepared::near_views),
             air_shadow: self.air_shadow.clone(),
-            atmosphere: self.atmosphere.clone(),
+            atmosphere: self.mounted.atmosphere.clone(),
             contribution_passes: self.contribution_passes,
             effect_graph: self.effect_graph.clone(),
-            visibility: self.visibility.clone(),
+            visibility: self.mounted.visibility.clone(),
             stars: self.stars.clone(),
             secondary: self.secondary.slots().to_vec(),
         }
@@ -362,12 +369,12 @@ impl PreparedSynthetic {
 
 impl PreparedSynthetic {
     pub(super) fn check_owner(&self, target: &OffscreenTarget) -> Result<(), RenderError> {
-        target.check_scene(&self.owner, self.key.device_generation)
+        target.check_scene(&self.mounted.owner, self.key.device_generation)
     }
 
     pub(super) fn check_target(&self, target: &OffscreenTarget) -> Result<(), RenderError> {
         self.check_owner(target)?;
-        if target.frame_revision != self.frame_revision {
+        if target.frame_revision != self.mounted.frame_revision {
             return Err(RenderError::StaleTarget);
         }
         Ok(())

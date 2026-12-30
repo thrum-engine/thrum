@@ -25,7 +25,7 @@ impl PreparedSynthetic {
         if !route.has_shaded() {
             return Vec::new();
         }
-        let alpha = self.history.presentation_alpha();
+        let alpha = self.mounted.history.presentation_alpha();
         let rows = self.instance_upload.drawn_rows();
         rows.filter(|(_, row)| route.part_of(row) != Part::Plain)
             .filter_map(|(slot, row)| {

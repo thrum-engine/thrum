@@ -508,7 +508,7 @@ fn encode_sample(
         device,
         queue,
         encoder,
-        &prepared.exposure.samples[prepared.history.write_side()],
+        &prepared.mounted.exposure.samples[prepared.mounted.history.write_side()],
     )
 }
 
@@ -546,7 +546,7 @@ fn gpu_meter_follows_cached_light_policy_submission_cancellation_and_capture() {
             .unwrap();
         let initial = encode_sample(&device, &queue, &prepared, &target);
         prepared.commit_frame();
-        let retained_side = 1 - prepared.history.write_side();
+        let retained_side = 1 - prepared.mounted.history.write_side();
         let retained_serial = initial.serial;
         assert_eq!(initial.tone_map, SdrToneMap::Reinhard as u32);
         // Prepared revision 2 is cancelled; revision 3 repeats revision 1's view
@@ -579,13 +579,13 @@ fn gpu_meter_follows_cached_light_policy_submission_cancellation_and_capture() {
             )
             .unwrap();
         assert_eq!(target.frame_revision & 1, 1);
-        assert_ne!(prepared.history.write_side(), retained_side);
+        assert_ne!(prepared.mounted.history.write_side(), retained_side);
         let second = encode_sample(&device, &queue, &prepared, &target);
         let retained = read_sample(
             &device,
             &queue,
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
-            &prepared.exposure.samples[retained_side],
+            &prepared.mounted.exposure.samples[retained_side],
         );
         assert_eq!(retained.serial, retained_serial);
         assert_eq!(
@@ -613,7 +613,7 @@ fn gpu_meter_follows_cached_light_policy_submission_cancellation_and_capture() {
         assert!((second.values[3] / initial.values[3] - 1.0).abs() < 1e-5);
         assert!((initial.values[1] / second.values[1] - 2.0).abs() < 1e-4);
         // Capture submits an image but intentionally doesn't commit view history.
-        assert_eq!(prepared.history.write_side(), 1 - retained_side);
+        assert_eq!(prepared.mounted.history.write_side(), 1 - retained_side);
         let mut pixels = target.readback(&device);
         let mut capture_encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -624,13 +624,13 @@ fn gpu_meter_follows_cached_light_policy_submission_cancellation_and_capture() {
             &device,
             &queue,
             capture_encoder,
-            &prepared.exposure.samples[prepared.history.write_side()],
+            &prepared.mounted.exposure.samples[prepared.mounted.history.write_side()],
         );
         assert_eq!(pixels.try_collect(41).unwrap().unwrap().len(), 16 * 16 * 4);
         assert_eq!(captured.serial, second.serial);
         assert_eq!(captured.tone_map, second.tone_map);
         prepared.commit_frame();
-        assert_eq!(prepared.history.write_side(), retained_side);
+        assert_eq!(prepared.mounted.history.write_side(), retained_side);
         let stronger = AtmosphereFrame::new([0.0, 1.0, 0.0], 254.0, [1.0; 3], 2.0, 1).unwrap();
         prepared
             .update_frame(

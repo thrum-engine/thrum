@@ -137,14 +137,14 @@ fn metal_static_jitter_is_zero_at_every_texel_and_motion_control_is_nonzero() {
         frame(&device, &queue, &mut prepared, &mut target, &scene, light);
         let spatial_colour = submitted_colour(&device, &queue, &target);
         for _ in 0..35 {
-            let phase = prepared.jitter_phase;
+            let phase = prepared.mounted.jitter_phase;
             let values = frame(&device, &queue, &mut prepared, &mut target, &scene, light);
-            let submitted = prepared.view_sample;
+            let submitted = prepared.mounted.view_sample;
             let record = submitted.pack_view(&submitted, 1.0);
             assert_eq!(&record[228..232], &phase.to_le_bytes());
             assert_ne!(&record[152..160], &[0; 8]);
             assert_eq!(&record[..64], &record[160..224]);
-            assert_eq!(prepared.jitter_phase, (phase + 1) % 32);
+            assert_eq!(prepared.mounted.jitter_phase, (phase + 1) % 32);
             assert!(
                 values
                     .iter()
@@ -160,11 +160,11 @@ fn metal_static_jitter_is_zero_at_every_texel_and_motion_control_is_nonzero() {
             .expect("replacement preparation");
         replacement.inherit_submitted_view(&prepared);
         assert_eq!(
-            replacement.view_sample, prepared.view_sample,
+            replacement.mounted.view_sample, prepared.mounted.view_sample,
             "an unsubmitted preparation must not replace the submitted predecessor"
         );
         assert_eq!(
-            replacement.jitter_phase, prepared.jitter_phase,
+            replacement.mounted.jitter_phase, prepared.mounted.jitter_phase,
             "resource replacement preserves the continuous view sequence"
         );
         scene.instances[0].current[3][0] += 0.1;
@@ -428,7 +428,7 @@ fn metal_sky_pan_and_solar_sidereal_phase_match_independent_projection() {
         }
         // An encoded but unsubmitted camera must never become the predecessor.
         let submitted_view = scene.view;
-        let submitted_phase = prepared.jitter_phase;
+        let submitted_phase = prepared.mounted.jitter_phase;
         scene.view = camera(-0.4, 0.0);
         prepared
             .update_frame(&queue, &mut target, &scene, night, 1.0)
@@ -439,7 +439,7 @@ fn metal_sky_pan_and_solar_sidereal_phase_match_independent_projection() {
             .encode(&mut abandoned, 41, &target, None)
             .expect("unsubmitted encoding");
         drop(abandoned);
-        assert_eq!(prepared.jitter_phase, submitted_phase);
+        assert_eq!(prepared.mounted.jitter_phase, submitted_phase);
         scene.view = submitted_view;
         let after_abandon = frame(&device, &queue, &mut prepared, &mut target, &scene, night);
         let unexpected: Vec<_> = after_abandon

@@ -54,7 +54,7 @@ impl PreparedSynthetic {
             target
                 .ambient
                 .as_ref()?
-                .samples(1 - self.history.write_side()),
+                .samples(1 - self.mounted.history.write_side()),
         )
     }
 
@@ -93,7 +93,7 @@ impl PreparedSynthetic {
     #[must_use]
     #[cfg(feature = "creation-counters")]
     pub fn sun_penumbra_side_for_probe(&self) -> usize {
-        1 - self.history.write_side()
+        1 - self.mounted.history.write_side()
     }
 }
 
@@ -104,6 +104,7 @@ impl SceneContext<'_> {
 
         let ambient = self
             .prepared
+            .mounted
             .ambient
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
@@ -169,6 +170,7 @@ impl SceneContext<'_> {
     ) -> Result<(), RenderError> {
         let (ambient, target) = self
             .prepared
+            .mounted
             .ambient
             .as_ref()
             .zip(self.target.ambient.as_ref())
@@ -182,7 +184,7 @@ impl SceneContext<'_> {
         ambient.encode(
             target,
             stage,
-            1 - self.prepared.history.write_side(),
+            1 - self.prepared.mounted.history.write_side(),
             self.target.drawn,
             structure.as_ref(),
             self.recording(compiled),
@@ -196,6 +198,7 @@ impl SceneContext<'_> {
     ) -> Result<(), RenderError> {
         let (soft, target) = self
             .prepared
+            .mounted
             .soft_sun
             .as_ref()
             .zip(self.target.soft_sun.as_ref())
@@ -203,6 +206,7 @@ impl SceneContext<'_> {
         let ambient = (stage == soft::Stage::Trace)
             .then(|| {
                 self.prepared
+                    .mounted
                     .ambient
                     .as_ref()
                     .zip(self.target.ambient.as_ref())
@@ -219,7 +223,7 @@ impl SceneContext<'_> {
         let structure = (stage == soft::Stage::Trace)
             .then(|| self.prepared.soft_structure_group())
             .transpose()?;
-        let read = 1 - self.prepared.history.write_side();
+        let read = 1 - self.prepared.mounted.history.write_side();
         soft.encode(
             target,
             stage,

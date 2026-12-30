@@ -55,6 +55,7 @@ impl SceneContext<'_> {
     ) -> Result<(), RenderError> {
         let (occlusion, target) = self
             .prepared
+            .mounted
             .screen_occlusion
             .as_ref()
             .zip(self.target.screen_occlusion.as_ref())
@@ -62,7 +63,7 @@ impl SceneContext<'_> {
         occlusion.encode(
             target,
             stage,
-            1 - self.prepared.history.write_side(),
+            1 - self.prepared.mounted.history.write_side(),
             self.exposure_side,
             self.target.drawn,
             self.recording(compiled),
@@ -75,6 +76,7 @@ impl SceneContext<'_> {
     ) -> Result<(), RenderError> {
         let (reflections, target) = self
             .prepared
+            .mounted
             .screen_reflection
             .as_ref()
             .zip(self.target.screen_reflection.as_ref())

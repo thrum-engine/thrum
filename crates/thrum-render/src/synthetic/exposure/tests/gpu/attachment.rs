@@ -100,11 +100,11 @@ impl Probe {
             pass.dispatch_workgroups(1, 1, 1);
         }
         let hdr = Readback::buffer(device, &mut encoder, &self.result, ..16);
-        let side = prepared.history.write_side();
+        let side = prepared.mounted.history.write_side();
         let sample = Readback::buffer(
             device,
             &mut encoder,
-            &prepared.exposure.samples[side],
+            &prepared.mounted.exposure.samples[side],
             ..SAMPLE_BYTES,
         );
         let submission = queue.submit([encoder.finish()]);
@@ -215,7 +215,7 @@ fn dim_lambert_equivalent_survives_hdr_display_and_exposure_side_reuse() {
             prepared
                 .update_frame(&queue, &mut target, &scene, light, 1.0)
                 .unwrap();
-            let side = prepared.history.write_side();
+            let side = prepared.mounted.history.write_side();
             let mut abandoned =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             prepared
@@ -224,13 +224,13 @@ fn dim_lambert_equivalent_survives_hdr_display_and_exposure_side_reuse() {
             drop(abandoned);
             let (sample, hdr, display) = probe.capture(&device, &queue, &prepared, &target);
             assert_eq!(
-                prepared.history.write_side(),
+                prepared.mounted.history.write_side(),
                 side,
                 "capture does not commit history"
             );
             let (submitted, stored, displayed) = probe.capture(&device, &queue, &prepared, &target);
             prepared.commit_frame();
-            assert_ne!(prepared.history.write_side(), side);
+            assert_ne!(prepared.mounted.history.write_side(), side);
             assert_eq!(submitted.serial, sample.serial);
             assert_eq!(
                 submitted.values.map(f32::to_bits),
@@ -324,7 +324,7 @@ fn falling_twilight_radiance_does_not_brighten_the_metered_sky() {
                 .unwrap();
             assert_eq!(prepared.active_instance_count(), 0);
             prepared
-                .atmosphere
+                .mounted.atmosphere
                 .as_mut()
                 .unwrap()
                 .omit_geometry_products_for_sky_test();

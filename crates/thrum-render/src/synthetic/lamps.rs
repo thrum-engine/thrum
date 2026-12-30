@@ -21,7 +21,7 @@ impl SceneContext<'_> {
         let scene = prepared
             .mesh_arena
             .buffers()
-            .map(|buffers| (prepared.history.read_group(), &buffers.indices));
+            .map(|buffers| (prepared.mounted.history.read_group(), &buffers.indices));
         let recording = PassRecording::new(
             pass,
             self.encoder,

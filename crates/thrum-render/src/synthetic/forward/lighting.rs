@@ -17,7 +17,7 @@ impl PreparedSynthetic {
     fn light_key<'a>(&'a self, tlas: Option<&'a wgpu::Tlas>) -> LightKey<'a> {
         LightKey {
             tlas,
-            exposure: &self.exposure.samples[0],
+            exposure: &self.mounted.exposure.samples[0],
             volume: self.probe_volume.as_ref().map(|probes| probes.record()),
         }
     }
@@ -62,7 +62,7 @@ impl PreparedSynthetic {
             local: &self.local_light_buffer,
             heads: &self.cluster_head_buffer,
             indices: &self.cluster_index_buffer,
-            atmosphere: self.atmosphere.as_ref(),
+            atmosphere: self.mounted.atmosphere.as_ref(),
             cloud: self.cloud.as_ref(),
             weather: self.forward_weather,
             wetness: self.wetness.as_ref(),
@@ -74,7 +74,7 @@ impl PreparedSynthetic {
         .bind(
             self.capabilities.device(),
             &self.surface.light_layout,
-            &self.exposure.samples,
+            &self.mounted.exposure.samples,
             structure,
             self.lamp_shadows.as_ref(),
             soft,
@@ -120,7 +120,7 @@ impl PreparedSynthetic {
                 return self.screen_group(screen, Some(tlas), soft, reflections, exposure);
             }
             let key = self.light_key(Some(tlas));
-            let history = 1 - self.history.write_side();
+            let history = 1 - self.mounted.history.write_side();
             if let Some(ambient) = &target.ambient {
                 return ambient
                     .lights()
@@ -160,7 +160,7 @@ impl PreparedSynthetic {
     ) -> Result<wgpu::BindGroup, RenderError> {
         screen.lights().for_history(
             self.light_key(tlas),
-            1 - self.history.write_side(),
+            1 - self.mounted.history.write_side(),
             exposure,
             |side| {
                 Ok(self.create_ambient_light_groups(
@@ -192,7 +192,7 @@ impl PreparedSynthetic {
         tlas: Option<&wgpu::Tlas>,
         side: usize,
     ) -> Result<wgpu::BindGroup, RenderError> {
-        self.still_light_groups.group(
+        self.mounted.still_light_groups.group(
             self.light_key(tlas),
             || match tlas {
                 None => Ok(self.create_ambient_light_groups(None, None, None, None, None)),

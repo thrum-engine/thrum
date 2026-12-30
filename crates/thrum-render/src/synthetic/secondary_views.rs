@@ -76,7 +76,7 @@ impl PreparedSynthetic {
             return Err(SecondaryViewError::RecordLimit);
         }
         let geometry = match self.bucket_route.as_ref() {
-            Some(route) if self.visibility.is_some() && maps => {
+            Some(route) if self.mounted.visibility.is_some() && maps => {
                 Some(secondary::sun::CasterGeometry {
                     route,
                     meshes: self
@@ -84,7 +84,7 @@ impl PreparedSynthetic {
                         .visibility_records()
                         .map_err(|_| SecondaryViewError::RecordLimit)?,
                     instances: self.instance_upload.buffer(),
-                    serials: self.history.serial_buffer(),
+                    serials: self.mounted.history.serial_buffer(),
                 })
             }
             _ => None,
@@ -115,12 +115,12 @@ impl PreparedSynthetic {
     fn secondary_raster<'a>(&'a self, queue: &'a wgpu::Queue) -> secondary::RasterInputs<'a> {
         let device = self.capabilities.device();
         let variant = crate::shaders::SceneVariant {
-            lighting: self.atmosphere.as_ref().map_or(
+            lighting: self.mounted.atmosphere.as_ref().map_or(
                 crate::atmosphere::overlay::Lighting::Clear,
                 crate::atmosphere::AtmospherePrepared::overlay_lighting,
             ),
             atmosphere: crate::shaders::AtmosphereVariant::new(
-                self.atmosphere.is_some(),
+                self.mounted.atmosphere.is_some(),
                 self.air_shadow.is_some(),
             ),
             cloud: self.forward_weather.cloud,
@@ -155,7 +155,7 @@ impl PreparedSynthetic {
         secondary::RasterInputs {
             device,
             queue,
-            camera: self.view_sample.camera_position(),
+            camera: self.mounted.view_sample.camera_position(),
             key: self.key,
             variant,
             light_layout: &self.map_light_layout,
@@ -165,10 +165,10 @@ impl PreparedSynthetic {
                 .map(super::surfaces::Prepared::lighting),
             material_layout: &self.scene_material_layout,
             instance_layout: self.pipeline.get_bind_group_layout(3),
-            visibility: self.visibility.as_ref(),
+            visibility: self.mounted.visibility.as_ref(),
             route: self.bucket_route.as_ref(),
             instances: self.instance_upload.buffer(),
-            serials: self.history.serial_buffer(),
+            serials: self.mounted.history.serial_buffer(),
             air_shadow: self.air_shadow.is_some(),
         }
     }
@@ -185,6 +185,7 @@ impl PreparedSynthetic {
         let device = raster.device;
         let queue = raster.queue;
         let aerial = self
+            .mounted
             .atmosphere
             .as_ref()
             .map(|world| world.secondary_aerial(device, queue));
@@ -192,7 +193,7 @@ impl PreparedSynthetic {
             device,
             queue,
             sources,
-            &self.view_sample,
+            &self.mounted.view_sample,
             self.capabilities.limits().max_storage_buffer_binding_size,
             |heads, indices| {
                 crate::synthetic::forward::LightBindings {
@@ -201,7 +202,7 @@ impl PreparedSynthetic {
                     local: &self.local_light_buffer,
                     heads,
                     indices,
-                    atmosphere: self.atmosphere.as_ref(),
+                    atmosphere: self.mounted.atmosphere.as_ref(),
                     cloud: self.cloud.as_ref(),
                     weather: self.forward_weather,
                     wetness: self.wetness.as_ref(),
@@ -215,7 +216,7 @@ impl PreparedSynthetic {
                 .bind(
                     device,
                     &self.map_light_layout,
-                    &self.exposure.samples,
+                    &self.mounted.exposure.samples,
                     None,
                     None,
                     None,
@@ -238,7 +239,10 @@ impl PreparedSynthetic {
 impl PreparedSynthetic {
     fn secondary_camera(&self, request: &SecondaryViewRequest) -> SyntheticView {
         SecondaryPrepared::camera(
-            self.pending_view.as_ref().unwrap_or(&self.view_sample),
+            self.mounted
+                .pending_view
+                .as_ref()
+                .unwrap_or(&self.mounted.view_sample),
             request,
         )
     }
@@ -256,9 +260,11 @@ impl PreparedSynthetic {
             |index, request| {
                 let camera = self.secondary_camera(request);
                 let eye = if request.mirror {
-                    self.view_id.monitor(crate::pass_key::pass_index(index))
+                    self.mounted
+                        .view_id
+                        .monitor(crate::pass_key::pass_index(index))
                 } else {
-                    self.view_id
+                    self.mounted.view_id
                 };
                 let record = self.secondary.slots()[index].upload(
                     request,
@@ -311,6 +317,7 @@ impl SceneContext<'_> {
             }
             Stage::Visibility => slot.visibility(
                 prepared
+                    .mounted
                     .visibility
                     .as_ref()
                     .ok_or(RenderError::GraphPassMismatch)?,
@@ -329,6 +336,7 @@ impl SceneContext<'_> {
             ),
             Stage::Aerial => {
                 let world = prepared
+                    .mounted
                     .atmosphere
                     .as_ref()
                     .ok_or(RenderError::GraphPassMismatch)?;
@@ -463,7 +471,7 @@ impl SceneContext<'_> {
         };
         sun.encode_layer(
             self.encoder,
-            prepared.history.read_group(),
+            prepared.mounted.history.read_group(),
             &draw,
             shadow::LayerPass {
                 compiled: pass,
@@ -558,7 +566,7 @@ impl SceneContext<'_> {
             owners.as_ref(),
         )?;
         pass.set_bind_group(2, &prepared.materials, &[]);
-        pass.set_bind_group(3, prepared.history.read_group(), &[]);
+        pass.set_bind_group(3, prepared.mounted.history.read_group(), &[]);
         if let Some(route) = &prepared.bucket_route {
             route.draw_secondary(
                 &mut pass,

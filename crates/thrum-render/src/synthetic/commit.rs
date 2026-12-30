@@ -15,37 +15,43 @@ impl PreparedSynthetic {
         output: [u32; 2],
         light_data: &DirectionalLight,
     ) {
-        let history_valid = self.history.candidate_identity(view.history_reset())[1] != 0;
+        let history_valid = self
+            .mounted
+            .history
+            .candidate_identity(view.history_reset())[1]
+            != 0;
         if let Some(taau) = &target.taau {
             taau.update(
                 queue,
-                [view, &self.view_sample],
+                [view, &self.mounted.view_sample],
                 history_valid,
-                self.lamps_jumped,
+                self.mounted.lamps_jumped,
                 drawn,
                 output,
             );
         }
-        if let Some((soft, target)) = self.soft_sun.as_mut().zip(target.soft_sun.as_ref()) {
+        if let Some((soft, target)) = self.mounted.soft_sun.as_mut().zip(target.soft_sun.as_ref()) {
             soft.update(
                 queue,
                 target,
-                (view, &self.view_sample),
+                (view, &self.mounted.view_sample),
                 drawn,
                 history_valid,
                 packed_light_direction(light_data),
             );
         }
-        if let Some((ambient, target)) = self.ambient.as_mut().zip(target.ambient.as_ref()) {
+        if let Some((ambient, target)) = self.mounted.ambient.as_mut().zip(target.ambient.as_ref())
+        {
             ambient.update(
                 queue,
                 target,
-                (view, &self.view_sample),
+                (view, &self.mounted.view_sample),
                 drawn,
                 history_valid,
             );
         }
         if let Some((screen, target)) = self
+            .mounted
             .screen_occlusion
             .as_mut()
             .zip(target.screen_occlusion.as_ref())
@@ -53,12 +59,13 @@ impl PreparedSynthetic {
             screen.update(
                 queue,
                 target,
-                (view, &self.view_sample),
+                (view, &self.mounted.view_sample),
                 drawn,
                 history_valid,
             );
         }
         if let Some((reflections, target)) = self
+            .mounted
             .screen_reflection
             .as_mut()
             .zip(target.screen_reflection.as_ref())
@@ -66,18 +73,19 @@ impl PreparedSynthetic {
             reflections.update(
                 queue,
                 target,
-                (view, &self.view_sample),
+                (view, &self.mounted.view_sample),
                 drawn,
                 history_valid,
             );
         }
         if let Some(probes) = self.probe_volume.as_mut() {
             let camera = Vec3::from(view.camera_position());
-            let seat = self.view_id.audience().trailing_zeros() as usize;
+            let seat = self.mounted.view_id.audience().trailing_zeros() as usize;
             let sky = (
                 Vec3::from_slice(&light_data.direction_to_light[..3]),
                 Vec3::from_slice(&light_data.irradiance[..3]),
-                self.atmosphere
+                self.mounted
+                    .atmosphere
                     .as_ref()
                     .map_or([0.0; 2], AtmospherePrepared::overlay_state)
                     .into(),
@@ -109,8 +117,8 @@ impl PreparedSynthetic {
             } else {
                 // A monitor's picture can be continuous even though another
                 // camera used the shared monitor atlas in the meantime.
-                let changed =
-                    self.observer_sky.is_some() && !self.shadow_pool.observed(&self.owner);
+                let changed = self.mounted.observer_sky.is_some()
+                    && !self.shadow_pool.observed(&self.mounted.owner);
                 probes.update(queue, camera, view.camera_cut() || changed, sky);
             }
         }
@@ -118,7 +126,7 @@ impl PreparedSynthetic {
 
     /// Advance retained camera, transform and exposure sides after successful submission.
     pub fn commit_frame(&mut self) {
-        if let Some(atmosphere) = self.atmosphere.as_mut() {
+        if let Some(atmosphere) = self.mounted.atmosphere.as_mut() {
             atmosphere.commit();
         }
         if let Some(shadow) = &self.shadow {
@@ -130,29 +138,29 @@ impl PreparedSynthetic {
         if let Some(lamps) = &mut self.lamp_shadows {
             lamps.submitted();
         }
-        if let Some(view) = self.pending_view.take() {
-            if self.view_id == crate::history::RenderViewId::PRIMARY {
+        if let Some(view) = self.mounted.pending_view.take() {
+            if self.mounted.view_id == crate::history::RenderViewId::PRIMARY {
                 self.shadow_pool.submitted();
             }
-            self.view_sample = view;
-            self.jitter_phase = (self.phase_of(&view) + 1) % super::view::JITTER_FRAMES;
-            self.history.submitted();
-            if let Some(soft) = self.soft_sun.as_mut() {
+            self.mounted.view_sample = view;
+            self.mounted.jitter_phase = (self.phase_of(&view) + 1) % super::view::JITTER_FRAMES;
+            self.mounted.history.submitted();
+            if let Some(soft) = self.mounted.soft_sun.as_mut() {
                 soft.submitted();
             }
-            if let Some(ambient) = &mut self.ambient {
+            if let Some(ambient) = &mut self.mounted.ambient {
                 ambient.submitted();
             }
-            if let Some(screen) = &mut self.screen_occlusion {
+            if let Some(screen) = &mut self.mounted.screen_occlusion {
                 screen.submitted();
             }
-            if let Some(reflections) = &mut self.screen_reflection {
+            if let Some(reflections) = &mut self.mounted.screen_reflection {
                 reflections.submitted();
             }
             if let Some(probes) = &mut self.probe_volume {
                 probes.submitted();
-                if self.observer_sky.is_some() {
-                    self.shadow_pool.submit_observer(&self.owner);
+                if self.mounted.observer_sky.is_some() {
+                    self.shadow_pool.submit_observer(&self.mounted.owner);
                 }
             }
         }
@@ -162,7 +170,8 @@ impl PreparedSynthetic {
     /// it. `cut` says that they may hold another place's.
     pub(crate) fn hold_probes(&mut self, cut: bool) {
         if let Some(probes) = &mut self.probe_volume {
-            let changed = self.observer_sky.is_some() && !self.shadow_pool.observed(&self.owner);
+            let changed = self.mounted.observer_sky.is_some()
+                && !self.shadow_pool.observed(&self.mounted.owner);
             probes.hold(cut || changed);
         }
     }
@@ -187,20 +196,21 @@ impl PreparedSynthetic {
     /// timeline changes. A later submitted view establishes fresh history.
     pub fn synchronize_history(&mut self, queue: &wgpu::Queue, epoch: u128, timeline: u64) {
         let source = (epoch, timeline);
-        if self.history_source != Some(source) {
-            self.history.reset(queue);
+        if self.mounted.history_source != Some(source) {
+            self.mounted.history.reset(queue);
             self.forget_sun_maps();
             // A new monitor cannot discard another camera's accepted
             // schedule before it submits its own first picture.
-            if (self.observer_sky.is_none() || self.shadow_pool.observed(&self.owner))
+            if (self.mounted.observer_sky.is_none()
+                || self.shadow_pool.observed(&self.mounted.owner))
                 && self
                     .shadow_pool
-                    .is_driver(self.view_id.audience().trailing_zeros() as usize)
+                    .is_driver(self.mounted.view_id.audience().trailing_zeros() as usize)
                 && let Some(probes) = &mut self.probe_volume
             {
                 probes.invalidate();
             }
-            self.history_source = Some(source);
+            self.mounted.history_source = Some(source);
         }
     }
 }

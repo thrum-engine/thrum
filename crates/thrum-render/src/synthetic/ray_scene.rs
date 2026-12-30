@@ -35,7 +35,11 @@ impl PreparedSynthetic {
             .as_ref()
             .zip(self.hit_radiance.as_ref())
             .ok_or(RenderError::GraphPassMismatch)?;
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         tree.record(
             self.capabilities.device(),
             &self.queue,
@@ -51,7 +55,11 @@ impl PreparedSynthetic {
         encoder: &mut wgpu::CommandEncoder,
         contribution: Option<&dyn FeatureEntry>,
     ) -> Result<(), RenderError> {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         self.structure()?.record(
             encoder,
             self.capabilities.device(),
@@ -59,16 +67,18 @@ impl PreparedSynthetic {
             &self.ray_rows(MeshId::cube_for(view.projection())),
             self.row_updates.as_ref(),
             &Presentation {
-                alpha: self.history.presentation_alpha(),
-                key: self.history.key(),
+                alpha: self.mounted.history.presentation_alpha(),
+                key: self.mounted.history.key(),
                 caster_boxes: self.caster_boxes.as_deref(),
             },
             &Readers {
                 sun: self
+                    .mounted
                     .soft_sun
                     .as_ref()
                     .map(super::raytrace::soft::SoftSun::pipelines),
                 ambient: self
+                    .mounted
                     .ambient
                     .as_ref()
                     .map(super::raytrace::ambient::Ambient::pipelines),
@@ -99,6 +109,7 @@ impl PreparedSynthetic {
 
     pub(super) fn soft_structure_group(&self) -> Result<wgpu::BindGroup, RenderError> {
         let sun = self
+            .mounted
             .soft_sun
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;

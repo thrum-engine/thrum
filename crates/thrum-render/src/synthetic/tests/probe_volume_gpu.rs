@@ -1418,7 +1418,7 @@ fn distant_monitors_never_repopulate_the_players_light_gpu() {
             with_default(&trace.dispatch(), || world.exchange_view(&mut eye)).unwrap();
             let probes = world.probe_volume.as_ref().unwrap();
             assert_ne!(probes.record(), &player_record, "the monitor writes the player's atlas");
-            assert!(probes.sees(&world.exposure.samples[0]));
+            assert!(probes.sees(&world.mounted.exposure.samples[0]));
             if let Some(record) = &observer_record {
                 assert_eq!(record, probes.record(), "each slot allocated a separate atlas");
             }
@@ -1472,7 +1472,7 @@ fn distant_monitors_never_repopulate_the_players_light_gpu() {
             draw.scene.view = room;
             let player = draw.prepared.probe_volume.as_ref().unwrap();
             assert_eq!(player.record(), &player_record);
-            assert!(player.sees(&draw.prepared.exposure.samples[0]));
+            assert!(player.sees(&draw.prepared.mounted.exposure.samples[0]));
             assert!(player.held());
             let actual = draw.frame(true);
             assert!(!filling(&draw), "a monitor restarted the player's fill");

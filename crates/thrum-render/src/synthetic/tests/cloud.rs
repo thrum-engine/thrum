@@ -155,13 +155,13 @@ fn samples(
         if shade {
             pass.set_bind_group(0, &target.view_bind_group, &[0]);
             pass.set_bind_group(2, &prepared.materials, &[]);
-            pass.set_bind_group(3, prepared.history.read_group(), &[]);
+            pass.set_bind_group(3, prepared.mounted.history.read_group(), &[]);
         } else {
             pass.set_bind_group(0, &group, &[]);
         }
         pass.set_bind_group(
             1,
-            &prepared.light[prepared.contribution_frame(target.extent()).exposure_side],
+            &prepared.mounted.light[prepared.contribution_frame(target.extent()).exposure_side],
             &[],
         );
         pass.draw(0..3, 0..1);

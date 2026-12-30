@@ -631,7 +631,7 @@ fn unconverted_patch(view: &SyntheticView, contact: Vec3, previous: f32, current
     reason = "fixture projects within the drawn rectangle"
 )]
 fn scene_linear_value(draw: &Draw<'_>, bytes: &[u8], point: Vec3) -> u16 {
-    let view = &draw.prepared.view_sample;
+    let view = &draw.prepared.mounted.view_sample;
     let [width, height] = view.render_scale().extent([EXTENT; 2]);
     let pixel = fraction(view, point) * Vec2::new(width as f32, height as f32)
         + Vec2::from_array(view.raster_jitter_pixels());

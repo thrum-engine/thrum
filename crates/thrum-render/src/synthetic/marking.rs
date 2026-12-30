@@ -22,11 +22,18 @@ impl PreparedSynthetic {
 
     /// The frame's view with its shaking taken out, in each of the places that a frame reads its own from.
     fn steady_view(&self, device: &wgpu::Device) -> wgpu::Buffer {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-        let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
-        record.audience = u32::from(self.view_id.audience());
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
+        let mut record = view.view_record(
+            &self.mounted.view_sample,
+            f32::from_bits(self.exposure_bits),
+        );
+        record.audience = u32::from(self.mounted.view_id.audience());
         record.view_proj = view.view_proj_columns();
-        self.view_uniform.steady(device, &record)
+        self.mounted.view_uniform.steady(device, &record)
     }
 }
 
@@ -70,8 +77,8 @@ impl SceneContext<'_> {
         group: &wgpu::BindGroup,
         things: &[Thing],
     ) -> Result<(), RenderError> {
-        let view = self.prepared.pending_view.as_ref();
-        let view = view.unwrap_or(&self.prepared.view_sample);
+        let view = self.prepared.mounted.pending_view.as_ref();
+        let view = view.unwrap_or(&self.prepared.mounted.view_sample);
         let whole = view.view_proj_columns();
         let mut pass = target.draw(self.encoder);
         self.target.set_drawn_viewport(&mut pass);
@@ -98,6 +105,7 @@ impl SceneContext<'_> {
             )?;
             let offset = self
                 .prepared
+                .mounted
                 .view_uniform
                 .offset(self.target.frame_revision);
             self.prepared
@@ -119,7 +127,11 @@ impl SceneContext<'_> {
 
 impl PreparedSynthetic {
     fn shaken(&self) -> [f32; 2] {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         if view.raster_jitter_enabled() {
             view.raster_jitter_pixels()
         } else {
@@ -139,7 +151,11 @@ impl PreparedSynthetic {
             Thing::Instance(slot) => self.row_box(*slot),
             _ => contribution?.thing_bounds(thing),
         }?;
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         let corners = crate::pick::box_corners(filled);
         crate::pick::screen_box(view.view_proj_columns(), corners, drawn)
     }

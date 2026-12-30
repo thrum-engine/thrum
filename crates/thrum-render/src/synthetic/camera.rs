@@ -74,7 +74,7 @@ impl SceneContext<'_> {
     }
 
     pub(super) fn camera_eye(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        let (Some(pipelines), Some(target)) = (&self.prepared.eye, &self.target.eye) else {
+        let (Some(pipelines), Some(target)) = (&self.prepared.mounted.eye, &self.target.eye) else {
             return Err(RenderError::GraphPassMismatch);
         };
         target.encode(pipelines, self.exposure_side, self.recording(pass))

@@ -52,7 +52,7 @@ impl PreparedSynthetic {
             queue,
             &mut self.bucket_route,
             &mut self.caster_boxes,
-            self.visibility.as_ref(),
+            self.mounted.visibility.as_ref(),
             self.caster_culling.as_ref().map(|(culling, _)| culling),
             self.secondary.slots(),
         )?;
@@ -124,7 +124,7 @@ impl PreparedSynthetic {
             queue,
             &mut self.bucket_route,
             &mut self.caster_boxes,
-            self.visibility.as_ref(),
+            self.mounted.visibility.as_ref(),
             self.caster_culling.as_ref().map(|(culling, _)| culling),
             self.secondary.slots(),
         )?;
@@ -134,7 +134,7 @@ impl PreparedSynthetic {
             .mesh_arena
             .buffers()
             .ok_or(RenderError::MissingMeshBuffers)?;
-        self.history.rebind_mesh_vertices(
+        self.mounted.history.rebind_mesh_vertices(
             self.capabilities.device(),
             self.instance_upload.buffer(),
             &arena.vertices,

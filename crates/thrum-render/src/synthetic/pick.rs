@@ -70,7 +70,11 @@ impl PreparedSynthetic {
         let pixel = LensPicture::pixel_behind(self.display.bend(), pixel, extent);
         let on = across(pixel, extent, drawn);
         probes.on(target.extent(), on);
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         let whole = view.view_proj_columns();
         // The picture's pixel and the scene's are of different sizes when the scene is drawn
         // smaller, and the frame's own was shaken. Its middle goes to the middle of the scene's.
@@ -79,19 +83,23 @@ impl PreparedSynthetic {
         let shift =
             Mat4::from_translation(Vec3::new(middle[0] - clip[0], middle[1] - clip[1], 0.0));
         let shifted = (shift * Mat4::from_cols_array_2d(&whole)).to_cols_array_2d();
-        let offset = self.view_uniform.offset(target.frame_revision);
-        let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
-        record.audience = u32::from(self.view_id.audience());
+        let offset = self.mounted.view_uniform.offset(target.frame_revision);
+        let mut record = view.view_record(
+            &self.mounted.view_sample,
+            f32::from_bits(self.exposure_bits),
+        );
+        record.audience = u32::from(self.mounted.view_id.audience());
         if drawn != target.extent() {
             record.mip_bias = (drawn[0] as f32 / target.extent()[0] as f32).log2() - 1.0;
         }
         let shaken = Shaken {
-            buffer: self.view_uniform.buffer().clone(),
+            buffer: self.mounted.view_uniform.buffer().clone(),
             offset: u64::from(offset),
             record,
         };
         record.view_proj = shifted;
-        self.view_uniform
+        self.mounted
+            .view_uniform
             .write(queue, target.frame_revision, &record);
         let mut frame = self.contribution_frame(drawn);
         frame.view_proj = shifted;
@@ -127,7 +135,7 @@ impl PreparedSynthetic {
         let every: wgpu::Buffer;
         let visible = if let Some(route) = &self.bucket_route {
             Some(route.members_entry(bindings::VISIBLE_BINDING))
-        } else if self.visibility.is_some() {
+        } else if self.mounted.visibility.is_some() {
             let rows: Vec<u32> = (0..self.instance_count).collect();
             every = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("pick rows"),
@@ -142,7 +150,7 @@ impl PreparedSynthetic {
             None
         };
         let entries = bindings::entries(
-            view.unwrap_or(self.view_uniform.buffer()),
+            view.unwrap_or(self.mounted.view_uniform.buffer()),
             &target.aux_buffer,
             visible,
             self.shadow.as_ref().map(bindings::Sun::from),
@@ -216,7 +224,7 @@ impl PreparedSynthetic {
                 });
             target.set_drawn_viewport(&mut pass);
             pass.set_scissor_rect(probes.pixel[0], probes.pixel[1], 1, 1);
-            if let Some(atmosphere) = self.atmosphere.as_ref().filter(|_| first) {
+            if let Some(atmosphere) = self.mounted.atmosphere.as_ref().filter(|_| first) {
                 atmosphere.draw(&mut pass, look.frame.exposure_side, &target.draws);
             }
             self.bind_forward(
@@ -285,10 +293,14 @@ impl PreparedSynthetic {
         group: (&wgpu::BindGroup, u32),
         admits: &dyn Fn(u32) -> bool,
     ) -> Result<(), RenderError> {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         let pick_slot = |row| {
             self.instance_upload
-                .visible_part(row, self.view_id.audience())
+                .visible_part(row, self.mounted.view_id.audience())
                 .filter(|&slot| admits(slot))
         };
         if let Some(route) = &self.bucket_route {
@@ -520,7 +532,11 @@ impl PreparedSynthetic {
             Thing::Instance(slot) => self.row_box(*slot),
             _ => contribution?.thing_bounds(thing),
         }?;
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         let flat = screen_box(
             projection.unwrap_or_else(|| view.view_proj_columns()),
             box_corners(filled),

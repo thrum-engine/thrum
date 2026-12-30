@@ -368,16 +368,16 @@ fn player_cameras_share_scene_buffers_and_retain_separate_samples() {
         let mut first = OffscreenTarget::new(&device, &prepared, 64, 64).unwrap();
         let second_id = crate::history::RenderViewId::player(1).unwrap();
         let mut other = prepared.prepare_view(second_id, &scene).unwrap();
-        let eye = prepared.exposure.eye.clone();
-        let samples = prepared.exposure.samples.clone();
+        let eye = prepared.mounted.exposure.eye.clone();
+        let samples = prepared.mounted.exposure.samples.clone();
         let moved = submitted_motion_x(&device, &queue, &mut prepared, &mut first, &scene, &[], 32);
         assert!(moved > 65000.0);
-        let primary_key = prepared.history.key().unwrap();
+        let primary_key = prepared.mounted.history.key().unwrap();
         prepared.exchange_view(&mut other).unwrap();
         assert_eq!(other.id(), crate::history::RenderViewId::PRIMARY);
         assert_eq!(&mesh, prepared.instance_upload.buffer());
-        assert_ne!(eye, prepared.exposure.eye);
-        assert_ne!(samples, prepared.exposure.samples);
+        assert_ne!(eye, prepared.mounted.exposure.eye);
+        assert_ne!(samples, prepared.mounted.exposure.samples);
         assert!(matches!(
             prepared.check_owner(&first),
             Err(RenderError::StaleTarget)
@@ -395,11 +395,14 @@ fn player_cameras_share_scene_buffers_and_retain_separate_samples() {
             35,
         );
         assert!(moved > 65000.0);
-        assert_ne!(prepared.history.key().unwrap().view, primary_key.view);
+        assert_ne!(
+            prepared.mounted.history.key().unwrap().view,
+            primary_key.view
+        );
         prepared.exchange_view(&mut other).unwrap();
         assert_eq!(other.id(), second_id);
-        assert_eq!(prepared.exposure.eye, eye);
-        assert_eq!(prepared.exposure.samples, samples);
+        assert_eq!(prepared.mounted.exposure.eye, eye);
+        assert_eq!(prepared.mounted.exposure.samples, samples);
         scene.view = SyntheticView::default();
         scene.instances[0].current[3][0] = 0.2;
         let moved =
@@ -418,6 +421,18 @@ fn player_cameras_share_scene_buffers_and_retain_separate_samples() {
         let mut stranger = PreparedSynthetic::prepare(&device, &queue, 41, &scene)
             .await
             .unwrap();
-        assert!(stranger.exchange_view(&mut other).is_err());
+        let third = OffscreenTarget::new(&device, &stranger, 64, 64).unwrap();
+        let parked = other.id();
+        assert!(matches!(
+            stranger.exchange_view(&mut other),
+            Err(RenderError::GraphPassMismatch)
+        ));
+        // Both worlds must be able to submit their original targets after refusal.
+        stranger.check_owner(&third).unwrap();
+        assert_eq!(other.id(), parked);
+        prepared.check_owner(&second).unwrap();
+        prepared.exchange_view(&mut other).unwrap();
+        prepared.check_owner(&first).unwrap();
+        assert_eq!(other.id(), second_id);
     });
 }

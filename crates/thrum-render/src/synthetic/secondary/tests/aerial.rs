@@ -125,6 +125,7 @@ fn plane_volume_matches_every_channel_of_the_ordinary_observer() {
                         &device,
                         &queue,
                         reference
+                            .mounted
                             .atmosphere
                             .as_ref()
                             .expect("atmosphere")

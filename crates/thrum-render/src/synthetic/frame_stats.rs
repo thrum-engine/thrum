@@ -78,7 +78,7 @@ impl PreparedSynthetic {
             (true, false) => Shadows::Unculled,
             (true, true) => Shadows::Culled,
         };
-        let aerial = match &self.atmosphere {
+        let aerial = match &self.mounted.atmosphere {
             Some(air) if air.view_volume.is_some() => AerialPass::ViewVolume,
             Some(air) if air.has_overlay() => AerialPass::ChartBeforeOverlay,
             _ => AerialPass::Chart,

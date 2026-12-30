@@ -33,7 +33,7 @@ impl PreparedSynthetic {
             &self.contribution_owners,
             crate::timing::ScenePassContext {
                 has_synthetic_geometry: self.has_synthetic_geometry(),
-                has_inline_sky: self.atmosphere.is_some(),
+                has_inline_sky: self.mounted.atmosphere.is_some(),
             },
         );
     }
@@ -77,10 +77,10 @@ impl PreparedSynthetic {
                 .is_some_and(super::shadow::ShadowPrepared::has_rain),
             sun_path: self.sun_path.as_ref(),
             cloud: self.cloud.as_ref(),
-            environment: self.atmosphere.as_ref(),
+            environment: self.mounted.atmosphere.as_ref(),
             directional: &self.directional_buffer,
             environment_light: &self.environment_light,
-            exposure: &self.exposure.samples,
+            exposure: &self.mounted.exposure.samples,
             device: self.capabilities.device(),
             device_key: self.capabilities.key(),
             pool: self.capabilities.pool(),
@@ -101,7 +101,7 @@ impl PreparedSynthetic {
             view_layout: &self.view_layout,
             view_entries: &self.view_entries,
             mesh_view_uniform: wgpu::BufferBinding {
-                buffer: self.view_uniform.buffer(),
+                buffer: self.mounted.view_uniform.buffer(),
                 offset: 0,
                 size: wgpu::BufferSize::new(super::VIEW_BYTES as u64),
             },
@@ -110,11 +110,15 @@ impl PreparedSynthetic {
             fragment_entry: self.surface.fragment_entry,
             color_formats: [SCENE_FORMAT, MOTION_FORMAT, super::REACTIVE_FORMAT],
             forward_identity: None,
-            ambient_receiver: self.ambient.as_ref().map(|_| AmbientReceiverSurface {
-                fragment_entry: super::raytrace::ambient::RECEIVER_ENTRY,
-                color_format: super::raytrace::ambient::RECEIVER_FORMAT,
-                depth_format: DEPTH_FORMAT,
-            }),
+            ambient_receiver: self
+                .mounted
+                .ambient
+                .as_ref()
+                .map(|_| AmbientReceiverSurface {
+                    fragment_entry: super::raytrace::ambient::RECEIVER_ENTRY,
+                    color_format: super::raytrace::ambient::RECEIVER_FORMAT,
+                    depth_format: DEPTH_FORMAT,
+                }),
             depth_format: DEPTH_FORMAT,
             shadow: self
                 .shadow
@@ -191,19 +195,28 @@ impl PreparedSynthetic {
 
     /// What can shade something the view of the next encode sees.
     pub(super) fn sun_receivers(&self) -> Option<SunCasterVolume> {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         let view = glam::Mat4::from_cols_array_2d(&view.view_proj_columns());
         Some(self.shadow.as_ref()?.receiver_casters(view))
     }
 
     /// Camera facts of the view the next encode draws.
     pub(crate) fn contribution_frame(&self, render_extent: [u32; 2]) -> ContributionFrame {
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         ContributionFrame {
-            view_id: self.view_id,
+            view_id: self.mounted.view_id,
             time: self.effect_time,
-            exposure_side: self.history.write_side(),
+            exposure_side: self.mounted.history.write_side(),
             environment: self
+                .mounted
                 .atmosphere
                 .as_ref()
                 .map(crate::atmosphere::AtmospherePrepared::environment),
@@ -221,7 +234,10 @@ impl PreparedSynthetic {
                 .as_ref()
                 .map_or_else(Default::default, super::lamp_shadows::LampShadows::reached),
             render_extent,
-            view_uniform_offset: self.view_uniform.offset(self.frame_revision),
+            view_uniform_offset: self
+                .mounted
+                .view_uniform
+                .offset(self.mounted.frame_revision),
             camera: view.camera_position(),
             generation: self.key.device_generation,
             history_reset: view.history_reset(),

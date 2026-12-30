@@ -90,7 +90,7 @@ impl PreparedSynthetic {
         let indirect = target
             .visibility
             .as_ref()
-            .filter(|_| self.visibility.is_some())
+            .filter(|_| self.mounted.visibility.is_some())
             .map(VisibilityTarget::args);
         self.draw_camera_rows(
             pass,
@@ -111,8 +111,12 @@ impl PreparedSynthetic {
         draw: CameraDraw,
     ) -> Result<(), RenderError> {
         if let Some(route) = &self.bucket_route {
-            let view_offset = self.view_uniform.offset(revision);
-            let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+            let view_offset = self.mounted.view_uniform.offset(revision);
+            let view = self
+                .mounted
+                .pending_view
+                .as_ref()
+                .unwrap_or(&self.mounted.view_sample);
             let orthographic = matches!(view.projection(), super::Projection::OrthographicFixture);
             return route.draw(
                 pass,
@@ -251,11 +255,13 @@ impl SceneContext<'_> {
     ) -> Result<(), RenderError> {
         let prepared = self
             .prepared
+            .mounted
             .visibility
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
         let view_offset = self
             .prepared
+            .mounted
             .view_uniform
             .offset(self.target.frame_revision);
         let encoded = prepared.encode_phase(
@@ -273,7 +279,8 @@ impl SceneContext<'_> {
 
     /// The pyramid of the prepass depth, which only the final cull reads.
     pub(super) fn depth_pyramid(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        let (Some(prepared), Some(prepass)) = (&self.prepared.visibility, &self.target.occlusion)
+        let (Some(prepared), Some(prepass)) =
+            (&self.prepared.mounted.visibility, &self.target.occlusion)
         else {
             return Err(RenderError::GraphPassMismatch);
         };
@@ -380,6 +387,7 @@ impl OffscreenTarget {
                 scene.camera_culling(),
                 scene.active_instance_count(),
                 scene
+                    .mounted
                     .visibility
                     .as_ref()
                     .map_or(0, VisibilityPrepared::live_records),

@@ -58,7 +58,7 @@ fn identity_pre_tone_rebind_preserves_exact_linear_and_sdr_bytes_and_rejects_for
                     PreToneViews {
                         colour: &target.scene_view,
                         motion: &target.motion_view,
-                        exposure: &prepared.exposure.samples,
+                        exposure: &prepared.mounted.exposure.samples,
                         glow: None,
                         made: None,
                     },
@@ -78,7 +78,7 @@ fn identity_pre_tone_rebind_preserves_exact_linear_and_sdr_bytes_and_rejects_for
                     PreToneViews {
                         colour: &foreign.scene_view,
                         motion: &foreign.motion_view,
-                        exposure: &prepared.exposure.samples,
+                        exposure: &prepared.mounted.exposure.samples,
                         glow: None,
                         made: None,
                     },
@@ -220,7 +220,7 @@ fn prepared_reconstruction_texture_uses_declared_copy_to_tone_hazard_and_same_sd
                 PreToneViews {
                     colour: &colour_view,
                     motion: &linear.motion_view,
-                    exposure: &prepared.exposure.samples,
+                    exposure: &prepared.mounted.exposure.samples,
                     glow: None,
                     made: None,
                 },
@@ -247,7 +247,7 @@ fn prepared_reconstruction_texture_uses_declared_copy_to_tone_hazard_and_same_sd
                     draws: &crate::device::draws::DrawCounts::default(),
                     resource: &output,
                     view: &view,
-                    exposure_side: prepared.history.write_side(),
+                    exposure_side: prepared.mounted.history.write_side(),
                 },
                 None,
             )

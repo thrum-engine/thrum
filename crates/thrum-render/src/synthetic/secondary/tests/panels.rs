@@ -86,7 +86,12 @@ async fn reference(
     let volume = aerial::volume(
         device,
         queue,
-        prepared.atmosphere.as_ref().expect("air").aerial_textures(),
+        prepared
+            .mounted
+            .atmosphere
+            .as_ref()
+            .expect("air")
+            .aerial_textures(),
     );
     (pixels, volume)
 }

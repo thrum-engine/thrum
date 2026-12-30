@@ -170,7 +170,7 @@ impl SceneContext<'_> {
         });
         let contributed = shadow.encode_layer(
             self.encoder,
-            prepared.history.read_group(),
+            prepared.mounted.history.read_group(),
             &layer,
             shadow::LayerPass {
                 compiled: pass,

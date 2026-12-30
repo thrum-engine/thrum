@@ -35,7 +35,7 @@ impl PreparedSynthetic {
             self.contribution_owners.resolve_fused(
                 crate::timing::FusedPassRole::Opaque,
                 self.has_synthetic_geometry(),
-                self.atmosphere.is_some(),
+                self.mounted.atmosphere.is_some(),
                 contribution.is_some() && !defer_contribution_to_identity,
             )
         });
@@ -49,7 +49,7 @@ impl PreparedSynthetic {
             observing_depth,
         )?;
         target.set_drawn_viewport(&mut pass);
-        if let Some(atmosphere) = self.atmosphere.as_ref() {
+        if let Some(atmosphere) = self.mounted.atmosphere.as_ref() {
             atmosphere.draw(&mut pass, exposure_side, &target.draws);
         }
         self.bind_forward(
@@ -213,7 +213,7 @@ impl PreparedSynthetic {
     ) -> ViewBinding<'a> {
         ViewBinding::new(
             group,
-            self.view_uniform.offset(target.frame_revision),
+            self.mounted.view_uniform.offset(target.frame_revision),
             self.bucket_route.is_some(),
         )
     }
@@ -238,7 +238,7 @@ impl PreparedSynthetic {
         self.bind_view(pass, target, view_group);
         self.bind_forward_lighting(pass, target, exposure_side)?;
         pass.set_bind_group(2, &self.materials, &[]);
-        pass.set_bind_group(3, self.history.read_group(), &[]);
+        pass.set_bind_group(3, self.mounted.history.read_group(), &[]);
         Ok(())
     }
 
@@ -271,13 +271,17 @@ impl PreparedSynthetic {
         pass.set_pipeline(pipeline);
         self.bind_view(pass, target, view_group);
         if draw == CameraDraw::Depth {
-            pass.set_bind_group(1, &self.light[exposure_side], &[]);
+            pass.set_bind_group(1, &self.mounted.light[exposure_side], &[]);
         } else {
             self.bind_forward_lighting(pass, target, exposure_side)?;
         }
         pass.set_bind_group(2, &self.materials, &[]);
-        pass.set_bind_group(3, self.history.read_group(), &[]);
-        let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
+        pass.set_bind_group(3, self.mounted.history.read_group(), &[]);
+        let view = self
+            .mounted
+            .pending_view
+            .as_ref()
+            .unwrap_or(&self.mounted.view_sample);
         let mesh = MeshId::cube_for(view.projection());
         let row = self
             .mesh_arena
@@ -302,14 +306,14 @@ impl PreparedSynthetic {
     ) -> Result<(), RenderError> {
         if self.uses_shadow_rays()
             || self.lamp_shadows.is_some()
-            || self.ambient.is_some()
-            || self.screen_occlusion.is_some()
+            || self.mounted.ambient.is_some()
+            || self.mounted.screen_occlusion.is_some()
             || self.probe_volume.is_some()
-            || self.screen_reflection.is_some()
+            || self.mounted.screen_reflection.is_some()
         {
             pass.set_bind_group(1, &self.ray_light_group(exposure_side, target)?, &[]);
         } else {
-            pass.set_bind_group(1, &self.light[exposure_side], &[]);
+            pass.set_bind_group(1, &self.mounted.light[exposure_side], &[]);
         }
         Ok(())
     }

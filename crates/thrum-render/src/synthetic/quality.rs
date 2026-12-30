@@ -20,7 +20,8 @@ impl PreparedSynthetic {
     }
 
     pub(crate) fn reflection_quality(&self) -> &[QualityKnob] {
-        self.screen_reflection
+        self.mounted
+            .screen_reflection
             .as_ref()
             .map_or(&[], |reflection| reflection.settings.knobs())
     }
@@ -36,7 +37,7 @@ impl PreparedSynthetic {
         [
             self.lamp_shadows.as_mut().map(|lamps| &mut lamps.settings),
             (self.probe_volume.as_mut()).map(|probes| &mut probes.settings),
-            (self.screen_reflection.as_mut()).map(|reflection| &mut reflection.settings),
+            (self.mounted.screen_reflection.as_mut()).map(|reflection| &mut reflection.settings),
             self.hit_radiance.as_mut().map(|hits| &mut hits.settings),
         ]
         .into_iter()
@@ -62,7 +63,7 @@ impl PreparedSynthetic {
     /// Runtime controls for the prepared Sun penumbra.
     #[must_use]
     pub fn sun_penumbra_quality(&self) -> &[QualityKnob] {
-        self.soft_sun.as_ref().map_or(&[], SoftSun::quality)
+        self.mounted.soft_sun.as_ref().map_or(&[], SoftSun::quality)
     }
 
     pub(crate) fn set_sun_penumbra_quality(
@@ -70,11 +71,11 @@ impl PreparedSynthetic {
         name: &str,
         value: u32,
     ) -> Option<Result<(), QualityError>> {
-        self.soft_sun.as_mut()?.set_quality(name, value)
+        self.mounted.soft_sun.as_mut()?.set_quality(name, value)
     }
 
     pub(crate) fn commit_sun_penumbra_quality(&mut self) {
-        if let Some(soft) = self.soft_sun.as_mut() {
+        if let Some(soft) = self.mounted.soft_sun.as_mut() {
             soft.commit_settings();
         }
     }
@@ -93,10 +94,10 @@ impl PreparedSynthetic {
 
     /// Runtime controls for the prepared ambient visibility effect.
     pub fn ambient_occlusion_quality(&self) -> &[QualityKnob] {
-        if let Some(screen) = &self.screen_occlusion {
+        if let Some(screen) = &self.mounted.screen_occlusion {
             return screen.quality();
         }
-        self.ambient.as_ref().map_or(&[], Ambient::quality)
+        self.mounted.ambient.as_ref().map_or(&[], Ambient::quality)
     }
 
     pub(crate) fn set_ambient_quality(
@@ -104,17 +105,17 @@ impl PreparedSynthetic {
         name: &str,
         value: u32,
     ) -> Option<Result<(), QualityError>> {
-        if let Some(screen) = &mut self.screen_occlusion {
+        if let Some(screen) = &mut self.mounted.screen_occlusion {
             return screen.set_quality(name, value);
         }
-        self.ambient.as_mut()?.set_quality(name, value)
+        self.mounted.ambient.as_mut()?.set_quality(name, value)
     }
 
     pub(crate) fn commit_ambient_quality(&mut self) {
-        if let Some(screen) = &mut self.screen_occlusion {
+        if let Some(screen) = &mut self.mounted.screen_occlusion {
             screen.commit_settings();
         }
-        if let Some(ambient) = &mut self.ambient {
+        if let Some(ambient) = &mut self.mounted.ambient {
             ambient.commit_settings();
         }
     }

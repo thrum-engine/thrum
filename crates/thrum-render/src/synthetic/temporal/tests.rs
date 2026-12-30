@@ -322,12 +322,12 @@ pub(in crate::synthetic) fn assert_history_rescale(
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: prepared.exposure.samples[prepared.history.write_side()]
+                resource: prepared.mounted.exposure.samples[prepared.mounted.history.write_side()]
                     .as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 4,
-                resource: prepared.exposure.samples[previous_side].as_entire_binding(),
+                resource: prepared.mounted.exposure.samples[previous_side].as_entire_binding(),
             },
         ],
     });

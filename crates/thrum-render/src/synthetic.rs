@@ -224,9 +224,9 @@ impl PreparedSynthetic {
 /// Fully prepared opaque/static forward and SDR display roles. Both pipelines
 /// finish creation before this object is returned; encode never builds them.
 pub struct PreparedSynthetic {
+    /// A camera keeps the same storage whether it is mounted or parked.
+    mounted: ViewStorage,
     monitors: Option<(monitor_sheet::Sheet, RenderPipeline)>,
-    world_owner: Arc<()>,
-    view_id: crate::history::RenderViewId,
     pub(crate) native: Option<Arc<dyn NativeProvider>>,
     culling_selection: CullingSelection,
     temporal_inputs: bool,
@@ -239,7 +239,6 @@ pub struct PreparedSynthetic {
     sun_path: Option<crate::sun_path::SunPathTarget>,
     capabilities: DeviceContext,
     classes: TextureClasses,
-    owner: Arc<()>,
     key: PipelineKey,
     pipeline: RenderPipeline,
     pipeline_two_sided: RenderPipeline,
@@ -264,23 +263,13 @@ pub struct PreparedSynthetic {
     ray_structure_selection: RayStructureSelection,
     shadow_selection: ShadowSelection,
     lamp_shadows: Option<lamp_shadows::LampShadows>,
-    /// The forward light groups of a scene that adds nothing to them but drawn lamp maps.
-    still_light_groups: LightCache<[wgpu::BindGroup; 2]>,
-    soft_sun: Option<raytrace::soft::SoftSun>,
-    ambient: Option<raytrace::ambient::Ambient>,
     ambient_selection: crate::capabilities::AmbientOcclusionSelection,
     global_illumination: crate::capabilities::GlobalIlluminationSelection,
     camera_chain: crate::capabilities::CameraChainSelection,
     bloom: Option<camera_bloom::BloomPipelines>,
-    eye: Option<camera_eye::EyePipelines>,
     reflections: crate::capabilities::ReflectionsSelection,
-    screen_occlusion: Option<screen_occlusion::ScreenOcclusion>,
-    screen_reflection: Option<screen_reflection::ScreenReflection>,
     shadow_pool: shadow_pool::ShadowProbePool<Box<probe_volume::ProbeVolume>, { shadow::MAPS }>,
     probe_volume: Option<Box<probe_volume::ProbeVolume>>,
-    /// While a monitor is mounted, its atlas holds that camera's sky and
-    /// this holds the spare binding to put back when the monitor leaves.
-    observer_sky: Option<Box<crate::atmosphere::EnvironmentProducts>>,
     /// Whether any prepared material in this scene selects the thin translucent closure.
     pub(super) translucent: bool,
     row_updates: Option<mesh_rows::live::LiveRows>,
@@ -301,11 +290,6 @@ pub struct PreparedSynthetic {
     pub(crate) interface_inputs: Option<crate::sprite::interface::SpriteInputs>,
     view_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     view_entries: Vec<wgpu::BindGroupLayoutEntry>,
-    view_uniform: view_uniform::ViewUniform,
-    view_sample: SyntheticView,
-    jitter_phase: u32,
-    pending_view: Option<SyntheticView>,
-    frame_revision: u64,
     directional_buffer: wgpu::Buffer,
     environment_light: wgpu::Buffer,
     local_light_buffer: wgpu::Buffer,
@@ -313,7 +297,6 @@ pub struct PreparedSynthetic {
     cluster_index_buffer: wgpu::Buffer,
     clusters: ClusterTable,
     cluster_compute: Option<ClusterCompute>,
-    light: [wgpu::BindGroup; 2],
     map_light_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     /// Only the scene's own surfaces may read the sheet of in-world cameras.
     scene_material_layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
@@ -323,9 +306,6 @@ pub struct PreparedSynthetic {
     surfaces: Option<surfaces::Prepared>,
     marks: Option<marks::Prepared>,
     row_materials: Option<mesh_rows::material::RowMaterials>,
-    history: TransformHistory,
-    exposure: ExposureResolve,
-    history_source: Option<(u128, u64)>,
     instance_upload: InstanceUpload,
     material_bytes: u64,
     instance_bytes: u64,
@@ -341,20 +321,13 @@ pub struct PreparedSynthetic {
     shadow: Option<ShadowPrepared>,
     /// Sun shadow heights for the air, with shadows under atmosphere lighting.
     air_shadow: Option<AirShadowPrepared>,
-    atmosphere: Option<AtmospherePrepared>,
     surface: SurfaceParts,
     contribution_passes: ContributionPasses,
     contribution_owners: crate::timing::ContributionOwners,
     effect_graph: EffectGraph,
     effect_time: EffectTime,
-    /// Camera culling pipelines; `None` is the Direct oracle with no extra resources.
-    visibility: Option<VisibilityPrepared>,
     stars: Option<StarPrepared>,
     secondary: secondary::SecondarySet,
-    /// The lamps of the last picture, and the part of this one that is reached by those which have jumped since,
-    /// as a lamp does when it is switched on.
-    last_lamps: Vec<SyntheticPointLight>,
-    lamps_jumped: [f32; 4],
 }
 
 struct SceneFamily;
@@ -414,6 +387,7 @@ impl SceneContext<'_> {
     ) -> Result<(), RenderError> {
         let atmosphere = self
             .prepared
+            .mounted
             .atmosphere
             .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
@@ -494,7 +468,7 @@ impl SceneContext<'_> {
     }
 
     fn publish_history(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        self.prepared.history.encode(
+        self.prepared.mounted.history.encode(
             self.encoder,
             self.generation,
             pass,
@@ -532,7 +506,7 @@ impl SceneContext<'_> {
     }
 
     fn exposure(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        self.prepared.exposure.encode(
+        self.prepared.mounted.exposure.encode(
             self.encoder,
             self.generation,
             pass,
@@ -545,8 +519,9 @@ impl SceneContext<'_> {
         if let Some(traced) = &self.prepared.traced_view
             && self
                 .prepared
+                .mounted
                 .pending_view
-                .unwrap_or(self.prepared.view_sample)
+                .unwrap_or(self.prepared.mounted.view_sample)
                 .traced_geometry()
         {
             return self.traced_geometry_view(traced, pass);
@@ -605,18 +580,23 @@ impl SceneContext<'_> {
             self.readback
                 .as_deref_mut()
                 .ok_or(RenderError::GraphPassMismatch)?,
-            Some(&self.prepared.exposure.samples[self.exposure_side]),
+            Some(&self.prepared.mounted.exposure.samples[self.exposure_side]),
             self.native,
         )
     }
 }
 
-/// A parked camera. Exchange it only between submissions. The opaque world
-/// identity prevents pairing one scene's mesh table with another's history.
+/// Shared only by the cameras prepared for one scene.
+struct SceneOwner;
+
+/// One camera's resources and temporal state, mounted or parked. Exchange
+/// only between submissions. The scene identity protects the mesh table.
 pub struct ViewStorage {
+    /// While a monitor is mounted, its atlas holds that camera's sky and
+    /// this holds the spare binding to put back when the monitor leaves.
     observer_sky: Option<Box<crate::atmosphere::EnvironmentProducts>>,
     eye: Option<camera_eye::EyePipelines>,
-    world_owner: Arc<()>,
+    world_owner: Arc<SceneOwner>,
     view_id: crate::history::RenderViewId,
     owner: Arc<()>,
     view_uniform: view_uniform::ViewUniform,
@@ -625,12 +605,16 @@ pub struct ViewStorage {
     pending_view: Option<SyntheticView>,
     frame_revision: u64,
     atmosphere: Option<AtmospherePrepared>,
+    /// Camera culling pipelines; `None` is the Direct oracle with no extra resources.
     visibility: Option<VisibilityPrepared>,
     history: TransformHistory,
     exposure: ExposureResolve,
     history_source: Option<(u128, u64)>,
     light: [wgpu::BindGroup; 2],
+    /// The forward light groups of a scene that adds nothing to them but drawn lamp maps.
     still_light_groups: LightCache<[wgpu::BindGroup; 2]>,
+    /// The lamps of the last picture, and the part of this one that is reached by those which have jumped since,
+    /// as a lamp does when it is switched on.
     last_lamps: Vec<SyntheticPointLight>,
     lamps_jumped: [f32; 4],
     screen_occlusion: Option<screen_occlusion::ScreenOcclusion>,
@@ -791,7 +775,7 @@ impl PreparedSynthetic {
     }
 
     pub(crate) fn view_volume_storage(&self) -> Option<crate::atmosphere::ViewVolumeStorage> {
-        self.atmosphere.as_ref()?.volume_storage()
+        self.mounted.atmosphere.as_ref()?.volume_storage()
     }
 
     pub(crate) fn scene_shader_source(&self) -> &str {
@@ -805,19 +789,24 @@ impl PreparedSynthetic {
     pub fn atmosphere_witness(
         &self,
     ) -> Option<(crate::atmosphere::EnvironmentFrame, [&wgpu::Texture; 4])> {
-        let atmosphere = self.atmosphere.as_ref()?;
+        let atmosphere = self.mounted.atmosphere.as_ref()?;
         Some((atmosphere.environment(), atmosphere.chart_witnesses()))
     }
 
     #[cfg(all(test, feature = "creation-counters"))]
     pub(crate) fn chart_schedule_witness(&self) -> (&wgpu::Texture, &wgpu::Buffer) {
-        let atmosphere = self.atmosphere.as_ref().expect("fixture atmosphere");
+        let atmosphere = self
+            .mounted
+            .atmosphere
+            .as_ref()
+            .expect("fixture atmosphere");
         (atmosphere.reflection_witness(), &self.environment_light)
     }
 
     #[cfg(all(test, feature = "creation-counters"))]
     pub(crate) fn overlay_witness(&self) -> wgpu::Texture {
-        self.atmosphere
+        self.mounted
+            .atmosphere
             .as_ref()
             .and_then(AtmospherePrepared::overlay_target)
             .expect("fixture sky overlay")
@@ -825,7 +814,8 @@ impl PreparedSynthetic {
 
     #[cfg(all(test, feature = "creation-counters"))]
     pub(crate) fn overlay_classification_witness(&self) -> &wgpu::Buffer {
-        self.atmosphere
+        self.mounted
+            .atmosphere
             .as_ref()
             .and_then(AtmospherePrepared::overlay_classification_witness)
             .expect("fixture sky overlay classification")
@@ -836,7 +826,7 @@ impl PreparedSynthetic {
     #[cfg(feature = "creation-counters")]
     #[must_use]
     pub fn view_volume_witness(&self) -> Option<([&wgpu::Texture; 2], u16, u32)> {
-        let atmosphere = self.atmosphere.as_ref()?;
+        let atmosphere = self.mounted.atmosphere.as_ref()?;
         Some((
             atmosphere.aerial_textures(),
             atmosphere.view_volume.as_ref()?.submitted_phase(),
@@ -847,7 +837,7 @@ impl PreparedSynthetic {
     #[cfg(feature = "creation-counters")]
     #[must_use]
     pub fn view_volume_medium_witness(&self) -> Option<crate::atmosphere::ViewVolumeMediumTarget> {
-        self.atmosphere.as_ref()?.medium_target()
+        self.mounted.atmosphere.as_ref()?.medium_target()
     }
 
     /// The shared forward lighting ABI, for receiver probes.
@@ -857,7 +847,7 @@ impl PreparedSynthetic {
         (
             &self.surface.shader_source,
             &self.surface.light_layout,
-            &self.light[0],
+            &self.mounted.light[0],
         )
     }
 
@@ -881,7 +871,8 @@ impl PreparedSynthetic {
     /// Camera opaque draw mode; Frustum adds one timed compute pass and
     /// Occlusion four timed passes.
     pub fn camera_culling(&self) -> CullMode {
-        self.visibility
+        self.mounted
+            .visibility
             .as_ref()
             .map_or(CullMode::Direct, VisibilityPrepared::mode)
     }
@@ -921,6 +912,7 @@ impl PreparedSynthetic {
         self.surface_uses_cascades()
             || self.sun_path.is_some()
             || self
+                .mounted
                 .atmosphere
                 .as_ref()
                 .is_some_and(|air| air.view_volume.is_some())
@@ -945,18 +937,21 @@ impl PreparedSynthetic {
     #[must_use]
     pub(crate) fn ray_history_valid_for_probe(&self) -> (bool, bool, bool) {
         (
-            !self.view_sample.history_reset(),
-            self.soft_sun
+            !self.mounted.view_sample.history_reset(),
+            self.mounted
+                .soft_sun
                 .as_ref()
                 .is_some_and(raytrace::soft::SoftSun::last_valid),
-            self.ambient
+            self.mounted
+                .ambient
                 .as_ref()
                 .is_some_and(raytrace::ambient::Ambient::last_valid),
         )
     }
 
     pub(crate) fn atmosphere_quality(&self) -> &[crate::resources::quality::QualityKnob] {
-        self.atmosphere
+        self.mounted
+            .atmosphere
             .as_ref()
             .map_or(&[], AtmospherePrepared::quality)
     }
@@ -966,29 +961,30 @@ impl PreparedSynthetic {
         name: &str,
         value: u32,
     ) -> Option<Result<(), crate::resources::quality::QualityError>> {
-        self.atmosphere.as_mut()?.set_quality(name, value)
+        self.mounted.atmosphere.as_mut()?.set_quality(name, value)
     }
 
     pub(crate) fn commit_atmosphere_quality(&mut self) {
-        if let Some(atmosphere) = &mut self.atmosphere {
+        if let Some(atmosphere) = &mut self.mounted.atmosphere {
             atmosphere.commit_quality();
         }
     }
 
     pub(crate) fn pending_chart_update(&self) -> Option<&'static str> {
-        self.atmosphere.as_ref()?.pending_chart_update()
+        self.mounted.atmosphere.as_ref()?.pending_chart_update()
     }
 
     pub(crate) fn pending_chart_position(&self) -> Option<(u32, u32)> {
-        self.atmosphere.as_ref()?.pending_chart_position()
+        self.mounted.atmosphere.as_ref()?.pending_chart_position()
     }
 
     pub(crate) fn pending_chart_change(&self) -> Option<f32> {
-        self.atmosphere.as_ref()?.pending_chart_change()
+        self.mounted.atmosphere.as_ref()?.pending_chart_change()
     }
 
     pub(crate) fn aerial_age(&self) -> Option<u32> {
-        self.atmosphere
+        self.mounted
+            .atmosphere
             .as_ref()
             .map(AtmospherePrepared::pending_aerial_age)
     }
@@ -1014,7 +1010,7 @@ impl PreparedSynthetic {
         self.sun_shadows
     }
     pub(crate) fn pending_view(&self) -> Option<&SyntheticView> {
-        self.pending_view.as_ref()
+        self.mounted.pending_view.as_ref()
     }
 
     pub(crate) fn light_reductions(&self) -> Vec<crate::capabilities::LightReduction> {
@@ -1023,7 +1019,7 @@ impl PreparedSynthetic {
 
     pub(crate) fn supports_render_scale(&self) -> bool {
         self.reconstruction() == Reconstruction::Taau
-            && (self.native.is_none() || self.view_sample.requests_metalfx())
+            && (self.native.is_none() || self.mounted.view_sample.requests_metalfx())
     }
 
     fn validate_forward_providers(&self, scene: &SyntheticScene) -> Result<(), RenderError> {
@@ -1079,20 +1075,8 @@ impl PreparedSynthetic {
             scene.view
         };
         self.camera_chain.validate_effects(view.camera_effects())?;
-        if self.atmosphere.is_some() != matches!(lighting, FrameLighting::Atmosphere(_))
-            || scene.sky_overlay
-                != self
-                    .atmosphere
-                    .as_ref()
-                    .is_some_and(AtmospherePrepared::has_overlay)
-        {
-            return Err(RenderError::InvalidLighting);
-        }
-        if let (Some(atmosphere), FrameLighting::Atmosphere(frame)) = (&self.atmosphere, lighting)
-            && !atmosphere.accepts(frame)
-        {
-            return Err(RenderError::InvalidLighting);
-        }
+        self.mounted
+            .validate_lighting(scene.sky_overlay, lighting)?;
         self.validate_forward_providers(scene)?;
         if scene.instances.len()
             != usize::try_from(self.instance_count)
@@ -1101,7 +1085,8 @@ impl PreparedSynthetic {
             return Err(RenderError::InstanceCountMismatch);
         }
         let (light_data, background, clamps) = pack_frame_lighting(lighting)?;
-        self.lamps_jumped = cluster::jumped(&mut self.last_lamps, &scene.local_lights, &view);
+        self.mounted.lamps_jumped =
+            cluster::jumped(&mut self.mounted.last_lamps, &scene.local_lights, &view);
         if self.cluster_compute.is_some() {
             self.clusters.repack_gpu(&scene.local_lights, &view)?;
         } else {
@@ -1133,32 +1118,42 @@ impl PreparedSynthetic {
             shadow.update(
                 &view,
                 self.shadow_pool
-                    .for_seat(self.view_id.audience().trailing_zeros() as usize),
+                    .for_seat(self.mounted.view_id.audience().trailing_zeros() as usize),
                 packed_light_direction(&light_data),
                 presentation_alpha,
             )?;
         }
-        self.history.synchronize_key(crate::history::HistoryKey {
-            view: self.view_id.history_key(),
-            provider: 0,
-            extent: view.output_extent(target.extent()),
-            device_generation: self.key.device_generation,
-            content_epoch: 0,
-            profile_epoch: 0,
-            origin_epoch: 0,
-            correspondence_epoch: view.history_epoch(),
-        });
-        self.history.select(self.view_id, &self.instance_upload);
-        self.history
+        self.mounted
+            .history
+            .synchronize_key(crate::history::HistoryKey {
+                view: self.mounted.view_id.history_key(),
+                provider: 0,
+                extent: view.output_extent(target.extent()),
+                device_generation: self.key.device_generation,
+                content_epoch: 0,
+                profile_epoch: 0,
+                origin_epoch: 0,
+                correspondence_epoch: view.history_epoch(),
+            });
+        self.mounted
+            .history
+            .select(self.mounted.view_id, &self.instance_upload);
+        self.mounted
+            .history
             .prepare_sample(queue, presentation_alpha, view.history_reset());
         self.update_auxiliary_history(queue, target, &view, drawn, output, &light_data);
-        let next_revision = self.frame_revision.wrapping_add(1);
-        let mut record = view.view_record(&self.view_sample, f32::from_bits(self.exposure_bits));
-        record.audience = u32::from(self.view_id.audience());
+        let next_revision = self.mounted.frame_revision.wrapping_add(1);
+        let mut record = view.view_record(
+            &self.mounted.view_sample,
+            f32::from_bits(self.exposure_bits),
+        );
+        record.audience = u32::from(self.mounted.view_id.audience());
         if drawn != output {
             record.mip_bias = (drawn[0] as f32 / output[0] as f32).log2() - 1.0;
         }
-        self.view_uniform.write(queue, next_revision, &record);
+        self.mounted
+            .view_uniform
+            .write(queue, next_revision, &record);
         queue.write_buffer(&target.aux_buffer, 0, &view.pack_aux(drawn[0], drawn[1]));
         target.draw_stars =
             self.stars
@@ -1169,7 +1164,7 @@ impl PreparedSynthetic {
                         queue,
                         binding,
                         &view,
-                        &self.view_sample,
+                        &self.mounted.view_sample,
                         drawn,
                         &light_data,
                     )
@@ -1199,7 +1194,7 @@ impl PreparedSynthetic {
             );
         }
         if let (Some(atmosphere), FrameLighting::Atmosphere(frame)) =
-            (&mut self.atmosphere, lighting)
+            (&mut self.mounted.atmosphere, lighting)
         {
             atmosphere.update(
                 queue,
@@ -1212,11 +1207,11 @@ impl PreparedSynthetic {
                     .map(SunOpticalDepth::source_epoch),
             );
         }
-        self.exposure.update(
+        self.mounted.exposure.update(
             queue,
             view.exposure_policy(
                 f32::from_bits(self.exposure_bits),
-                self.atmosphere.is_some(),
+                self.mounted.atmosphere.is_some(),
             ),
         );
         self.display.look_through(queue, view.lens());
@@ -1232,7 +1227,7 @@ impl PreparedSynthetic {
                 .map_or([0.0; 4], |rain| [rain.snow, rain.wet, rain.melt, 0.0]);
         }
         self.secondary.update_sources(&scene.local_lights);
-        if let Some(eye) = &self.eye {
+        if let Some(eye) = &self.mounted.eye {
             let sky = match lighting {
                 FrameLighting::Atmosphere(frame) => frame.seen_sky_brightness(),
                 _ => 1.0,
@@ -1249,10 +1244,10 @@ impl PreparedSynthetic {
         if let Some(bloom) = &target.bloom {
             bloom.update(queue, view.camera_effects().bloom_intensity);
         }
-        self.pending_view = Some(view);
-        self.frame_revision = next_revision;
-        target.frame_revision = self.frame_revision;
-        if let Some(visibility) = &mut self.visibility {
+        self.mounted.pending_view = Some(view);
+        self.mounted.frame_revision = next_revision;
+        target.frame_revision = self.mounted.frame_revision;
+        if let Some(visibility) = &mut self.mounted.visibility {
             visibility.set_viewport(queue, drawn, output);
         }
         target.drawn = drawn;
@@ -1263,24 +1258,25 @@ impl PreparedSynthetic {
     /// new GPU history stays invalid, but a prepared view never becomes the prior
     /// submitted camera. Publication copies the live cursor, not a worker snapshot.
     pub(crate) fn inherit_submitted_view(&mut self, previous: &Self) {
-        self.jitter_phase = previous.jitter_phase;
-        self.view_sample = previous.view_sample;
+        self.mounted.jitter_phase = previous.mounted.jitter_phase;
+        self.mounted.view_sample = previous.mounted.view_sample;
     }
 
     pub(crate) fn submitted_view_projection(&self) -> [[f32; 4]; 4] {
-        self.view_sample.view_proj_columns()
+        self.mounted.view_sample.view_proj_columns()
     }
 
     /// History validity key used by the GPU transform samples. Its extent is
     /// the output grid even when the render grid changes.
     pub fn temporal_history_key(&self) -> Option<crate::history::HistoryKey> {
-        self.history.key()
+        self.mounted.history.key()
     }
 
     /// Candidate and predecessor serials packed for this frame; zero predecessor is invalid.
     pub fn history_identity(&self) -> [u64; 2] {
-        self.history.candidate_identity(
-            self.pending_view
+        self.mounted.history.candidate_identity(
+            self.mounted
+                .pending_view
                 .as_ref()
                 .is_some_and(SyntheticView::history_reset),
         )
@@ -1292,12 +1288,13 @@ impl PreparedSynthetic {
         if view.history_reset() {
             0
         } else {
-            self.jitter_phase
+            self.mounted.jitter_phase
         }
     }
 
     pub(crate) fn pending_jitter_phase(&self) -> Option<u32> {
-        self.pending_view
+        self.mounted
+            .pending_view
             .filter(SyntheticView::jitter_enabled)
             .map(|view| view.raster_phase())
     }
@@ -1319,7 +1316,7 @@ impl PreparedSynthetic {
         if self
             .probe_volume
             .as_ref()
-            .is_some_and(|p| !p.sees(&self.exposure.samples[0]))
+            .is_some_and(|p| !p.sees(&self.mounted.exposure.samples[0]))
             && let Some(sky) = self
                 .scene_surface(&self.queue)
                 .environment_products_with_cloud()
@@ -1334,7 +1331,7 @@ impl PreparedSynthetic {
             return Ok(());
         };
         let quality = mounted.settings.knobs()[0].value;
-        let seat = self.view_id.audience().trailing_zeros() as usize;
+        let seat = self.mounted.view_id.audience().trailing_zeros() as usize;
         let Some(receivers) = self.shadow_pool.for_seat(seat) else {
             return Ok(());
         };
@@ -1365,7 +1362,7 @@ impl PreparedSynthetic {
             probes.settings.commit();
         }
         if probes.must_produce(self.shadow_pool.is_driver(seat))
-            && !probes.sees(&self.exposure.samples[0])
+            && !probes.sees(&self.mounted.exposure.samples[0])
         {
             let sky = self
                 .scene_surface(&self.queue)
@@ -1449,15 +1446,16 @@ impl PreparedSynthetic {
                 kept.follow(slot, &rows);
             }
         }
-        self.history
-            .update_layout(queue, self.view_id, &self.instance_upload);
-        if let Some(visibility) = &mut self.visibility {
+        self.mounted
+            .history
+            .update_layout(queue, self.mounted.view_id, &self.instance_upload);
+        if let Some(visibility) = &mut self.mounted.visibility {
             visibility.set_active(queue, self.instance_upload.drawn_count());
         }
         self.follow_surfaces(queue);
         if let Some(route) = &mut self.bucket_route {
             route.update(queue, &self.instance_upload, changed_slots)?;
-            if let Some(visibility) = &mut self.visibility {
+            if let Some(visibility) = &mut self.mounted.visibility {
                 visibility.set_member_counts(route.counts());
             }
             if let Some((culling, _)) = &mut self.caster_culling {
@@ -1546,7 +1544,7 @@ impl PreparedSynthetic {
         let (Some(readback), true) = (readback, result.selection.depth) else {
             return Err(RenderError::Readback);
         };
-        let view = self.pending_view().unwrap_or(&self.view_sample);
+        let view = self.pending_view().unwrap_or(&self.mounted.view_sample);
         let [_, _, width, height] = result.active_rect;
         readback.depth_recorded(encoder, [width, height], view.raster_camera());
         Ok(())
@@ -1586,7 +1584,7 @@ impl PreparedSynthetic {
     }
 
     pub(crate) fn pending_exposure_sample(&self) -> &wgpu::Buffer {
-        &self.exposure.samples[self.history.write_side()]
+        &self.mounted.exposure.samples[self.mounted.history.write_side()]
     }
 
     pub(crate) fn write_display_headroom(&self, queue: &wgpu::Queue, headroom: f32) {
@@ -1659,7 +1657,7 @@ impl PreparedSynthetic {
             sun: None,
             secondary_sun: None,
             overlay_written: false,
-            exposure_side: self.history.write_side(),
+            exposure_side: self.mounted.history.write_side(),
         })
     }
 
@@ -1686,9 +1684,10 @@ impl PreparedSynthetic {
         }
         for view in self.secondary.handles() {
             view.begin(
-                self.pending_view
+                self.mounted
+                    .pending_view
                     .as_ref()
-                    .unwrap_or(&self.view_sample)
+                    .unwrap_or(&self.mounted.view_sample)
                     .camera_position(),
             );
         }
@@ -1725,7 +1724,7 @@ impl PreparedSynthetic {
             sun: None,
             secondary_sun: None,
             overlay_written: false,
-            exposure_side: self.history.write_side(),
+            exposure_side: self.mounted.history.write_side(),
         })
     }
 }
@@ -1743,7 +1742,7 @@ impl PreparedSynthetic {
         &'a self,
         target: &'a OffscreenTarget,
     ) -> Vec<(&'a wgpu::Buffer, u64, u64)> {
-        let (view, view_offset) = self.view_uniform.active(target.frame_revision);
+        let (view, view_offset) = self.mounted.view_uniform.active(target.frame_revision);
         let mut buffers = vec![(view, view_offset, VIEW_BYTES as u64)];
         let mut add = |buffer: &'a wgpu::Buffer| buffers.push((buffer, 0, buffer.size()));
         add(self.instance_upload.buffer());
