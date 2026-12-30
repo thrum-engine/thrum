@@ -1,5 +1,6 @@
-//! Checks specific to volumetric effects.
-use super::{DeepSpec, Diagnostic, EmitFrom3d, field_error};
+//! Fields and checks specific to volumetric effects.
+use crate::{Diagnostic, field_error};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub(super) const FIELDS: &[&str] = &[
@@ -7,24 +8,68 @@ pub(super) const FIELDS: &[&str] = &[
     "size", "stretch", "flat", "color", "glow", "follows",
 ];
 
-/// Whether an effect file is an `Effect3d`.
-pub(super) fn is_deep(text: &str) -> bool {
-    first_word(text) == "Effect3d"
+/// What a particle of an `Effect3d` file with no sprite is drawn as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Look3d {
+    /// A small round mark.
+    #[default]
+    Dot,
+    /// A soft puff of smoke.
+    Puff,
+    /// A luminous flame.
+    Flame,
 }
 
-/// The first word of a file that is no comment.
-pub(super) fn first_word(text: &str) -> &str {
-    let mut rest = text.trim_start();
-    loop {
-        rest = if let Some(line) = rest.strip_prefix("//") {
-            line.split_once('\n').map_or("", |(_, rest)| rest)
-        } else if let Some(block) = rest.strip_prefix("/*") {
-            block.split_once("*/").map_or("", |(_, rest)| rest)
+/// Where particles start in 3D.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub enum EmitFrom3d {
+    /// The origin.
+    #[default]
+    Point,
+    /// A sphere of this radius.
+    Sphere(f32),
+    /// A disc of this radius.
+    Disc(f32),
+}
+
+/// The part of an `Effect3d` file that a 2D effect says in another way or not at all.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct DeepSpec {
+    /// Shape used without a sprite.
+    #[serde(default)]
+    pub look: Look3d,
+    /// Region of emission.
+    #[serde(default)]
+    pub from: EmitFrom3d,
+    /// Degrees from side to side, or every direction.
+    #[serde(default)]
+    pub cone: Option<f32>,
+    /// World acceleration along the three axes.
+    #[serde(default)]
+    pub gravity: (f32, f32, f32),
+    /// Seconds of flight that one streak is long.
+    #[serde(default)]
+    pub stretch: f32,
+    /// Whether the mark lies on the ground.
+    #[serde(default)]
+    pub flat: bool,
+    /// In times the brightness of white paper in the same picture.
+    #[serde(default)]
+    pub glow: Option<f32>,
+}
+
+/// How bright a flame is unless its file says.
+const FLAME: f32 = 3.0;
+
+impl DeepSpec {
+    /// Emission in multiples of paper white, including the default for a flame.
+    pub fn glow(&self) -> f32 {
+        let own = if self.look == Look3d::Flame {
+            FLAME
         } else {
-            let end = rest.find(|letter: char| !letter.is_alphanumeric());
-            return &rest[..end.unwrap_or(rest.len())];
-        }
-        .trim_start();
+            0.0
+        };
+        self.glow.unwrap_or(own)
     }
 }
 

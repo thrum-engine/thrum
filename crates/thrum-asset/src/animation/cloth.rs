@@ -12,7 +12,10 @@ use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 
-use super::{MAX_JOINTS, NAME_BYTES, Skeleton, Skin, locomotion::name};
+use super::{
+    locomotion::{NAME_BYTES, name, pack_name},
+    rig::{MAX_JOINTS, Skeleton, Skin},
+};
 use crate::container::{Container, section, write};
 use crate::{AssetError, ContentHash, ProductBytes};
 
@@ -196,7 +199,7 @@ fn packed(text: &str) -> [u8; NAME_BYTES] {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    super::pack_name(&text[..end]).unwrap_or([0; NAME_BYTES])
+    pack_name(&text[..end]).unwrap_or([0; NAME_BYTES])
 }
 
 fn finite<const N: usize>(rows: &[[f32; N]]) -> bool {

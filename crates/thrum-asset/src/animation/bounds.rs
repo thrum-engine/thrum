@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec3};
 
-use super::{Clip, Skeleton, Skin};
+use super::rig::{Clip, Skeleton, Skin};
 
 /// Triangle inequality on local translations and spectral norm bounds on local scales.
 /// Unit rotations preserve length, normalized nonnegative weights make a convex combination.

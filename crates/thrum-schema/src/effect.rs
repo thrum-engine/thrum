@@ -1,8 +1,10 @@
 //! Shared source and catalog contracts for plane and volume particle effects.
-use crate::{Diagnostic, at, at_offset, distance};
+use crate::{Diagnostic, at, at_offset, distance, field_error};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path};
 mod deep;
+
+pub use deep::{DeepSpec, EmitFrom3d, Look3d};
 
 const FIELDS: &[&str] = &[
     "sprite",
@@ -31,9 +33,25 @@ pub fn is_effect(path: &Path) -> bool {
         .is_some_and(|name| name.ends_with(".effect.ron"))
 }
 
+/// The first word of a file that is no comment.
+fn first_word(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    loop {
+        rest = if let Some(line) = rest.strip_prefix("//") {
+            line.split_once('\n').map_or("", |(_, rest)| rest)
+        } else if let Some(block) = rest.strip_prefix("/*") {
+            block.split_once("*/").map_or("", |(_, rest)| rest)
+        } else {
+            let end = rest.find(|letter: char| !letter.is_alphanumeric());
+            return &rest[..end.unwrap_or(rest.len())];
+        }
+        .trim_start();
+    }
+}
+
 /// Diagnose an effect whose file name would hide it from the catalog.
 pub fn misnamed(root: &Path, path: &Path, text: &str) -> Option<Diagnostic> {
-    let word = deep::first_word(text);
+    let word = first_word(text);
     let among_effects = || {
         let folder = path.strip_prefix(root).ok().and_then(Path::parent);
         folder.is_some_and(|folder| folder.starts_with("effects"))
@@ -191,71 +209,6 @@ pub struct EffectSpec {
     /// What only an `Effect3d` file says. Without it this is a 2D effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deep: Option<DeepSpec>,
-}
-
-/// What a particle of an `Effect3d` file with no sprite is drawn as.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-pub enum Look3d {
-    /// A small round mark.
-    #[default]
-    Dot,
-    /// A soft puff of smoke.
-    Puff,
-    /// A luminous flame.
-    Flame,
-}
-
-/// Where particles start in 3D.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
-pub enum EmitFrom3d {
-    /// The origin.
-    #[default]
-    Point,
-    /// A sphere of this radius.
-    Sphere(f32),
-    /// A disc of this radius.
-    Disc(f32),
-}
-
-/// The part of an `Effect3d` file that a 2D effect says in another way or not at all.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct DeepSpec {
-    /// Shape used without a sprite.
-    #[serde(default)]
-    pub look: Look3d,
-    /// Region of emission.
-    #[serde(default)]
-    pub from: EmitFrom3d,
-    /// Degrees from side to side, or every direction.
-    #[serde(default)]
-    pub cone: Option<f32>,
-    /// World acceleration along the three axes.
-    #[serde(default)]
-    pub gravity: (f32, f32, f32),
-    /// Seconds of flight that one streak is long.
-    #[serde(default)]
-    pub stretch: f32,
-    /// Whether the mark lies on the ground.
-    #[serde(default)]
-    pub flat: bool,
-    /// In times the brightness of white paper in the same picture.
-    #[serde(default)]
-    pub glow: Option<f32>,
-}
-
-/// How bright a flame is unless its file says.
-const FLAME: f32 = 3.0;
-
-impl DeepSpec {
-    /// Emission in multiples of paper white, including the default for a flame.
-    pub fn glow(&self) -> f32 {
-        let own = if self.look == Look3d::Flame {
-            FLAME
-        } else {
-            0.0
-        };
-        self.glow.unwrap_or(own)
-    }
 }
 
 fn default_life() -> Range {
@@ -549,27 +502,6 @@ impl EffectSpec {
         [r, g, b, a]
     }
 }
-fn field_offset(text: &str, field: &str) -> usize {
-    let needle = format!("{field}:");
-    text.find(&needle).or_else(|| text.find(field)).unwrap_or(0)
-}
-
-fn field_error(
-    path: &Path,
-    text: &str,
-    field: &str,
-    message: String,
-    suggested_fix: Option<String>,
-) -> Diagnostic {
-    at_offset(
-        path,
-        text,
-        field_offset(text, field),
-        message,
-        suggested_fix,
-    )
-}
-
 fn nearest<'a>(needle: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<String> {
     candidates
         .into_iter()
@@ -593,7 +525,7 @@ fn nearest_in_sheet(needle: &str, candidates: &BTreeSet<String>) -> Option<Strin
 }
 
 fn parse_effect(path: &Path, text: &str) -> Result<EffectSpec, Diagnostic> {
-    let deep = deep::is_deep(text);
+    let deep = first_word(text) == "Effect3d";
     let fields = if deep { deep::FIELDS } else { FIELDS };
     let parsed = if deep {
         ron::from_str::<RonEffect3d>(text).map(EffectSpec::from)

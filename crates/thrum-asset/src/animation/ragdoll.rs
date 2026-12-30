@@ -5,7 +5,10 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec3};
 
-use super::{MAX_JOINTS, NAME_BYTES, Skeleton};
+use super::{
+    locomotion::NAME_BYTES,
+    rig::{MAX_JOINTS, Skeleton},
+};
 use crate::container::{Container, section, write};
 use crate::{AssetError, ContentHash, ProductBytes};
 

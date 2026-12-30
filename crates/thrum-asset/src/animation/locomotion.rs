@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 
-use super::{JointTransform, MAX_JOINTS, Skeleton};
+use super::rig::{Joint, JointTransform, MAX_JOINTS, Skeleton};
 use crate::container::Container;
 use crate::{AssetError, ContentHash, ProductBytes};
 
@@ -220,7 +220,7 @@ impl Leg {
 
     /// First leg that does not follow the skeleton or cannot solve at rest.
     #[must_use]
-    pub fn invalid_at_rest<'a>(legs: &'a [Self], joints: &[super::Joint]) -> Option<&'a Self> {
+    pub fn invalid_at_rest<'a>(legs: &'a [Self], joints: &[Joint]) -> Option<&'a Self> {
         if legs.is_empty() {
             return None;
         }

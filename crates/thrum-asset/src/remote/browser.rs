@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
-use super::{Fetch, FetchReply};
+use super::fetch::{Fetch, FetchReply};
 use crate::{AssetError, ProductBytes};
 
 #[wasm_bindgen]

@@ -70,6 +70,27 @@ pub fn at(
     )
 }
 
+fn field_offset(text: &str, field: &str) -> usize {
+    let needle = format!("{field}:");
+    text.find(&needle).or_else(|| text.find(field)).unwrap_or(0)
+}
+
+fn field_error(
+    path: &Path,
+    text: &str,
+    field: &str,
+    message: String,
+    suggested_fix: Option<String>,
+) -> Diagnostic {
+    at_offset(
+        path,
+        text,
+        field_offset(text, field),
+        message,
+        suggested_fix,
+    )
+}
+
 fn at_offset(
     path: &Path,
     text: &str,

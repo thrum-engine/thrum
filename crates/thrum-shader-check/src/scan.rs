@@ -1,7 +1,10 @@
 //! What a shader file of a game's own declares, read from its text alone. A browser holds no
 //! checker of WGSL, so it binds by the same reading that the native check proved.
 
-use super::{Function, HookError};
+use crate::{
+    reserved,
+    source::{Function, HookError, Token, defines, tokens, without_comments},
+};
 
 /// The most fields one shader's `Inputs` may hold, a design constant like the eight sheet slots.
 pub const MAX_SHADER_INPUTS: usize = 16;
@@ -78,9 +81,9 @@ pub(crate) struct Declared {
     pub(crate) clocks: [bool; 2],
     /// The fields of its `Inputs`, `None` when it declares none.
     pub(crate) inputs: Option<Vec<ShaderInputField>>,
-    /// The file asks for [`super::NOISE`].
+    /// The file asks for `thrum_noise`.
     pub(crate) noise: bool,
-    /// The file asks for [`super::VEIL`].
+    /// The file asks for `thrum_veil`.
     pub(crate) veil: bool,
     /// The file may say that a point of a surface is not there.
     pub(crate) cuts: bool,
@@ -95,26 +98,13 @@ impl Declared {
     }
 }
 
-struct Token<'a> {
-    text: &'a str,
-    at: usize,
-}
-
 /// Read what a hook declares, refusing a binding of its own and any `Inputs` the engine
 /// cannot bind, each at its place in the file.
 pub(crate) fn scan(name: &str, hook: &str, function: Function) -> Result<Declared, HookError> {
     let what = function.file();
     let code = without_comments(hook);
     let tokens = tokens(&code);
-    let refuse = |at: usize, message: String| {
-        let before = &hook[..at];
-        HookError {
-            file: name.into(),
-            line: 1 + before.matches('\n').count(),
-            column: 1 + before.rsplit('\n').next().unwrap_or("").chars().count(),
-            message,
-        }
-    };
+    let refuse = |at, message| HookError::at(name, hook, at, message);
     let mut declared = Declared::default();
     let mut depth = 0_i32;
     let mut index = 0;
@@ -172,16 +162,16 @@ pub(crate) fn scan(name: &str, hook: &str, function: Function) -> Result<Declare
     declared.noise = asks("thrum_noise");
     declared.veil = function == Function::Surface && asks("thrum_veil");
     let taken: fn(&str) -> bool = match function {
-        Function::Surface => super::is_taken,
+        Function::Surface => reserved::is_taken,
         // A browser takes a file that was checked before.
         #[cfg(not(target_arch = "wasm32"))]
         Function::Picture => |name| {
             name.starts_with("thrum")
                 || matches!(name, "inputs" | "made_values")
-                || super::TAKEN_PICTURE.binary_search(&name).is_ok()
+                || reserved::TAKEN_PICTURE.binary_search(&name).is_ok()
         },
         #[cfg(not(target_arch = "wasm32"))]
-        Function::Sprite => |name| super::TAKEN_SPRITE.binary_search(&name).is_ok(),
+        Function::Sprite => |name| reserved::TAKEN_SPRITE.binary_search(&name).is_ok(),
         #[cfg(target_arch = "wasm32")]
         _ => |_| false,
     };
@@ -256,13 +246,6 @@ fn names<'t, 'a>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'t Token<'a>>
     })
 }
 
-/// Where the file defines a function of this name.
-fn defines(tokens: &[Token<'_>], name: &str) -> Option<usize> {
-    let mut pairs = tokens.windows(2);
-    let found = pairs.find(|pair| pair[0].text == "fn" && pair[1].text == name)?;
-    Some(found[1].at)
-}
-
 /// The number that the file gives `const REACH`.
 fn reach(tokens: &[Token<'_>], code: &str) -> Option<f32> {
     let at = tokens
@@ -274,20 +257,6 @@ fn reach(tokens: &[Token<'_>], code: &str) -> Option<f32> {
     let number = code.get(from..to)?.trim().trim_end_matches('f');
     let metres: f32 = number.parse().ok()?;
     (metres.is_finite() && metres >= 0.0).then_some(metres)
-}
-
-pub(super) fn function_offset(hook: &str, function: Function) -> Option<usize> {
-    let code = without_comments(hook);
-    defines(&tokens(&code), function.name())
-}
-
-/// The function that a file draws with, from its own text.
-pub(super) fn drawn_by(hook: &str) -> Option<Function> {
-    let code = without_comments(hook);
-    let tokens = tokens(&code);
-    Function::ALL
-        .into_iter()
-        .find(|function| defines(&tokens, function.name()).is_some())
 }
 
 // A pre-existing hook may own the name at module scope (even after its use), in
@@ -426,83 +395,4 @@ fn inputs(
             index += 1;
         }
     }
-}
-
-/// The text with each comment replaced by spaces, so every offset stays where it was.
-fn without_comments(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = bytes.to_vec();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index..].starts_with(b"//") {
-            while index < bytes.len() && bytes[index] != b'\n' {
-                out[index] = b' ';
-                index += 1;
-            }
-        } else if bytes[index..].starts_with(b"/*") {
-            let mut depth = 0;
-            while index < bytes.len() {
-                if bytes[index..].starts_with(b"/*") {
-                    depth += 1;
-                    out[index] = b' ';
-                    out[index + 1] = b' ';
-                    index += 2;
-                } else if bytes[index..].starts_with(b"*/") {
-                    depth -= 1;
-                    out[index] = b' ';
-                    out[index + 1] = b' ';
-                    index += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    if bytes[index] != b'\n' {
-                        out[index] = b' ';
-                    }
-                    index += 1;
-                }
-            }
-        } else {
-            index += 1;
-        }
-    }
-    // Only ASCII bytes were replaced, by ASCII spaces, inside or after a comment's
-    // ASCII delimiters, except bytes of multi-byte characters inside a comment.
-    String::from_utf8(out).unwrap_or_else(|error| {
-        String::from_utf8_lossy(error.as_bytes())
-            .chars()
-            .map(|c| if c == '\u{FFFD}' { ' ' } else { c })
-            .collect()
-    })
-}
-
-fn tokens(code: &str) -> Vec<Token<'_>> {
-    let mut tokens = Vec::new();
-    let mut chars = code.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        if c.is_whitespace() {
-            continue;
-        }
-        if c.is_alphanumeric() || c == '_' {
-            let mut end = at + c.len_utf8();
-            while let Some(&(next, c)) = chars.peek() {
-                if c.is_alphanumeric() || c == '_' {
-                    end = next + c.len_utf8();
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            tokens.push(Token {
-                text: &code[at..end],
-                at,
-            });
-        } else {
-            tokens.push(Token {
-                text: &code[at..at + c.len_utf8()],
-                at,
-            });
-        }
-    }
-    tokens
 }

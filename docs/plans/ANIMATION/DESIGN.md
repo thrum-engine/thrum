@@ -237,7 +237,7 @@ inertialised like a change of gait.
 
 | Rule | Where |
 |---|---|
-| 256 joints, 8 feet, legs of 2 or 3 segments, 8 look joints, 8,192 baked frames a rig | `thrum-asset/src/animation.rs`, `animation/locomotion.rs` |
+| 256 joints, 8 feet, legs of 2 or 3 segments, 8 look joints, 8,192 baked frames a rig | `thrum-asset/src/animation/rig.rs`, `animation/locomotion.rs` |
 | Contact: within 5 mm of the lowest foot, moving under 0.03 m/s up or down and, in a gait, 0.05 m/s forwards | `thrum-cook/src/locomotion.rs` |
 | Gaits meet at the geometric mean of their speeds, or at the source's `band`, with 8% of hysteresis | `thrum-cook/src/locomotion.rs`, `HYSTERESIS` in `animation/body.rs` |
 | A held foot moves under 1 mm | `thrum-animation/tests/footing.rs`, `tests/ground.rs` |

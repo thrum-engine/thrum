@@ -1,6 +1,7 @@
 //! Keep names sorted. The renderer compares these tables to the declarations in both assembled modules.
 
 /// Global names in the display module before the game adds its file.
+#[cfg(not(target_arch = "wasm32"))]
 pub const TAKEN_PICTURE: &[&str] = &[
     "DISPLAY_OVERLAY_SHIFT",
     "EdrVertex",
@@ -90,6 +91,7 @@ pub const TAKEN_PICTURE: &[&str] = &[
 ];
 
 /// Global names in the lit sprite module before the game adds its file.
+#[cfg(not(target_arch = "wasm32"))]
 pub const TAKEN_SPRITE: &[&str] = &[
     "AxisSamples",
     "SPRITE_BOX",
@@ -145,3 +147,41 @@ pub const TAKEN_SPRITE: &[&str] = &[
     "widened_cdf",
     "widened_sample",
 ];
+
+/// Beginnings of the engine's own names in a module that holds a surface shader.
+const TAKEN_BEGINNINGS: [&str; 12] = [
+    "laid_", "Laid", "LAID", "GRAIN_", "live_", "Live", "LIVE_", "model_", "shaded_", "Shaded",
+    "SHADED_", "thrum_",
+];
+/// The engine's other names there.
+const TAKEN: [&str; 23] = [
+    "thrum",
+    "inputs",
+    "Surface",
+    "SurfaceSample",
+    "PointSample",
+    "ThrumClocks",
+    "ModelSurface",
+    "ViewRecord",
+    "ViewAuxRecord",
+    "MeshVertex",
+    "MaterialRecord",
+    "VertexOutput",
+    "view",
+    "view_aux",
+    "materials",
+    "base_textures",
+    "normal_textures",
+    "orm_textures",
+    "emissive_textures",
+    "material_sampler",
+    "scene_exposure",
+    "read_surface_material",
+    "MAX_FINITE_HALF",
+];
+
+/// Whether the engine has something of this name beside a surface shader.
+#[must_use]
+pub fn is_taken(name: &str) -> bool {
+    TAKEN.contains(&name) || TAKEN_BEGINNINGS.iter().any(|begin| name.starts_with(begin))
+}

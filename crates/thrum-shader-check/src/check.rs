@@ -2,7 +2,10 @@
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
-use super::{HookError, Placed, ShaderInputField};
+use crate::{
+    scan::ShaderInputField,
+    source::{HookError, Placed},
+};
 
 fn located(placed: &Placed<'_>, at: Option<naga::SourceLocation>, message: &str) -> HookError {
     let inside = at
@@ -49,7 +52,7 @@ pub(crate) fn check(placed: &Placed<'_>, code: &str) -> Result<naga::Module, Hoo
 }
 
 /// Check that a module of the file alone declares only what is the file's to declare, and its function as
-/// [`super::Function::signature`] has it. `takes` and `gives` name the types of the engine's.
+/// [`crate::source::Function::signature`] has it. `takes` and `gives` name the types of the engine's.
 pub(crate) fn own_function(
     placed: &Placed<'_>,
     code: &str,

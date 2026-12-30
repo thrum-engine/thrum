@@ -1,7 +1,11 @@
 //! The finished picture in a game's own hands: what the file is given, and what the display is told in a
 //! picture.
 
-use super::{Declared, Function, HookError, Placed, ShaderInputField, private_values, scan};
+use crate::preamble::private_values;
+use crate::{
+    scan::{Declared, ShaderInputField, scan},
+    source::{Function, HookError, Placed},
+};
 use std::sync::Arc;
 
 /// What stands before the file, on one line, so that the file's lines are one more than their own numbers.
@@ -66,7 +70,7 @@ impl PictureShader {
         };
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use super::{check, check_layout, floats, own_function};
+            use crate::check::{check, check_layout, floats, own_function};
             let placed = shader.placed();
             own_function(
                 &placed,

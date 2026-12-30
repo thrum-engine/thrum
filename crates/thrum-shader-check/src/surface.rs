@@ -1,6 +1,10 @@
 //! A surface of a game's own: what the file is given, and what the scene's shaders are told in a picture.
 
-use super::{Declared, Function, HookError, Placed, ShaderInputField, private_values, scan};
+use crate::preamble::private_values;
+use crate::{
+    scan::{Declared, ShaderInputField, scan},
+    source::{Function, HookError, Placed},
+};
 use std::sync::Arc;
 
 /// What stands before the file, on one line, so that the file's lines are one more than their own numbers.
@@ -15,44 +19,6 @@ struct PointSample { place: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, world: 
 pub const MAX_SURFACE_SHADERS: usize = 255;
 /// The most values that one thing may have of its own.
 pub const OWN_VALUES: usize = 4;
-
-/// Beginnings of the engine's own names in a module that holds a surface shader.
-const TAKEN_BEGINNINGS: [&str; 12] = [
-    "laid_", "Laid", "LAID", "GRAIN_", "live_", "Live", "LIVE_", "model_", "shaded_", "Shaded",
-    "SHADED_", "thrum_",
-];
-/// The engine's other names there.
-const TAKEN: [&str; 23] = [
-    "thrum",
-    "inputs",
-    "Surface",
-    "SurfaceSample",
-    "PointSample",
-    "ThrumClocks",
-    "ModelSurface",
-    "ViewRecord",
-    "ViewAuxRecord",
-    "MeshVertex",
-    "MaterialRecord",
-    "VertexOutput",
-    "view",
-    "view_aux",
-    "materials",
-    "base_textures",
-    "normal_textures",
-    "orm_textures",
-    "emissive_textures",
-    "material_sampler",
-    "scene_exposure",
-    "read_surface_material",
-    "MAX_FINITE_HALF",
-];
-
-/// Whether the engine has something of this name beside a surface shader.
-#[must_use]
-pub fn is_taken(name: &str) -> bool {
-    TAKEN.contains(&name) || TAKEN_BEGINNINGS.iter().any(|begin| name.starts_with(begin))
-}
 
 /// A game's `shade_surface`, checked.
 #[derive(Clone, Debug)]
@@ -125,7 +91,8 @@ impl SurfaceShader {
         let head = format!("{BEFORE}{hook}{}", private_values(&declared));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use super::{MOVES, check, check_layout, floats, own_function};
+            use crate::check::{check, check_layout, floats, own_function};
+            use crate::scan::MOVES;
             let function = Function::Surface;
             own_function(
                 &placed,

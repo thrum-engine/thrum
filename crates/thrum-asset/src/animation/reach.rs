@@ -3,7 +3,10 @@
 
 use glam::{Mat4, Quat, Vec3};
 
-use super::SkinnedProduct;
+use super::{
+    product::SkinnedProduct,
+    rig::{Joint, MAX_JOINTS},
+};
 
 /// Largest correction a reach may apply to an effector, in model units. Bounds the pose change
 /// so a skin's conservative clip radius plus this margin still covers the reached pose.
@@ -77,7 +80,7 @@ impl SkinnedProduct {
     /// Requests whose effector has fewer than three ancestors, or that are not finite, are
     /// ignored. Each correction is limited to [`MAX_REACH_CORRECTION`].
     pub fn reach(&self, reaches: &[LimbReach], global: &mut [Mat4], palette: &mut [Mat4]) {
-        let joints = self.skeleton.joints();
+        let joints = self.skeleton().joints();
         if global.len() != joints.len() || palette.len() != joints.len() {
             return;
         }
@@ -168,7 +171,7 @@ impl SkinnedProduct {
         reach: &LimbReach,
         global: &[Mat4],
     ) -> Option<(usize, usize, usize, Vec3)> {
-        let joints = self.skeleton.joints();
+        let joints = self.skeleton().joints();
         let effector = usize::from(reach.effector);
         if effector >= joints.len()
             || !reach.ground.iter().chain(&reach.pin).all(|v| v.is_finite())
@@ -200,24 +203,18 @@ impl SkinnedProduct {
     }
 }
 
-fn rotate_subtree(
-    joints: &[super::Joint],
-    global: &mut [Mat4],
-    root: usize,
-    pivot: Vec3,
-    rotation: Quat,
-) {
+fn rotate_subtree(joints: &[Joint], global: &mut [Mat4], root: usize, pivot: Vec3, rotation: Quat) {
     if !rotation.is_finite() {
         return;
     }
     let about =
         Mat4::from_translation(pivot) * Mat4::from_quat(rotation) * Mat4::from_translation(-pivot);
     // Palettes are limited to `MAX_JOINTS`, so one 256-bit mask marks the subtree.
-    let mut inside = [0_u64; super::MAX_JOINTS / 64];
-    let mark = |mask: &mut [u64; super::MAX_JOINTS / 64], i: usize| mask[i / 64] |= 1 << (i % 64);
-    let has = |mask: &[u64; super::MAX_JOINTS / 64], i: usize| mask[i / 64] & (1 << (i % 64)) != 0;
+    let mut inside = [0_u64; MAX_JOINTS / 64];
+    let mark = |mask: &mut [u64; MAX_JOINTS / 64], i: usize| mask[i / 64] |= 1 << (i % 64);
+    let has = |mask: &[u64; MAX_JOINTS / 64], i: usize| mask[i / 64] & (1 << (i % 64)) != 0;
     mark(&mut inside, root);
-    for index in root..joints.len().min(super::MAX_JOINTS) {
+    for index in root..joints.len().min(MAX_JOINTS) {
         let parent = joints[index].parent as usize;
         if index != root && parent < index && has(&inside, parent) {
             mark(&mut inside, index);

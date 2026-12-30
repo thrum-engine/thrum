@@ -120,8 +120,8 @@ The network admits ordered input to the match, while the session owns save and r
     and effects use that identity to act once.
 - **Animation follows motion.** `thrum-animation` works the pose out from the motion the world committed. It never moves
   the body, and a clip that carries travel or turning is refused when it is bound to its skeleton (`Clip::bind`,
-  `thrum-asset/src/animation.rs`). Letting a clip move the body lost: two writers of one transform disagree the first
-  time the body hits a wall.
+  `thrum-asset/src/animation/rig.rs`). If the clip could also move the body, the two positions would disagree at the
+  first wall.
 - **Quality never changes play.** No visual setting may change a contact, a query answer or a digest.
 - **Answers that arrive late name their question.** A water query carries its body, the body's generation, the tick it
   was posted on and the tick it is for (`thrum-water/src/query.rs`). A receiver checks them and has a fallback for a

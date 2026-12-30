@@ -1,5 +1,8 @@
 //! Sprite inputs, clocks and the file linked into each sprite pass.
-use super::{Declared, Function, HookError, Placed, ShaderInputField, scan};
+use crate::{
+    scan::{Declared, ShaderInputField, scan},
+    source::{Function, HookError, Placed},
+};
 use std::sync::Arc;
 
 const SAMPLE: &str = "struct SpriteSample { color: vec4<f32>, uv: vec2<f32>, tint: vec4<f32>, world_xy: vec2<f32>, }\n";
@@ -20,7 +23,7 @@ fn declarations(declared: &Declared) -> String {
         text.push_str(INPUTS);
     }
     if declared.noise {
-        text.push_str(crate::NOISE);
+        text.push_str(crate::preamble::NOISE);
     }
     text
 }
@@ -50,7 +53,7 @@ impl SpriteShader {
         let head = format!("{SAMPLE}{hook}\n{}", declarations(&declared));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            use crate::{check, check_layout, floats, own_function};
+            use crate::check::{check, check_layout, floats, own_function};
 
             let function = Function::Sprite;
             own_function(
@@ -120,9 +123,8 @@ fn placed<'a>(name: &'a str, hook: &'a str) -> Placed<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan as scan_file;
     fn scan(name: &str, hook: &str) -> Result<Declared, HookError> {
-        scan_file(name, hook, Function::Sprite)
+        crate::scan::scan(name, hook, Function::Sprite)
     }
 
     #[test]

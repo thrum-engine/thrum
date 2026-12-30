@@ -9,7 +9,6 @@
 //! bytes, resolved exactly as a native consumer resolves a mapped store.
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
 
 use crate::{
     AssetError, ContentHash, Head, Manifest, ManifestEntry, ProductBytes, ProductKind, Profile,
@@ -18,28 +17,10 @@ use crate::{
 
 #[cfg(target_arch = "wasm32")]
 mod browser;
+mod fetch;
 #[cfg(target_arch = "wasm32")]
 pub use browser::BrowserFetch;
-
-/// One HTTP reply as the client needs it: the status and the whole body.
-#[derive(Debug)]
-pub struct FetchReply {
-    /// HTTP status code.
-    pub status: u16,
-    /// Response body in aligned storage, so a verified product is used without another copy.
-    pub body: ProductBytes,
-}
-
-/// A GET transport for [`DevClient`].
-pub trait Fetch {
-    /// Request `url`. Implementations should start the request when this is called rather than
-    /// when the future is first polled, so the client can issue every missing product at once.
-    /// The future borrows neither the transport nor `url`.
-    ///
-    /// # Errors
-    /// [`AssetError::Transport`] when no reply arrives. Any status is a reply, not an error.
-    fn get(&self, url: &str) -> impl Future<Output = Result<FetchReply, AssetError>> + use<Self>;
-}
+pub use fetch::{Fetch, FetchReply};
 
 /// A loaded publication: its record, its validated manifest and the products this client's
 /// profile preferences resolve to.

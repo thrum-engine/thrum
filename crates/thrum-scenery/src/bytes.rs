@@ -2,7 +2,11 @@
 
 use std::fmt;
 
-use crate::{Kind, Lamp, Place, Thing, Value, Wish};
+use crate::level::{Kind, Lamp, Place, Thing, Value, Wish};
+
+pub(super) const MAGIC: [u8; 4] = *b"THRW";
+/// Raised when what a file says, or how it is made, changes.
+pub const VERSION: u32 = 1;
 
 /// How deep a property may hold others.
 const DEEPEST: usize = 8;
@@ -23,8 +27,7 @@ impl fmt::Display for Broken {
         match self {
             Self::Version(version) => write!(
                 f,
-                "it has version {version} of its format, and this engine reads version {}",
-                crate::VERSION
+                "it has version {version} of its format, and this engine reads version {VERSION}"
             ),
             Self::Short => f.write_str("it is cut short"),
             Self::Other => f.write_str("it is no such file, or was changed by hand"),
