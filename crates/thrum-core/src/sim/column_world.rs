@@ -7,7 +7,6 @@ mod digest_tests;
 pub(super) mod image;
 mod runs;
 mod slot;
-pub(super) use runs::Encoding;
 
 use changes::{DigestParts, Trail};
 use slot::Slot;
@@ -24,12 +23,14 @@ use std::{
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
-    ComponentKey, ComponentRegistry, ComponentSchemaId, ExecutionMode, Executor,
     column_store::{EntityBundle, StorageColumn, TypedStore},
-    component::{ColumnSource, Looked, OrderedColumn},
+    component::{ColumnSource, ComponentKey, ComponentSchemaId, Looked, OrderedColumn},
     dense_directory::{DenseDirectory, RowSwap},
+    image::Encoding,
     live_words::LiveWords,
-    schedule::SnapshotColumn,
+    runtime::dispatch::{ExecutionMode, Executor},
+    schedule::{ComponentRegistry, SnapshotColumn},
+    snapshot::StructuralChange,
     undo::{TypedUndo, UndoColumn},
 };
 
@@ -237,7 +238,7 @@ impl WorldUndo {
         }
     }
 
-    pub(super) fn restore(&mut self, world: &mut ColumnWorld, events: &[super::StructuralChange]) {
+    pub(super) fn restore(&mut self, world: &mut ColumnWorld, events: &[StructuralChange]) {
         self.note_restored(world);
         if let Some(directory) = &mut world.directory {
             for &swap in self.layout_swaps.iter().rev() {
@@ -257,7 +258,7 @@ impl WorldUndo {
         for (index, event) in events.iter().enumerate().rev() {
             let (recorded_slot, before) = self.slots[index];
             match event {
-                super::StructuralChange::Spawn(handle) => {
+                StructuralChange::Spawn(handle) => {
                     assert_eq!(handle.slot, recorded_slot, "recorded spawn slot");
                     let slot = handle.slot as usize;
                     let id = world.slots[slot].stable.expect("committed spawned ID");
@@ -272,7 +273,7 @@ impl WorldUndo {
                     world.live -= 1;
                     world.free.push(handle.slot);
                 }
-                super::StructuralChange::Despawn(handle) => {
+                StructuralChange::Despawn(handle) => {
                     assert_eq!(handle.slot, recorded_slot, "recorded despawn slot");
                     if before.generation != u64::MAX {
                         assert_eq!(world.free.pop(), Some(handle.slot), "reverse free order");
@@ -1347,11 +1348,7 @@ impl ColumnWorld {
         }
     }
 
-    pub(super) fn finalize_activity(
-        &mut self,
-        events: &[super::StructuralChange],
-        undo: &mut WorldUndo,
-    ) {
+    pub(super) fn finalize_activity(&mut self, events: &[StructuralChange], undo: &mut WorldUndo) {
         let Some(component) = self.activity_component else {
             return;
         };
@@ -1368,8 +1365,7 @@ impl ColumnWorld {
         self.changed[component] = changed;
         for event in events {
             let slot = match event {
-                super::StructuralChange::Spawn(handle)
-                | super::StructuralChange::Despawn(handle) => handle.slot,
+                StructuralChange::Spawn(handle) | StructuralChange::Despawn(handle) => handle.slot,
             };
             self.reconcile_activity(slot, Some(&mut *undo));
         }

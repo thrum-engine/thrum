@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Hands, Stretch};
+use super::told::{Hands, Stretch};
 use crate::protocol::Settings;
 
 /// What a search found, with the way to all of it. In another version of the game the same hands

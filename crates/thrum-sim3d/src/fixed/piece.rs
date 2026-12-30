@@ -8,7 +8,10 @@ use crate::{
     tree::{Bounds, Reach, Tree},
 };
 
-use super::{Heightfield, MeshSource, SourceError};
+use super::{
+    heightfield::Heightfield,
+    source::{MeshSource, SourceError},
+};
 
 /// A primitive of the fixed level as it was placed, given by
 /// [`crate::FixedLevel::visit_primitives`].

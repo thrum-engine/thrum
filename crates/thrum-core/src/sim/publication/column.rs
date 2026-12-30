@@ -3,16 +3,16 @@
 
 use std::{any::Any, mem::size_of};
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::sim::snapshot_ring::word_slots;
 use crate::sim::{
-    ComponentKey, Executor,
     column_store::TypedStore,
-    component::ColumnSource,
+    component::{ColumnSource, ComponentKey},
     dense_directory::DenseDirectory,
+    runtime::dispatch::Executor,
     snapshot_ring::WordIndex,
     undo::{TypedUndo, UndoColumn},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sim::{runtime::dispatch::ExecutionMode, snapshot_ring::word_slots};
 
 #[derive(Clone)]
 pub(super) struct ChangedColumn {
@@ -531,7 +531,7 @@ impl<T: PartialEq + Send + Sync + 'static> ErasedPublicationColumn for Publicati
         }
         let world = capture.world.typed::<T>();
         #[cfg(not(target_arch = "wasm32"))]
-        if capture.executor.mode() != crate::sim::ExecutionMode::Serial
+        if capture.executor.mode() != ExecutionMode::Serial
             && self.capacity > CAPTURE_CHUNK_ROWS
             && capture.work.may_cover(CAPTURE_CHUNK_ROWS)
             && Self::parallel_worthwhile(&mut capture)

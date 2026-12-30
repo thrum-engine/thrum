@@ -175,7 +175,7 @@ impl Pool {
     }
 
     fn help(&self, place: usize) {
-        let mut policy = crate::sim::FrameThread::default();
+        let mut policy = crate::sim::frame_threads::FrameThread::default();
         let mut answered = 0;
         loop {
             let mut calls = lock(&self.calls);

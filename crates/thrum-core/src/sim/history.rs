@@ -2,7 +2,7 @@
 
 use std::{collections::VecDeque, error::Error, mem::size_of, num::NonZeroUsize};
 
-use super::{
+use super::runtime::{
     GameRuntime, PublicationMode, RuntimeEndpoint, RuntimeError, RuntimeUndo, TickError, TickGame,
 };
 

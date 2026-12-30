@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::{ClockSample, WorldEpoch};
 
-use super::SnapshotId;
+use super::snapshot::SnapshotId;
 
 /// A publication's payload and its matching authority identity travel together.
 pub struct WorldPublication<P> {

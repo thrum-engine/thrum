@@ -16,9 +16,8 @@ use thrum_core::profile::{
 use thrum_sim3d::Vector3;
 
 use crate::{
-    NpcError,
+    Memory, NpcError, Percept, PerceptId,
     math::n,
-    senses::{Memory, Percept, PerceptId},
     smart::{Entity, SpotRef, Spots},
 };
 

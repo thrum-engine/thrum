@@ -1,12 +1,19 @@
 //! Portable world-image header, rule identity and validation errors.
 
-use super::ComponentSchemaId;
+use super::component::ComponentSchemaId;
 use crate::profile::StateDecodeError;
 
 pub(super) const MAGIC: [u8; 8] = *b"THRWIMG1";
 pub(super) const RUNS: [u8; 8] = *b"THRWIMR1";
 pub(super) const LENGTH_AT: usize = 40;
 pub(super) const HEADER_BYTES: usize = 48;
+
+/// The header selects one wire layout for every column in the image.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Encoding {
+    Canonical,
+    Runs,
+}
 
 /// Target-independent identity derived from the rule set and its build inputs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

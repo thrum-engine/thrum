@@ -1,9 +1,8 @@
 //! What a reader that keeps something worked out from the world asks to learn whether it still
 //! holds, and which slots to work out again.
 
-use super::{
-    ColumnRead, GameRuntime, ReadPermit, RegisteredWorldError, TickGame, WorldRead, WorldTxn,
-};
+use super::{ColumnRead, GameRuntime, ReadPermit, TickGame, WorldRead, WorldTxn};
+use crate::sim::column_world::RegisteredWorldError;
 use std::{fmt, marker::PhantomData};
 
 /// A moment in one component's record of written slots. Keep it beside the

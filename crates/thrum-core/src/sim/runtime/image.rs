@@ -1,8 +1,7 @@
 use crate::profile::{Digest, StateBytes, StateDecode, StateDecodeError, StateEncode, StateReader};
 use crate::sim::{
-    RuleSetIdentity, WorldImageError,
-    column_world::Encoding,
-    image::{HEADER_BYTES, LENGTH_AT, MAGIC, RUNS},
+    column_world::image::ImageDirectory,
+    image::{Encoding, HEADER_BYTES, LENGTH_AT, MAGIC, RUNS, RuleSetIdentity, WorldImageError},
 };
 
 use super::{GameRuntime, TickGame};
@@ -161,7 +160,7 @@ impl<G: TickGame> GameRuntime<G> {
         decode: impl FnOnce(
             u64,
             &mut StateReader<'_>,
-            crate::sim::ImageDirectory<'_>,
+            ImageDirectory<'_>,
         ) -> Result<R, StateDecodeError>,
     ) -> Result<R, WorldImageError> {
         if self.initial_published || self.tick != 0 || self.world.len() != 0 {

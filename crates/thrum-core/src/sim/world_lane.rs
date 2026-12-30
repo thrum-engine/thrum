@@ -12,7 +12,12 @@ use std::{
 
 use crate::{ClockSample, WorldEpoch};
 
-use super::{SnapshotId, WorldAdvance, WorldLifecycle, WorldPublication, WorldTask};
+use super::{
+    frame_threads::FrameThread,
+    snapshot::SnapshotId,
+    world_lifecycle::WorldLifecycle,
+    world_task::{WorldAdvance, WorldPublication, WorldTask},
+};
 
 /// Immutable summary from the exact update acknowledging one lifecycle request.
 /// Later world progress cannot change this reply's identity or clock sample.
@@ -540,7 +545,7 @@ fn run_world<T: WorldTask>(
     notify: &ExitNotify<'_, T::Page, T::Control, impl Fn()>,
 ) -> Result<(), WorldLaneFault> {
     let mut applied_controls = 0;
-    let mut policy = super::FrameThread::default();
+    let mut policy = FrameThread::default();
     loop {
         policy.starting();
         let (control, sequence, request) = {

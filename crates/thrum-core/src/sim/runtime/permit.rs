@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use crate::sim::SystemId;
+use crate::sim::schedule::SystemId;
 
 /// Compile-checked permission to edit one registered component.
 pub struct WritePermit<T: Send + Sync + 'static> {

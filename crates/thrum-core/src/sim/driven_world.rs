@@ -5,8 +5,11 @@ use std::{error::Error, fmt, num::NonZeroU32, time::Duration};
 use crate::ClockSample;
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::WorldUpdate;
-use super::{SnapshotId, WorldAdvance, WorldPublication};
+use super::world_task::{WorldTask, WorldUpdate};
+use super::{
+    snapshot::SnapshotId,
+    world_task::{WorldAdvance, WorldPublication},
+};
 
 /// Result of a driver's bounded advance.
 pub struct DrivenAdvance {
@@ -266,7 +269,7 @@ impl<D: WorldDriver> DrivenWorld<D> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl<D> super::WorldTask for DrivenWorld<D>
+impl<D> WorldTask for DrivenWorld<D>
 where
     D: WorldDriver + Send + 'static,
     D::Control: 'static,

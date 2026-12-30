@@ -107,7 +107,7 @@ pub(super) fn start<G: Game<World: Send, Scene: Send> + 'static>(
     current_extent: ExtentRequest,
     proof: Option<&super::qualification::WindowTransitionProof>,
     qualification: Option<&super::qualification::WindowQualification>,
-    display: Option<&super::WindowDisplayOptions>,
+    display: Option<&super::display::WindowDisplayOptions>,
     refresh_account: Arc<Mutex<Account>>,
 ) -> Result<RenderWorker<G>, String> {
     const {

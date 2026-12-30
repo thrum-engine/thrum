@@ -6,9 +6,11 @@ use std::any::Any;
 use crate::{Handle, StableId};
 
 use super::{
-    EntityWriter, RegisteredWorldError, StructuralChange, StructuralPermit, SystemId, WritePermit,
     column_store::EntityBundle,
-    column_world::{ColumnWorld, IdIndex, WorldUndo},
+    column_world::{ColumnWorld, EntityWriter, IdIndex, RegisteredWorldError, WorldUndo},
+    runtime::access::{StructuralPermit, WritePermit},
+    schedule::SystemId,
+    snapshot::StructuralChange,
 };
 
 type ValueAt<C> = fn(&C, usize) -> &dyn Any;

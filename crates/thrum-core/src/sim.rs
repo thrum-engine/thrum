@@ -41,12 +41,12 @@ pub use publication::{
     PublicationChanges, PublicationPage, PublicationStamp, PublishedColumn, index::PublicationIndex,
 };
 pub use runtime::{
-    ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor, GameRuntime, LiveSlot,
-    PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleBarrier, RuleColumn, RuleRows,
-    RuleStorage, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError, RuntimeUndo,
-    StructuralPermit, SystemPermits, TickError, TickGame, WorldRead, WorldTxn, WritePermit,
-    WriteRead2,
+    ColumnRead, GameRuntime, LiveSlot, PublicationMode, Read2, ReadPermit, RegisteredSystem,
+    RuleBarrier, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError, RuntimeUndo,
+    SystemPermits, TickError, TickGame, WorldRead, WorldTxn, WriteRead2,
+    access::{RuleColumn, RuleRows, RuleStorage, StructuralPermit, WritePermit},
     changes::{ChangePoint, ChangedSlots},
+    dispatch::{Crew, CrewPolicy, CrewSide, ExecutionMode, Executor},
 };
 pub use schedule::{
     Access, AccessKey, AccessMode, ComponentRegistry, RegistrationError, Schedule, ScheduleError,

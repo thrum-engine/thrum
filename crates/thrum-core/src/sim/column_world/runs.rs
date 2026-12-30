@@ -5,12 +5,7 @@
 use crate::profile::{Digest, StateDecode, StateDecodeError as Error, StateEncode, StateReader};
 
 use super::slot::Slot;
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::sim) enum Encoding {
-    Canonical,
-    Runs,
-}
+use crate::sim::image::Encoding;
 
 pub(super) fn write_runs(used: &[Slot], capacity: usize, sink: &mut Digest<'_>) {
     // An undone birth may have extended the local scan bound. Coalesce

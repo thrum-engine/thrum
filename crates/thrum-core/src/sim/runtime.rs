@@ -1,14 +1,16 @@
 //! Generic fixed-tick authority boundary. Games own component types, candidate
 //! work and rules; the engine owns registered storage and complete publication.
 
+pub(super) mod access;
 pub(super) mod changes;
 mod dirty;
+pub(super) mod dispatch;
 mod executor;
 mod image;
 mod permit;
+use access::{StructuralPermit, WritePermit};
 use dirty::DirectDirty;
-pub use executor::{CrewPolicy, CrewSide, ExecutionMode, Executor};
-pub use permit::{StructuralPermit, WritePermit};
+use dispatch::{CrewPolicy, ExecutionMode, Executor};
 
 use std::{
     collections::BTreeMap,
@@ -24,23 +26,22 @@ use std::{
 };
 
 pub(super) mod crew;
-pub use crew::Crew;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(1);
 
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
-    AccessMode, ComponentKey, ComponentRegistry, DirtyPage, Schedule, ScheduleError, SnapshotRing,
-    StructuralChange, SystemId, SystemSpec,
     column_store::TypedStore,
     column_world::{
         ChunkedVisit, ColumnWorld, EntityWriter, PreparedRead2, RegisteredWorldError, WorldCapture,
         WorldUndo,
     },
+    component::{ComponentKey, ComponentSchemaId},
     publication::{PublicationCapture, PublicationPage},
-    snapshot::TimelineId,
-    snapshot_ring::{PublicationBusy, PublicationLane},
+    schedule::{AccessMode, ComponentRegistry, Schedule, ScheduleError, SystemId, SystemSpec},
+    snapshot::{StructuralChange, TimelineId},
+    snapshot_ring::{DirtyPage, PublicationBusy, PublicationLane, SnapshotRing},
     transaction::{Edit, EditError, EditScratch, EditWriter, ValidatedEdits},
 };
 
@@ -648,8 +649,8 @@ impl<G: TickGame> GameRuntime<G> {
     pub fn world_digest(
         &self,
         resources: &impl crate::profile::StateEncode,
-        mut partial: impl FnMut(super::ComponentSchemaId, u64),
-    ) -> Result<u64, super::ComponentSchemaId> {
+        mut partial: impl FnMut(ComponentSchemaId, u64),
+    ) -> Result<u64, ComponentSchemaId> {
         use crate::profile::{Digest, StateEncode};
         let mut digest = Digest::default();
         self.tick.encode(&mut digest);
@@ -1852,7 +1853,6 @@ impl<G: TickGame> GameRuntime<G> {
 }
 
 mod rule_storage;
-pub use rule_storage::{RuleColumn, RuleRows, RuleStorage};
 
 /// Exclusive interval between applying an ordered rule’s structural edits
 /// and checking its invariants. No row projection can cross this interval.

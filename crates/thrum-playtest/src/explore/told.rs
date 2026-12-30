@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::Temper;
+use super::archive::Temper;
 use crate::protocol::{FailureKind, Settings};
 
 /// What a game's exploring player is asked for.

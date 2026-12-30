@@ -6,12 +6,14 @@ use std::mem::size_of;
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
-    ComponentKey, ComponentRegistry, DirtyPage, Executor, SnapshotId, StructuralChange,
     column_world::{ColumnWorld, WorldUndo},
+    component::ComponentKey,
     dense_directory::DenseDirectory,
     live_words::LiveWords,
-    snapshot::TimelineId,
-    snapshot_ring::{WordIndex, word_slots},
+    runtime::{access::RuleColumn, dispatch::Executor},
+    schedule::ComponentRegistry,
+    snapshot::{SnapshotId, StructuralChange, TimelineId},
+    snapshot_ring::{DirtyPage, WordIndex, word_slots},
 };
 
 pub(super) mod column;
@@ -476,10 +478,8 @@ impl PublicationPage {
 
     /// Bind an inert, typed address for a scoped read-only projection.
     /// Rows supplied by `visit_rows` may be read while this page stays borrowed.
-    pub fn projection_column<T: 'static>(&self) -> Option<super::RuleColumn<T>> {
-        Some(super::RuleColumn::published(
-            self.column::<T>()?.projection(),
-        ))
+    pub fn projection_column<T: 'static>(&self) -> Option<RuleColumn<T>> {
+        Some(RuleColumn::published(self.column::<T>()?.projection()))
     }
     /// Bind an immutable column for repeated checked reads of a page.
     /// A component excluded from publication reads as absent for every row.

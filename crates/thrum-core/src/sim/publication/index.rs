@@ -3,8 +3,11 @@
 
 use std::sync::Arc;
 
-use super::{PublicationColumns, PublicationPage, SelectedColumn, StructuralChange};
-use crate::{Handle, StableId, sim::column_world::IdIndex};
+use super::{PublicationColumns, PublicationPage, SelectedColumn};
+use crate::{
+    Handle, StableId,
+    sim::{column_world::IdIndex, snapshot::StructuralChange, snapshot_ring::WordIndex},
+};
 
 /// The only reverse identity table needed across all views of this publication.
 /// Ordinary advances cost the number of net spawns and despawns. Jumping over an
@@ -100,7 +103,7 @@ impl PublicationPage {
             pair_valid: self.pair_valid.clone(),
             identities: Vec::new(),
             scratch_words: Vec::new(),
-            work: super::WordIndex::default(),
+            work: WordIndex::default(),
             candidates: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             endpoint: Vec::new(),

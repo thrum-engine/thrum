@@ -1,9 +1,15 @@
 use crate::profile::{Digest, StateDecode, StateDecodeError as DecodeError, StateReader};
 
-use super::{
-    ColumnWorld, DenseDirectory, Encoding, IdIndex, Slot, StableId, StorageColumn, runs, tick_index,
+use super::{ColumnWorld, IdIndex, runs, slot::Slot, tick_index};
+use crate::{
+    StableId,
+    sim::{
+        column_store::StorageColumn,
+        component::ComponentSchemaId,
+        dense_directory::DenseDirectory,
+        image::{Encoding, WorldImageError},
+    },
 };
-use crate::sim::{ComponentSchemaId, WorldImageError};
 
 pub(in crate::sim) struct DecodedWorld {
     slots: Vec<Slot>,

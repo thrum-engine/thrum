@@ -573,9 +573,9 @@ use std::{any::Any, mem::size_of};
 
 use super::{
     column_store::{EntityBundle, Pending, PendingValue, StorageColumn, TypedStore},
-    column_world::Encoding,
     component::{ColumnSource, ComponentKey, ComponentSchemaId, OrderedColumn},
     dense_directory::DenseDirectory,
+    image::Encoding,
     publication::column::{PublicationColumn, PublicationFactory},
 };
 

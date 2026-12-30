@@ -5,8 +5,11 @@ use std::{error::Error, fmt, time::Duration};
 use crate::{ClockConfig, ClockError, ClockSample, ClockState, TickClock};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::WorldUpdate;
-use super::{SnapshotId, WorldAdvance, WorldPublication};
+use super::world_task::{WorldTask, WorldUpdate};
+use super::{
+    snapshot::SnapshotId,
+    world_task::{WorldAdvance, WorldPublication},
+};
 
 /// Output of one successfully committed game tick.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -277,7 +280,7 @@ impl<G: WorldGame> ClockedWorld<G> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl<G> super::WorldTask for ClockedWorld<G>
+impl<G> WorldTask for ClockedWorld<G>
 where
     G: WorldGame + Send + 'static,
     G::Control: 'static,
