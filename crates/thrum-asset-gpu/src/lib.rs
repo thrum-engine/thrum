@@ -183,129 +183,6 @@ pub use thrum_render::products::{
     CookedSource, RemoteFeed, profile_choice, texture_profiles, volume_profiles, wgpu_format,
 };
 
-/// Render-thread preparation state of a remote feed.
-struct Remote {
-    loader: load::Loader,
-    feed: RemoteFeed,
-    /// Feed serial and drawn generation last considered for preparation.
-    seen: Option<(u64, Option<thrum_asset::Head>, load::Demand, load::Demand)>,
-    /// Products of the drawn set, reused by later generations.
-    confirmed: load::Confirmed,
-    /// Staging of the newest prepared generation, filled as chunks free up.
-    filler: Option<staging::Filler>,
-    restore: Option<(Arc<RemoteGeneration>, load::RestoreAttempt)>,
-    refused_restore: Option<thrum_asset::Head>,
-    /// Feed serial last refused for a different device generation or choice.
-    stale: Option<u64>,
-}
-
-impl Remote {
-    /// A restore carries the previous device's fetch. When that fetch was made for another
-    /// profile choice its bytes cannot install here, so the restore takes the feed's fetch of
-    /// the same publication for this device's choice. Until that arrives the restore waits; once
-    /// the feed holds this choice's fetch of another publication, the client has moved on and
-    /// the restore gives up its priority.
-    fn restore_from_this_choice(&mut self) {
-        let choice = &self.loader.choice;
-        let Some((generation, attempt)) = &mut self.restore else {
-            return;
-        };
-        if generation.choice().is_none_or(|stamped| stamped == choice) {
-            return;
-        }
-        let Some((_, latest)) = self
-            .feed
-            .latest()
-            .filter(|(_, latest)| latest.choice().is_none_or(|stamped| stamped == choice))
-        else {
-            return;
-        };
-        if latest.head() == attempt.head {
-            *generation = latest;
-        } else {
-            self.restore = None;
-            self.seen = None;
-        }
-    }
-
-    fn prepare_newest(&mut self, mailbox: &load::Mailbox, stop: &AtomicBool) {
-        let demand = self.loader.config.demand();
-        if let Some((_, attempt)) = &self.restore
-            && (attempt.refused() || Some(attempt.head) == self.confirmed.head)
-        {
-            if attempt.refused() {
-                self.refused_restore = Some(attempt.head);
-            }
-            self.restore = None;
-            // The first live feed entry may have the same serial as the retained restore.
-            self.seen = None;
-        }
-        self.restore_from_this_choice();
-        let selected = self
-            .restore
-            .as_ref()
-            .map(|(generation, _)| (0, Arc::clone(generation)))
-            .or_else(|| self.feed.latest());
-        // Bytes fetched for another device generation, or another choice, never publish.
-        let selected = selected.filter(|(serial, generation)| {
-            let foreign = generation
-                .choice()
-                .is_some_and(|choice| *choice != self.loader.choice);
-            if foreign && self.stale != Some(*serial) {
-                self.stale = Some(*serial);
-                self.loader.refuse_choice(generation.choice());
-            }
-            !foreign
-        });
-        if let Some((serial, generation)) = selected
-            && Some(generation.head()) != self.refused_restore
-            && let considered = Some((
-                serial,
-                self.confirmed.head,
-                self.confirmed.demand.clone(),
-                demand.clone(),
-            ))
-            && considered != self.seen
-        {
-            self.seen = considered;
-            if Some(generation.head()) != self.confirmed.head || self.confirmed.demand != demand {
-                self.filler = self.loader.prepare_remote(
-                    &generation,
-                    &demand,
-                    &self.confirmed,
-                    mailbox,
-                    stop,
-                    self.restore.as_ref().map(|(_, attempt)| attempt.clone()),
-                );
-            }
-        }
-        // Keep the browser's sprite loop moving while a large sheet is staged.
-        // The legacy 3D path still fills every free chunk in one call.
-        let limit = if self.loader.config.sheet_leases.is_empty()
-            && self.loader.config.font_leases.is_empty()
-        {
-            usize::MAX
-        } else {
-            1
-        };
-        let progress = self
-            .filler
-            .as_mut()
-            .map(|filler| filler.fill_available(limit));
-        match progress {
-            None | Some(staging::Progress::Waiting) => {}
-            Some(staging::Progress::Failed(reason)) => {
-                self.loader.fail(stop, &reason);
-                self.filler = None;
-                if let Some((_, attempt)) = &self.restore {
-                    attempt.refuse();
-                }
-            }
-            Some(staging::Progress::Done | staging::Progress::Stopped) => self.filler = None,
-        }
-    }
-}
-
 /// Whether foliage frustum and caster culling runs, or is bypassed for boundary witnesses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FoliageCulling {
@@ -914,7 +791,7 @@ struct Live {
     #[cfg(feature = "fault-probe")]
     retired_loaders: Option<Sender<JoinHandle<()>>>,
     /// Remote feed prepared on the render thread, instead of a loader thread.
-    remote: Option<Remote>,
+    remote: Option<load::Remote>,
     /// Newest staged set not yet taken by the render thread.
     mailbox: Arc<load::Mailbox>,
     resident_tx: Sender<Arc<load::ResidentSet>>,
@@ -1649,19 +1526,11 @@ impl CookedAssets {
                 handle
             }
             CookedSource::Remote(feed) => {
-                let state = Remote {
-                    loader,
-                    feed: feed.clone(),
-                    seen: None,
-                    confirmed,
-                    filler: None,
-                    restore: self.drawn_restore.as_ref().and_then(|(head, source)| {
-                        Some((source.clone()?, load::RestoreAttempt::new(*head)))
-                    }),
-                    refused_restore: None,
-                    stale: None,
-                };
-                remote = Some(state);
+                let retained = self
+                    .drawn_restore
+                    .as_ref()
+                    .and_then(|(_, source)| source.clone());
+                remote = Some(load::Remote::new(loader, feed.clone(), confirmed, retained));
                 None
             }
         };
@@ -2066,7 +1935,7 @@ impl thrum_render::contribution::RenderFeature for CookedAssets {
             live.pending.is_none()
                 && live.tentative.is_none()
                 && live.mailbox.settled()
-                && live.remote.as_ref().is_none_or(Remote::settled)
+                && live.remote.as_ref().is_none_or(load::Remote::settled)
                 && self.material.settled()
         })
     }
@@ -2943,7 +2812,7 @@ impl FeatureEntry for CookedAssets {
             self.lease.commit_font(font_stamp(&set));
             live.resident_tx.send(Arc::clone(&set)).ok();
             if let Some(remote) = live.remote.as_mut() {
-                remote.confirmed = load::Loader::confirm(&set);
+                remote.confirm(&set);
             }
             let serial = live.residency.publish(&set);
             published = Some(serial);
