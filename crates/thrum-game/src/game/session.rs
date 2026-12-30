@@ -166,12 +166,13 @@ pub(super) mod held;
 pub(super) mod network;
 #[cfg(feature = "multiplayer")]
 use super::multiplayer::{MatchScreen, connection::MatchConnection};
+mod controls;
 use super::recording::state::RecordingState;
 use super::save::SaveCoordinator;
-use crate::{
-    run::input::TickInputs,
-    runtime::{EventBuffers, TripOutputs},
-};
+#[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
+use crate::run::input::TickInputs;
+use crate::runtime::{EventBuffers, TripOutputs};
+use controls::InputQueue;
 use {
     super::{input, recording, save, seat},
     crate::run::WorldRun,
@@ -257,17 +258,6 @@ pub(super) struct RunSession {
     network: MatchState,
 }
 
-/// Events and controls staged for the next admission.
-pub(super) struct InputQueue {
-    pub(super) pending_commands: Vec<crate::input::command::Message>,
-    pub(super) inputs: TickInputs,
-    pub(super) sampler: input::Sampler,
-    pub(super) input_scene: Option<u64>,
-    /// The pads a test or a tool plugged in, beside those of the machine.
-    pub(super) pretended: Vec<(crate::PadId, crate::__derive::PadReading)>,
-    pub(super) pads_made: u64,
-}
-
 /// Storage bindings, launch settings and notices that live across a change of scene.
 pub(super) struct SessionServices {
     pub(super) restart_warning: Option<String>,
@@ -327,14 +317,7 @@ impl RunSession {
             world: seat::WorldSeat::new(world),
             record: RecordingState::new(initial_entry, initial_image),
             saves: SaveCoordinator::new(storage),
-            controls: InputQueue {
-                pending_commands: Vec::new(),
-                inputs: TickInputs::default(),
-                sampler,
-                input_scene: None,
-                pretended: Vec::new(),
-                pads_made: 0,
-            },
+            controls: InputQueue::new(sampler),
             services: SessionServices {
                 restart_warning,
                 #[cfg(feature = "dev")]

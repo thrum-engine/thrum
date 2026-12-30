@@ -68,7 +68,7 @@ impl TestGame {
     pub(in crate::game) fn dev_mark(&mut self) -> Result<Value> {
         let limit = self.rewindable()?;
         if self.session.record().recording.is_none()
-            || !self.session.controls().pending_commands.is_empty()
+            || self.session.controls().has_commands()
             || !self
                 .screens
                 .active_mut()

@@ -777,7 +777,10 @@ fn read_commands(
                 schema,
                 reader,
             )?;
-            Ok(Message { player, value })
+            program
+                .command_readers
+                .restored(player, value)
+                .ok_or(StateDecodeError::Invalid)
         })
         .collect()
 }

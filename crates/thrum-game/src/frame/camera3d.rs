@@ -1042,8 +1042,9 @@ impl Camera3d {
         self.kicks.carry(&from.kicks);
     }
 
-    /// Forget every kick: the world went back to before them.
+    /// The world went back to before the kick or shake.
     pub(crate) fn still(&mut self) {
+        self.shake = None;
         self.kicks.clear();
     }
 

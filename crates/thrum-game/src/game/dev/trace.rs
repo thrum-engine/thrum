@@ -497,7 +497,7 @@ impl Screen {
         let commands = input
             .commands
             .iter()
-            .map(|m| json!({"seat":m.player.seat(),"type":crate::names::presented(m.name()),"fields":m.value.read_fields(&game.session.world().authority().layers)}))
+            .map(|m| json!({"seat":m.player().seat(),"type":crate::names::presented(m.name()),"fields":m.value().read_fields(&game.session.world().authority().layers)}))
             .collect::<Vec<_>>();
         let mut replies=input.replies.iter().map(|r|{
             use crate::Data;

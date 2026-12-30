@@ -179,18 +179,6 @@ impl<T: ShaderValue> ShaderInput<T> {
     }
 }
 
-/// The number that a shader's or a field's name goes by in a material, as `thrum-render`'s `field_key` has it.
-pub(crate) const fn key(name: &str) -> u32 {
-    let bytes = name.as_bytes();
-    let mut hash = 0x811c_9dc5_u32;
-    let mut at = 0;
-    while at < bytes.len() {
-        hash = (hash ^ bytes[at] as u32).wrapping_mul(0x0100_0193);
-        at += 1;
-    }
-    if hash == 0 { 1 } else { hash }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ShaderEntry {
     pub(crate) shader: &'static str,

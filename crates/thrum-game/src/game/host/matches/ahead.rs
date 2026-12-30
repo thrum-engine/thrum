@@ -548,18 +548,9 @@ impl TestGame {
     /// The screen's functions hear of ticks from the world's own again, after the ones they have.
     fn hear_from_here(&mut self) {
         let tick = self.session.world().tick();
-        if let Some(events) = self.screens.active_mut().events_mut() {
-            let lost = events.truncate(tick);
-            let restored = events.counts_through(Some(tick));
-            for callback in self.definition.frames().iter().flatten() {
-                callback.rewind(
-                    self.screens.active_mut().primary_mut(),
-                    tick,
-                    &restored,
-                    lost,
-                );
-            }
-        }
+        self.screens
+            .active_mut()
+            .rewind_events(tick, self.definition.frames());
     }
 }
 

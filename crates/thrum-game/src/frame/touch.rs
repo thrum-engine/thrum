@@ -1,28 +1,16 @@
 //! Virtual touch stick, look drag and touch buttons for touch viewports and iOS.
 
+use super::button::ButtonState;
 use crate::InputContext;
 
 pub use crate::input::bindings::TouchBinding;
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each says one thing about the button, and they change apart"
-)]
 #[derive(Clone, Copy, Default)]
-pub(crate) struct TouchButtonState {
-    pub(crate) label: &'static str,
-    pub(crate) center: [f32; 2],
-    pub(crate) radius: f32,
-    pub(crate) held: bool,
-    pub(crate) epoch: u64,
-    pub(crate) shared: bool,
-    pub(crate) frames: usize,
-    pub(crate) context_frames: usize,
-    pub(crate) shared_frames: usize,
-    pub(crate) ticks: usize,
-    pub(crate) released: bool,
-    /// Whether its last press put it on, for a player who presses once in place of holding.
-    pub(crate) latched: bool,
+pub(super) struct TouchButtonState {
+    label: &'static str,
+    center: [f32; 2],
+    radius: f32,
+    state: ButtonState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,13 +65,14 @@ pub(crate) struct TouchState {
     pub(crate) has_look: bool,
     pub(crate) has_tap: bool,
     has_pinch: bool,
-    pub(crate) buttons: Vec<TouchButtonState>,
-    pub(crate) tap: TouchButtonState,
+    buttons: Vec<TouchButtonState>,
+    pub(super) tap: ButtonState,
     pub(crate) stick: Option<ActiveStick>,
     look: Option<(u64, [f32; 2])>,
     drag: Option<(u64, f32)>,
     pub(crate) drag_x: f32,
-    button_contacts: Vec<(u64, usize)>,
+    // A held button can move to another slot when the scene changes.
+    button_contacts: Vec<(u64, &'static str)>,
     tap_contact: Option<u64>,
     /// The first two fingers that are on no button and not on the stick, while a pinch is bound.
     fingers: Vec<(u64, [f32; 2])>,
@@ -104,7 +93,7 @@ impl Default for TouchState {
             has_tap: false,
             has_pinch: false,
             buttons: Vec::new(),
-            tap: TouchButtonState::default(),
+            tap: ButtonState::default(),
             stick: None,
             look: None,
             drag: None,
@@ -126,8 +115,9 @@ impl TouchState {
     pub(crate) fn widget(&self, id: u64) -> Option<(&'static str, Option<&'static str>)> {
         if self.stick.is_some_and(|s| s.contact == id) {
             Some(("Touch::stick", None))
-        } else if let Some((_, index)) = self.button_contacts.iter().find(|(held, _)| *held == id) {
-            Some(("Touch::button", Some(self.buttons[*index].label)))
+        } else if let Some(&(_, label)) = self.button_contacts.iter().find(|(held, _)| *held == id)
+        {
+            Some(("Touch::button", Some(label)))
         } else if self.drag.is_some_and(|(held, _)| held == id) {
             Some(("Touch::drag_x", None))
         } else if self.fingers.len() == 2 && self.fingers.iter().any(|(held, _)| *held == id) {
@@ -247,7 +237,7 @@ impl TouchState {
         }
         if !has_tap {
             self.tap_contact = None;
-            self.tap.held = false;
+            self.tap.cancel_hold();
         }
         let changed = self.buttons.len() != labels.len()
             || self.buttons.iter().zip(&labels).any(|(b, &l)| b.label != l);
@@ -266,7 +256,7 @@ impl TouchState {
                 })
                 .collect();
             self.button_contacts
-                .retain(|(_, idx)| *idx < self.buttons.len());
+                .retain(|(_, label)| self.buttons.iter().any(|button| button.label == *label));
             self.layout_buttons();
         }
     }
@@ -296,11 +286,11 @@ impl TouchState {
     pub(crate) fn down(&mut self, id: u64, pos: [f32; 2], epoch: u64, accepts_play_presses: bool) {
         self.visible = true;
         // 1. Drawn touch buttons always take priority and never leak touches underneath.
-        for (index, button) in self.buttons.iter_mut().enumerate() {
+        for button in &mut self.buttons {
             let dist = (pos[0] - button.center[0]).hypot(pos[1] - button.center[1]);
             if dist <= button.radius * 1.15 {
-                self.button_contacts.push((id, index));
-                press_button(button, epoch, accepts_play_presses);
+                self.button_contacts.push((id, button.label));
+                button.state.transition(true, epoch, accepts_play_presses);
                 return;
             }
         }
@@ -346,7 +336,7 @@ impl TouchState {
         // 6. Fallback tap anywhere else.
         if self.has_tap && self.tap_contact.is_none() {
             self.tap_contact = Some(id);
-            press_button(&mut self.tap, epoch, accepts_play_presses);
+            self.tap.transition(true, epoch, accepts_play_presses);
         }
     }
 
@@ -427,14 +417,14 @@ impl TouchState {
     pub(crate) fn up(&mut self, id: u64) {
         self.end_pinch(id);
         if let Some(pos) = self.button_contacts.iter().position(|(c, _)| *c == id) {
-            let (_, index) = self.button_contacts.remove(pos);
-            let still_held = self.button_contacts.iter().any(|(_, idx)| *idx == index);
-            if !still_held
-                && let Some(button) = self.buttons.get_mut(index)
-                && button.held
+            let (_, label) = self.button_contacts.remove(pos);
+            let still_held = self
+                .button_contacts
+                .iter()
+                .any(|(_, other)| *other == label);
+            if !still_held && let Some(button) = self.buttons.iter_mut().find(|b| b.label == label)
             {
-                button.held = false;
-                button.released = true;
+                button.state.release();
             }
             return;
         }
@@ -457,14 +447,11 @@ impl TouchState {
         }
         if self.tap_contact == Some(id) {
             self.tap_contact = None;
-            if self.tap.held {
-                self.tap.held = false;
-                self.tap.released = true;
-            }
+            self.tap.release();
         }
     }
 
-    pub(crate) fn context_changed(&mut self) {
+    fn forget_contacts(&mut self) {
         self.stick = None;
         self.look = None;
         self.drag = None;
@@ -472,69 +459,69 @@ impl TouchState {
         self.button_contacts.clear();
         self.tap_contact = None;
         self.fingers.clear();
-        for button in &mut self.buttons {
-            button.context_frames = 0;
-            button.shared_frames = 0;
-            button.ticks = 0;
-            button.held = false;
+    }
+
+    fn states(&mut self) -> impl Iterator<Item = &mut ButtonState> {
+        self.buttons
+            .iter_mut()
+            .map(|button| &mut button.state)
+            .chain(std::iter::once(&mut self.tap))
+    }
+
+    #[cfg(all(
+        thrum_play,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    pub(super) fn button_held(&self) -> bool {
+        self.tap.physical().held
+            || self
+                .buttons
+                .iter()
+                .any(|button| button.state.physical().held)
+    }
+
+    pub(crate) fn context_changed(&mut self) {
+        self.forget_contacts();
+        for button in self.states() {
+            button.context_changed();
+            button.cancel_hold();
         }
-        self.tap.context_frames = 0;
-        self.tap.shared_frames = 0;
-        self.tap.ticks = 0;
-        self.tap.held = false;
     }
 
     /// The buttons and the tap, with what went down or up since the last picture.
-    pub(super) fn pressed(&self) -> (Vec<TouchButtonState>, TouchButtonState) {
+    pub(super) fn pressed(&self) -> (Vec<TouchButtonState>, ButtonState) {
         (self.buttons.clone(), self.tap)
     }
 
-    pub(super) fn take_back(&mut self, (buttons, tap): (Vec<TouchButtonState>, TouchButtonState)) {
+    pub(super) fn take_back(&mut self, (buttons, tap): (Vec<TouchButtonState>, ButtonState)) {
         self.buttons = buttons;
         self.tap = tap;
     }
 
     pub(crate) fn finish_frame(&mut self) {
-        for button in &mut self.buttons {
-            button.frames = 0;
-            button.context_frames = 0;
-            button.shared_frames = 0;
-            button.released = false;
+        for button in self.states() {
+            button.finish_frame();
         }
-        self.tap.frames = 0;
-        self.tap.context_frames = 0;
-        self.tap.shared_frames = 0;
-        self.tap.released = false;
     }
 
     pub(crate) fn finish_tick(&mut self) {
-        for button in &mut self.buttons {
-            button.ticks = 0;
+        for button in self.states() {
+            button.finish_tick();
         }
-        self.tap.ticks = 0;
     }
 
     pub(crate) fn release_all(&mut self) {
-        self.stick = None;
-        self.look = None;
-        self.drag = None;
-        self.drag_x = 0.0;
-        self.button_contacts.clear();
-        self.tap_contact = None;
-        self.fingers.clear();
-        for button in &mut self.buttons {
-            button.held = false;
-            button.frames = 0;
-            button.context_frames = 0;
-            button.shared_frames = 0;
-            button.ticks = 0;
-            button.released = false;
+        self.forget_contacts();
+        for button in self.states() {
+            *button = ButtonState::default();
         }
-        self.tap = TouchButtonState::default();
     }
 
-    pub(crate) fn button(&self, label: &str) -> Option<TouchButtonState> {
-        self.buttons.iter().find(|b| b.label == label).copied()
+    pub(super) fn button(&self, label: &str) -> Option<ButtonState> {
+        self.buttons
+            .iter()
+            .find(|b| b.label == label)
+            .map(|b| b.state)
     }
 
     pub(crate) fn button_center(&self, label: &str) -> Option<[f32; 2]> {
@@ -574,7 +561,7 @@ impl TouchState {
                     label: b.label,
                     center: b.center,
                     radius: b.radius,
-                    pressed: b.held,
+                    pressed: b.state.physical().held,
                 })
                 .collect(),
         })
@@ -600,19 +587,31 @@ fn clamp_in_safe((origin, size): ([f32; 2], [f32; 2]), pos: [f32; 2], radius: f3
     [x, y]
 }
 
-fn press_button(button: &mut TouchButtonState, epoch: u64, accepts_play_presses: bool) {
-    if !button.held {
-        button.latched = button.epoch != epoch || !button.latched;
-        button.epoch = epoch;
-        button.shared = accepts_play_presses;
-        button.frames = button.frames.saturating_add(1);
-        button.context_frames = button.context_frames.saturating_add(1);
-        if button.shared {
-            button.shared_frames = button.shared_frames.saturating_add(1);
-            button.ticks = button.ticks.saturating_add(1);
-        }
-    }
-    button.held = true;
-}
-
 pub(crate) use crate::input::bindings::{is_touch_call, parse_button_label};
+
+#[cfg(test)]
+mod tests {
+    use super::{InputContext, TouchBinding, TouchState};
+
+    #[test]
+    fn held_contacts_follow_their_button_and_focus_loss_clears_press_once() {
+        let fire = TouchBinding::Button("Fire");
+        let roll = TouchBinding::Button("Roll");
+        let mut touch = TouchState::default();
+        touch.set_viewport([900., 480.], [0.; 4]);
+        let layout = |touch: &mut TouchState, buttons: &[TouchBinding]| {
+            touch.sync_bindings(InputContext::PLAY, [(None, buttons)].into_iter());
+        };
+        layout(&mut touch, &[roll, fire]);
+        touch.down(11, touch.button_center("Fire").unwrap(), 1, true);
+        touch.down(22, touch.button_center("Roll").unwrap(), 1, true);
+        layout(&mut touch, &[fire, roll]);
+        touch.up(11);
+        assert!(touch.button("Fire").unwrap().physical().released);
+        assert!(touch.button("Roll").unwrap().physical().held);
+        touch.release_all();
+        assert!(!touch.button("Roll").unwrap().physical().latched);
+        touch.down(33, touch.button_center("Roll").unwrap(), 1, true);
+        assert!(touch.button("Roll").unwrap().physical().latched);
+    }
+}

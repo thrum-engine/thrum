@@ -37,19 +37,25 @@ where
 {
     fn collect(self, deals: &mut Vec<Deal>) {
         let source = self.schedule();
-        deals.push(Deal(Invocation {
-            name: source.name,
-            identity: source.identity,
-            signature: source.signature.clone(),
-            stream: source.stream,
-            invoke: Box::new(move |context, parts, ()| {
-                Ok(source
-                    .call(context, parts)?
-                    .into_iter()
-                    .map(|value| -> ValueRef { Arc::new(value) })
-                    .collect())
-            }),
-        }));
+        deals.push(Deal {
+            registration: source
+                .identity
+                .id()
+                .map(|id| crate::input::offer::RegisteredDeal::of::<T>(source.name, id)),
+            callback: Invocation {
+                name: source.name,
+                identity: source.identity,
+                signature: source.signature.clone(),
+                stream: source.stream,
+                invoke: Box::new(move |context, parts, ()| {
+                    Ok(source
+                        .call(context, parts)?
+                        .into_iter()
+                        .map(|value| -> ValueRef { Arc::new(value) })
+                        .collect())
+                }),
+            },
+        });
     }
 }
 

@@ -6,41 +6,12 @@ use crate::{Aim, Angle, Axis, Button, Heading, Key, Num, Pull, Stick};
 use super::{
     actions::ActionMap,
     aim::{Aims, LookSource},
+    button::{ButtonSample, ButtonState},
 };
 
 pub use crate::input::bindings::InputContext;
 #[cfg(not(thrum_flat))]
 pub(crate) use crate::input::device::ViewTurn;
-
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each says one thing about the button, and they change apart"
-)]
-#[derive(Clone, Copy, Default)]
-struct KeyState {
-    held: bool,
-    epoch: u64,
-    shared: bool,
-    frames: usize,
-    context_frames: usize,
-    shared_frames: usize,
-    ticks: usize,
-    released: bool,
-    /// Whether its last press put it on, for a player who presses once in place of holding.
-    latched: bool,
-}
-
-impl KeyState {
-    /// This key together with the same one of somebody else.
-    fn with(mut self, other: Self) -> Self {
-        self.held |= other.held;
-        self.frames = self.frames.saturating_add(other.frames);
-        self.ticks = self.ticks.saturating_add(other.ticks);
-        self.released |= other.released;
-        self.latched |= other.latched;
-        self
-    }
-}
 
 /// A captured pointer's transition requested by the active context.
 ///
@@ -117,8 +88,8 @@ impl ScreenReads {
     reason = "pause, capture and the player's own release of the pointer change independently"
 )]
 pub(crate) struct ScreenInput {
-    keys: [KeyState; Key::COUNT],
-    pad_buttons: [KeyState; super::pad::BUTTONS.len()],
+    keys: [ButtonState; Key::COUNT],
+    pad_buttons: [ButtonState; super::pad::BUTTONS.len()],
     pub(crate) pad: super::pad::PadState,
     pub(crate) device: super::pad::Device,
     pub(crate) remap: std::cell::RefCell<super::pad::Remap>,
@@ -168,20 +139,17 @@ pub(crate) struct Friend {
 
 /// The buttons of one person with what went down or up since the last picture.
 pub(crate) struct Pressed {
-    keys: [KeyState; Key::COUNT],
-    pad_buttons: [KeyState; super::pad::BUTTONS.len()],
-    touch: (
-        Vec<super::touch::TouchButtonState>,
-        super::touch::TouchButtonState,
-    ),
+    keys: [ButtonState; Key::COUNT],
+    pad_buttons: [ButtonState; super::pad::BUTTONS.len()],
+    touch: (Vec<super::touch::TouchButtonState>, ButtonState),
     let_go: bool,
 }
 
 impl Default for ScreenInput {
     fn default() -> Self {
         Self {
-            keys: [KeyState::default(); Key::COUNT],
-            pad_buttons: [KeyState::default(); super::pad::BUTTONS.len()],
+            keys: [ButtonState::default(); Key::COUNT],
+            pad_buttons: [ButtonState::default(); super::pad::BUTTONS.len()],
             pad: super::pad::PadState::default(),
             device: if cfg!(target_os = "ios") {
                 super::pad::Device::Touch
@@ -342,12 +310,7 @@ impl ScreenInput {
                 && !cfg!(target_arch = "wasm32");
         }
         let accepts_press = self.accepts_play_presses();
-        transition(
-            &mut self.keys[key as usize],
-            pressed,
-            self.epoch,
-            accepts_press,
-        )
+        self.keys[key as usize].transition(pressed, self.epoch, accepts_press)
     }
 
     /// Take a shell's reading of the pad. Returns the menu intents its new presses and releases make.
@@ -366,7 +329,7 @@ impl ScreenInput {
             let held = reading.held(button);
             if held != before.held(button) {
                 self.physical = true;
-                let down = transition(entry, held, self.epoch, accepts_press);
+                let down = entry.transition(held, self.epoch, accepts_press);
                 pressed |= down;
                 if let Some(intent) = super::pad::button_intent(button) {
                     intents.push((intent, held));
@@ -404,8 +367,7 @@ impl ScreenInput {
         }
         self.zooms
             .hold(dt, self.context, &self.remap.borrow(), &self.pad, |key| {
-                let state = self.keys[key as usize];
-                state.held && state.epoch == self.epoch
+                self.keys[key as usize].read(true, Some(self.epoch)).held
             });
         for friend in &mut self.friends {
             friend.input.turn_sticks(dt);
@@ -492,7 +454,7 @@ impl ScreenInput {
         #[cfg(feature = "dev")]
         self.reads.note_key(key);
         self.everybody()
-            .any(|one| one.keys[key as usize].frames != 0)
+            .any(|one| one.keys[key as usize].physical().frames != 0)
     }
 
     /// As [`Self::went_down`], for a button of the pad.
@@ -501,7 +463,7 @@ impl ScreenInput {
         self.reads.note_pad(pad);
         pad.button().is_some_and(|button| {
             self.everybody()
-                .any(|one| one.pad_buttons[button].frames != 0)
+                .any(|one| one.pad_buttons[button].physical().frames != 0)
         })
     }
 
@@ -514,12 +476,12 @@ impl ScreenInput {
         let pad = self
             .pad_buttons
             .iter()
-            .position(|state| state.frames != 0)
+            .position(|state| state.physical().frames != 0)
             .map(|button| super::pad::Binding::Pad(super::pad::BUTTONS[button]));
         let key = || {
             self.keys
                 .iter()
-                .position(|state| state.frames != 0)
+                .position(|state| state.physical().frames != 0)
                 .and_then(Key::from_index)
                 .map(super::pad::Binding::Key)
         };
@@ -601,9 +563,7 @@ impl ScreenInput {
             self.freed = false;
             self.context = context;
             for key in self.keys.iter_mut().chain(&mut self.pad_buttons) {
-                key.context_frames = 0;
-                key.shared_frames = 0;
-                key.ticks = 0;
+                key.context_changed();
             }
             self.touch.context_changed();
         }
@@ -687,23 +647,18 @@ impl ScreenInput {
         any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
     ))]
     pub(crate) fn moving(&self) -> bool {
-        self.keys
-            .iter()
-            .chain(&self.pad_buttons)
-            .any(|key| key.held || key.frames > 0 || key.released)
-            || self.pad.reading.axes.iter().any(|axis| axis.abs() > 0.)
+        self.keys.iter().chain(&self.pad_buttons).any(|button| {
+            let key = button.physical();
+            key.held || key.frames > 0 || key.released
+        }) || self.pad.reading.axes.iter().any(|axis| axis.abs() > 0.)
             || self.touch.stick.is_some()
-            || self.touch.tap.held
-            || self.touch.buttons.iter().any(|button| button.held)
+            || self.touch.button_held()
             || self.friends.iter().any(|friend| friend.input.moving())
     }
 
     pub(crate) fn finish_frame(&mut self) {
         for key in self.keys.iter_mut().chain(&mut self.pad_buttons) {
-            key.frames = 0;
-            key.context_frames = 0;
-            key.shared_frames = 0;
-            key.released = false;
+            key.finish_frame();
         }
         self.let_go = false;
         self.touch.finish_frame();
@@ -714,7 +669,7 @@ impl ScreenInput {
 
     pub(crate) fn finish_tick(&mut self) {
         for key in self.keys.iter_mut().chain(&mut self.pad_buttons) {
-            key.ticks = 0;
+            key.finish_tick();
         }
         self.touch.finish_tick();
         for friend in &mut self.friends {
@@ -811,8 +766,8 @@ impl ScreenInput {
     }
 
     pub(crate) fn release_all(&mut self) {
-        self.keys.fill(KeyState::default());
-        self.pad_buttons.fill(KeyState::default());
+        self.keys.fill(ButtonState::default());
+        self.pad_buttons.fill(ButtonState::default());
         self.pad.reading.buttons = 0;
         self.touch.release_all();
         for friend in &mut self.friends {
@@ -829,25 +784,6 @@ impl ScreenInput {
 pub(super) type CaptureBinding = (Option<InputContext>, bool);
 
 /// Record a key or pad button going down or up. Returns whether it went down.
-fn transition(entry: &mut KeyState, pressed: bool, epoch: u64, accepts_press: bool) -> bool {
-    let down = pressed && !entry.held;
-    if down {
-        entry.latched = entry.epoch != epoch || !entry.latched;
-        entry.epoch = epoch;
-        entry.shared = accepts_press;
-        entry.frames = entry.frames.saturating_add(1);
-        entry.context_frames = entry.context_frames.saturating_add(1);
-        if entry.shared {
-            entry.shared_frames = entry.shared_frames.saturating_add(1);
-            entry.ticks = entry.ticks.saturating_add(1);
-        }
-    } else if !pressed && entry.held {
-        entry.released = true;
-    }
-    entry.held = pressed;
-    down
-}
-
 /// Whether a heading's bindings read the mouse or touch look, and which pad stick axes they turn by.
 fn look_sources(bindings: &[&str]) -> (bool, u8) {
     let mut mouse = false;
@@ -905,9 +841,9 @@ impl<'a> Devices<'a> {
         self.screen.binding_epoch(self.context).is_some()
     }
 
-    fn key(&self, name: &str) -> KeyState {
+    fn key(&self, name: &str) -> ButtonSample {
         let Some(key) = Key::named(name) else {
-            return KeyState::default();
+            return ButtonSample::default();
         };
         #[cfg(feature = "dev")]
         if self.local && self.active() {
@@ -917,7 +853,7 @@ impl<'a> Devices<'a> {
     }
 
     /// Whatever a binding names that is up or down: a key, a pad's button or one on the screen.
-    fn button(&self, binding: &str) -> KeyState {
+    fn button(&self, binding: &str) -> ButtonSample {
         if let Some(label) = super::touch::parse_button_label(binding) {
             self.touch_button(label)
         } else if super::touch::is_touch_call(binding, "tap") {
@@ -929,10 +865,10 @@ impl<'a> Devices<'a> {
         }
     }
 
-    fn pad_button(&self, pad: super::pad::Pad) -> KeyState {
+    fn pad_button(&self, pad: super::pad::Pad) -> ButtonSample {
         #[cfg(feature = "dev")]
         self.note_pad(pad);
-        pad.button().map_or_else(KeyState::default, |button| {
+        pad.button().map_or_else(ButtonSample::default, |button| {
             self.everybody(|screen| screen.pad_buttons[button])
         })
     }
@@ -951,31 +887,18 @@ impl<'a> Devices<'a> {
         std::iter::once(self.screen).chain(friends.map(|friend| &friend.input))
     }
 
-    fn everybody(&self, read: impl Fn(&ScreenInput) -> KeyState) -> KeyState {
+    fn everybody(&self, read: impl Fn(&ScreenInput) -> ButtonState) -> ButtonSample {
         self.heard()
             .map(|screen| self.button_state(screen, read(screen)))
-            .reduce(KeyState::with)
+            .reduce(ButtonSample::with)
             .unwrap_or_default()
     }
 
-    fn button_state(&self, screen: &ScreenInput, mut state: KeyState) -> KeyState {
+    fn button_state(&self, screen: &ScreenInput, state: ButtonState) -> ButtonSample {
         if !self.active() {
-            return KeyState::default();
+            return ButtonSample::default();
         }
-        state.frames = if !self.local {
-            state.shared_frames
-        } else if self.context.is_some() {
-            state.context_frames
-        } else {
-            state.frames
-        };
-        if (self.context.is_some() && state.epoch != screen.epoch) || (!self.local && !state.shared)
-        {
-            state.held = false;
-            state.released = false;
-            state.latched = false;
-        }
-        state
+        state.read(self.local, self.context.map(|_| screen.epoch))
     }
 
     fn held(&self, key: &str) -> i32 {
@@ -986,46 +909,17 @@ impl<'a> Devices<'a> {
         Num::from(self.held(positive) - self.held(negative))
     }
 
-    fn touch_button_state(&self, state: super::touch::TouchButtonState) -> KeyState {
-        if !self.active() {
-            return KeyState::default();
-        }
-        let mut key = KeyState {
-            held: state.held,
-            epoch: state.epoch,
-            shared: state.shared,
-            frames: if !self.local {
-                state.shared_frames
-            } else if self.context.is_some() {
-                state.context_frames
-            } else {
-                state.frames
-            },
-            context_frames: state.context_frames,
-            shared_frames: state.shared_frames,
-            ticks: state.ticks,
-            released: state.released,
-            latched: state.latched,
-        };
-        if (self.context.is_some() && key.epoch != self.screen.epoch)
-            || (!self.local && !key.shared)
-        {
-            key.held = false;
-            key.released = false;
-            key.latched = false;
-        }
-        key
-    }
-
-    fn touch_button(&self, label: &str) -> KeyState {
+    fn touch_button(&self, label: &str) -> ButtonSample {
         self.screen
             .touch
             .button(label)
-            .map_or_else(KeyState::default, |state| self.touch_button_state(state))
+            .map_or_else(ButtonSample::default, |state| {
+                self.button_state(self.screen, state)
+            })
     }
 
-    fn touch_tap(&self) -> KeyState {
-        self.touch_button_state(self.screen.touch.tap)
+    fn touch_tap(&self) -> ButtonSample {
+        self.button_state(self.screen, self.screen.touch.tap)
     }
 
     fn touch_stick(&self) -> crate::Vec2 {

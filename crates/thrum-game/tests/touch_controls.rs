@@ -295,6 +295,66 @@ fn touch_controls_stay_clear_of_safe_areas_across_rotations() {
     assert!(jump_l[1] <= landscape[1] - landscape_insets[3]);
 }
 
+#[test]
+fn the_same_finger_releases_a_button_that_moved_when_the_scene_changed() -> Result {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Scene, Default)]
+    struct First;
+    #[derive(Scene)]
+    struct Second;
+    #[derive(LocalActions)]
+    struct Both {
+        #[bind(Touch::button("Roll"))]
+        roll: Button,
+        #[bind(Touch::button("Fire"))]
+        fire: Button,
+    }
+    #[derive(LocalActions)]
+    struct Fire {
+        #[bind(Touch::button("Fire"))]
+        fire: Button,
+    }
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let first = Arc::clone(&events);
+    let second = Arc::clone(&events);
+    let mut game = Game::new("One contact")
+        .scene(move |scene: &mut Scene<First>| {
+            scene.each_frame(move |buttons: MyInput<'_, Both>| {
+                assert!(!buttons.roll.held);
+                first
+                    .lock()
+                    .unwrap()
+                    .push((buttons.fire.held, buttons.fire.released));
+            });
+        })
+        .scene(move |scene: &mut Scene<Second>| {
+            scene.each_frame(move |buttons: MyInput<'_, Fire>| {
+                second
+                    .lock()
+                    .unwrap()
+                    .push((buttons.fire.held, buttons.fire.released));
+            });
+        })
+        .test()?;
+    game.screen().touch_viewport([900.0, 480.0], [0.; 4]);
+    let [x, y] = game.screen().touch_button_center("Fire").unwrap();
+    game.screen().touch_down(11, x, y);
+    game.screen().picture(true)?;
+    game.go_to(Second)?;
+    assert!(game.screen().touch_button_center("Roll").is_none());
+    game.screen().picture(true)?;
+    game.screen().touch_up(11, x, y);
+    game.screen().picture(true)?;
+    game.screen().picture(true)?;
+    assert_eq!(
+        events.lock().unwrap().as_slice(),
+        [(true, false), (true, false), (false, true), (false, false)]
+    );
+    Ok(())
+}
+
 /// A phone has no keys to press, so a hint names the button on the glass before the first touch.
 #[test]
 fn a_touch_screen_hints_at_touch_before_the_first_touch() -> Result {

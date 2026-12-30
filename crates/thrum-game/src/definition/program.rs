@@ -25,7 +25,7 @@ pub(crate) struct Program<S> {
     #[cfg(feature = "multiplayer")]
     pub(crate) profiles: Vec<super::profile::Spec>,
     pub(crate) image_readers: crate::data::image::ValueReaders,
-    pub(crate) command_readers: Vec<crate::input::command::CommandReader>,
+    pub(crate) command_readers: crate::input::command::CommandReaders,
     pub(crate) input: crate::input::frame::Maps,
     #[cfg(all(
         feature = "dev",
@@ -50,7 +50,7 @@ pub(crate) struct ScenePlan<T> {
     pub(crate) controls: Vec<(Option<usize>, &'static str, Signature)>,
     pub(crate) away: crate::Away,
     pub(crate) accepts: Vec<TypeId>,
-    pub(crate) deals: Arc<[(&'static str, TypeId)]>,
+    pub(crate) deals: Arc<[crate::input::offer::RegisteredDeal]>,
     pub(crate) paused_command_readers: Vec<(Option<usize>, TypeId)>,
     /// Every kind of command that some rule of the scene reads.
     pub(crate) commands: Vec<TypeId>,

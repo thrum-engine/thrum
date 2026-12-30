@@ -55,6 +55,7 @@ impl Presentation {
                 world: state,
                 confirmed: None,
                 names: definition.program().names(),
+                command_readers: &definition.program().command_readers,
                 events,
                 reached: through,
                 frame: Frame::sample(tick, alpha, false, screen.seconds, 0.0),

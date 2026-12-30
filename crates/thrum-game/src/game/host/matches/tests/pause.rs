@@ -6,10 +6,7 @@ use thrum_transport::{
 };
 
 use super::super::world::{MatchWorld, Role};
-use crate::{
-    input::{command::Message, frame::session::Sample},
-    prelude::*,
-};
+use crate::{input::frame::session::Sample, prelude::*};
 
 #[derive(Resource, Default)]
 struct Run {
@@ -139,7 +136,12 @@ fn a_guest_pause_preserves_the_clock_and_reads_the_queued_command_once_after_res
             let pause = guest.session.world().state().pause.as_ref().unwrap();
             assert_eq!(pause.by.unwrap().index(), 1);
             guest_paused = true;
-            let ready = Message::new(Player::FIRST, Ready).unwrap();
+            let ready = guest
+                .definition
+                .program()
+                .command_readers
+                .message(Player::FIRST, Ready)
+                .unwrap();
             let action =
                 Sample::command(&ready, &guest.definition.program().command_readers).unwrap();
             client.command(&action).unwrap();
@@ -245,7 +247,14 @@ fn a_marked_command_run_replays_solo_and_matches_live_play_after_empty_paused_ti
     let settings = Settings::default();
     let period = u64::from(settings.tick_us);
     let mut host = world(Role::Listen).host(settings, [31; 16], 0).unwrap();
-    let message = Message::new(Player::FIRST, Adjust).unwrap();
+    let message = host
+        .world()
+        .game
+        .definition
+        .program()
+        .command_readers
+        .message(Player::FIRST, Adjust)
+        .unwrap();
     let adjust = Sample::command(
         &message,
         &host.world().game.definition.program().command_readers,

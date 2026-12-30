@@ -256,6 +256,7 @@ impl FrameDriver<'_> {
                 world: state,
                 confirmed,
                 names: self.definition.program().names(),
+                command_readers: &self.definition.program().command_readers,
                 events: inputs.events().unwrap_or(&empty),
                 reached: crate::run::events::reached(committed, behind),
                 frame,

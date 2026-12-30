@@ -67,6 +67,10 @@ fn said(scene: impl FnOnce(&mut Scene) + 'static) -> Vec<String> {
 /// The same, with a picture every `step` of `ticks` ticks.
 fn said_in_steps(step: u64, ticks: u64, scene: impl FnOnce(&mut Scene) + 'static) -> Vec<String> {
     let mut game = Game::new("Room").scene(scene).test().expect("game");
+    screen_notices(&mut game, step, ticks)
+}
+
+fn screen_notices(game: &mut thrum::TestGame, step: u64, ticks: u64) -> Vec<String> {
     for _ in 0..ticks / step {
         game.step_ticks(step).expect("step");
         game.screen().picture(true).expect("picture");
@@ -76,7 +80,10 @@ fn said_in_steps(step: u64, ticks: u64, scene: impl FnOnce(&mut Scene) + 'static
 
 /// Assert that one sentence was said, once.
 fn told(parts: &[&str], scene: impl FnOnce(&mut Scene) + 'static) {
-    let lines = said(scene);
+    told_once(parts, &said(scene));
+}
+
+fn told_once(parts: &[&str], lines: &[String]) {
     assert_eq!(lines.len(), 1, "{lines:?}");
     for part in parts {
         assert!(lines[0].contains(part), "{part:?} is not in: {}", lines[0]);
@@ -472,12 +479,35 @@ fn a_command_that_no_rule_reads_is_told_of_once() {
     fn sends(mut outbox: Outbox<'_>) {
         assert_eq!(outbox.send(Buy(3)), Delivery::Queued);
     }
-    told(&["Buy:", "Commands<Buy>"], |scene| scene.each_frame(sends));
+    fn reads(mut commands: Commands<'_, Buy>) {
+        assert!(commands.read().all(|(_, buy)| buy.0 == 3));
+    }
+
+    // Without a reader anywhere, the outbox refuses the message before it can wait.
+    let closed = said(|scene| {
+        scene.each_frame(|mut outbox: Outbox<'_>| {
+            assert_eq!(outbox.send(Buy(3)), Delivery::Closed);
+        });
+    });
+    assert!(closed.is_empty(), "{closed:?}");
+
+    // A reader in another scene makes Buy legal, but nobody in Menu receives it.
+    let mut elsewhere = Game::new("Shop")
+        .scene(|scene: &mut Scene<Menu>| {
+            scene.accepts::<Arena>();
+            scene.each_frame(sends);
+        })
+        .scene(|scene: &mut Scene<Arena>| scene.rules(reads))
+        .test()
+        .expect("game");
+    told_once(
+        &["Buy:", "Commands<Buy>"],
+        &screen_notices(&mut elsewhere, 10, 90),
+    );
+
     let read = said(|scene| {
         scene.each_frame(sends);
-        scene.rules(|mut commands: Commands<'_, Buy>| {
-            assert!(commands.read().all(|(_, buy)| buy.0 == 3));
-        });
+        scene.rules(reads);
     });
     assert_eq!(read, [""; 0]);
 }

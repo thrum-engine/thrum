@@ -795,13 +795,16 @@ Notice:
 
 - `#[derive(Command)]` makes a portable value, like `#[derive(Data)]`, that a screen may send.
 - `outbox.send` returns a `Delivery`. `Delivery::Queued` means it will be offered to the game.
-  `Delivery::Closed` means it cannot be sent: a match's link has closed, or the value encodes to more
-  than 256 bytes.
+  `Delivery::Closed` means the link closed, the command failed its data checks, or no rule in the game
+  reads that command type. For example, sending `Shop::Buy` needs a rule with `Commands<Shop>`.
+- Keep each command within 256 encoded bytes. Give distinct command types distinct recorded names.
+  The game checks both when it compiles the rules, so a replay can find the same command you sent.
 - `commands.read()` yields each command with the `Player` who sent it, in admission order, and takes
   them: a second read in the same rule is empty.
 - The rule checks the purse again. The button's `enabled` is only what this screen saw; the rule
   decides with the world as it is at the tick.
 - A test sends a command as the first player with `game.send(Shop::Buy { item: 1 })`.
+  Check for `Delivery::Queued` before stepping. A full input queue also returns `Delivery::Closed`.
 
 ## Deal each player a hand of choices
 

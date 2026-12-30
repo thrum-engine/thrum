@@ -101,6 +101,54 @@ fn pictures(game: &mut TestGame, alphas: &[f32]) -> Result {
     Ok(())
 }
 
+#[cfg(any(
+    feature = "multiplayer",
+    all(feature = "dev", not(target_arch = "wasm32"))
+))]
+#[test]
+fn every_viewer_reads_the_first_press_after_a_new_baseline() -> Result {
+    let log = Log::default();
+    let mut game = forge(&log).test()?;
+    let mut other = crate::frame::ViewerScreen::default();
+    other.viewer = 1;
+    game.screens.active_mut().add_viewer(other);
+    let mut presses = Vec::new();
+    for branch in 0..2 {
+        if branch != 0 {
+            game.session.world_mut().rewind(3)?;
+            game.session.resume_controls();
+            game.screens
+                .active_mut()
+                .reset_events(game.session.world().tick(), game.definition.frames());
+        }
+        log.lock().unwrap().clear();
+        game.press(Forge::DROP);
+        for _ in 0..3 {
+            game.step()?;
+            assert!(game.publish_screen_page());
+            let mut driver = game.driver();
+            for viewer in 0..2 {
+                driver.select(viewer);
+                driver.render(1.0 / 240.0, Some(1.0), None, viewer == 0)?;
+            }
+        }
+        let pictures = log.lock().unwrap();
+        assert_eq!(pictures.len(), 6);
+        for slot in 0..2 {
+            presses.push(
+                pictures
+                    .iter()
+                    .skip(slot)
+                    .step_by(2)
+                    .map(|frame| frame.pressed)
+                    .sum::<usize>(),
+            );
+        }
+    }
+    assert_eq!(presses, [1, 1, 1, 1]);
+    Ok(())
+}
+
 #[test]
 fn a_blow_is_told_when_the_picture_lands_it_and_a_press_at_once() -> Result {
     // A display in step with the ticks, faster ones, and one whose pictures fall between.

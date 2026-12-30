@@ -73,24 +73,20 @@ pub(in crate::game) struct Decoded {
 
 impl Playback {
     pub(in crate::game) fn check_revision(&self, game: &TestGame) -> Result {
-        if !self.compare {
+        if let Some(recorded) = self.unmatched_rules() {
             return Err(other_rules(
-                &self.rules,
+                recorded,
                 game.definition.rules_digest().unwrap_or("unchecked"),
             ));
         }
         Ok(())
     }
 
-    pub(in crate::game) fn only_root(&self, tick: u64) -> bool {
-        self.first == self.last && tick == self.first
-    }
-
     pub(in crate::game) fn check_tick(&self, game: &TestGame, tick: u64) -> Result {
         self.check_revision(game)?;
-        let first = self.first.max(game.committed_tick());
-        if !(first < tick && tick <= self.last) {
-            return Err(outside_recording(tick, first, self.last));
+        let (first, last) = self.trace_bounds(game.committed_tick());
+        if !(first < tick && tick <= last) {
+            return Err(outside_recording(tick, first, last));
         }
         Ok(())
     }
@@ -100,7 +96,7 @@ impl Playback {
         game: &TestGame,
         progress: impl FnOnce(u64),
     ) -> Result<Option<Decoded>> {
-        let Some(entry) = self.remaining.next() else {
+        let Some(entry) = self.read_committed(game.session.world())? else {
             return Ok(None);
         };
         let current = game.committed_tick();

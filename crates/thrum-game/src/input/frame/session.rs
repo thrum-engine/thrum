@@ -15,7 +15,7 @@ use thrum_network::{
 use super::{ACTION_BYTES, Frame, OfferedFrame};
 use crate::{
     data::{ImageSource, value::DecodeValue},
-    input::{command::CommandReader, offer::CardAt},
+    input::{command::CommandReaders, offer::CardAt},
 };
 
 const SAMPLE: u32 = 1;
@@ -62,13 +62,17 @@ pub(crate) struct Wire {
 
 impl Wire {
     pub(crate) fn registered(
-        commands: &[CommandReader],
+        commands: &CommandReaders,
         shared_settings: impl Iterator<Item = DecodeValue>,
         setup: Option<DecodeValue>,
         content: Arc<dyn ImageSource>,
     ) -> Self {
         Self {
-            commands: commands.iter().map(|reader| reader.decode).collect(),
+            commands: commands
+                .ordered()
+                .iter()
+                .map(|reader| reader.decode)
+                .collect(),
             shared_settings: shared_settings.collect(),
             setup,
             content,
@@ -336,30 +340,39 @@ impl Sample {
 
     pub(crate) fn command(
         message: &crate::input::command::Message,
-        readers: &[CommandReader],
+        readers: &CommandReaders,
     ) -> Option<Self> {
-        let index = readers
-            .iter()
-            .position(|reader| reader.name == message.name())?;
+        let index = readers.slot(message.kind())?;
         let schema = u32::try_from(index).ok()?.checked_add(FIRST_COMMAND)?;
         let mut bytes = thrum_core::profile::StateBytes::new(ACTION_BYTES);
-        bytes.record(|digest| message.value.encode_value(digest));
+        bytes.record(|digest| message.value().encode_value(digest));
         Some(Self {
             schema,
             bytes: SmallVec::from_vec(bytes.into_bytes()?),
-            value: Some(Arc::clone(&message.value)),
+            value: Some(message.share()),
         })
     }
 
     pub(crate) fn admitted_command(
         &self,
         player: crate::Player,
-    ) -> Option<crate::input::command::Message> {
-        if self.schema < FIRST_COMMAND {
-            return None;
-        }
-        let value = Arc::clone(self.value.as_ref()?);
-        Some(crate::input::command::Message { player, value })
+        readers: &CommandReaders,
+    ) -> crate::Result<Option<crate::input::command::Message>> {
+        let Some(index) = self.schema.checked_sub(FIRST_COMMAND) else {
+            return Ok(None);
+        };
+        let invalid = || {
+            crate::Error::invalid(
+                "match command",
+                "the sample does not match its registered reader",
+            )
+        };
+        let index = usize::try_from(index).map_err(|_| invalid())?;
+        let value = self.value.as_ref().ok_or_else(invalid)?;
+        readers
+            .sample(index, player, value)
+            .map(Some)
+            .ok_or_else(invalid)
     }
 
     pub(crate) fn shared_setting(
@@ -493,6 +506,31 @@ mod tests {
             setup: None,
             content: Arc::new(crate::content::Catalog::default()),
         }
+    }
+
+    #[test]
+    fn a_command_is_valid_only_for_its_reader_and_slot() -> crate::Result {
+        use crate::{input::command::CommandReader, prelude::Command};
+
+        #[derive(Command)]
+        struct Collect;
+        #[derive(Command)]
+        struct Trade;
+
+        let collect = CommandReader::of::<Collect>();
+        let trade = CommandReader::of::<Trade>();
+        let first = CommandReaders::compile([("collect", &collect), ("trade", &trade)])?;
+        let second = CommandReaders::compile([("trade", &trade), ("collect", &collect)])?;
+        let player = crate::Player::FIRST;
+        let message = first.message(player, Collect).unwrap();
+        let sample = Sample::command(&message, &first).unwrap();
+
+        assert!(sample.admitted_command(player, &first)?.as_ref() == Some(&message));
+        assert!(sample.admitted_command(player, &second).is_err());
+        let trading = CommandReaders::compile([("trade", &trade)])?;
+        assert!(trading.restored(player, message.share()).is_none());
+        assert!(second.restored(player, message.share()).as_ref() == Some(&message));
+        Ok(())
     }
 
     #[test]

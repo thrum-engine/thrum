@@ -136,7 +136,7 @@ pub(super) fn replace_outputs(
         .get_mut()
         .front()
         .filter(|message| input.commands.last() == Some(*message))
-        .map(|message| message.player.seat());
+        .map(|message| message.player().seat());
     for event in events.iter().rev() {
         let Raw::Queued {
             command,
@@ -181,7 +181,7 @@ pub(super) fn replace_outputs(
         && input
             .commands
             .last()
-            .is_some_and(|message| message.player.seat() == seat)
+            .is_some_and(|message| message.player().seat() == seat)
     {
         input.commands.pop();
     }

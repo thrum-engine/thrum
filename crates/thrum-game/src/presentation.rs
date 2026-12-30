@@ -352,8 +352,16 @@ impl Presentation {
     /// The next submitted picture must be able to request the hold immediately.
     pub(crate) fn discard_branch_requests(&mut self) {
         for screen in &mut self.viewers {
-            screen.interface.get_mut().asked_hold = None;
-            screen.submission.discard_requests();
+            screen.discard_branch_requests();
+        }
+    }
+
+    /// The selected past has no trace of the pictures that followed it.
+    /// Keep each viewer's settings and modal. A match correction keeps playing its effects.
+    pub(crate) fn rewind_viewers(&mut self) {
+        self.discard_branch_requests();
+        for screen in &mut self.viewers {
+            screen.rewind_effects();
         }
     }
 
@@ -398,6 +406,19 @@ impl Presentation {
     pub(crate) fn events_mut(&mut self) -> Option<&mut EventRing> {
         self.frames_events.as_mut()
     }
+
+    /// Restore the retained prefix. A prediction correction keeps the effects already playing.
+    pub(crate) fn rewind_events(&mut self, tick: u64, frames: &crate::frame::FrameTable) {
+        let Some(events) = self.events_mut() else {
+            return;
+        };
+        let lost = events.truncate(tick);
+        let counts = events.counts_through(Some(tick));
+        for callback in frames.iter().flatten() {
+            callback.rewind(&mut self.viewers, tick, &counts, lost);
+        }
+    }
+
     /// Replacing the branch discards the old event counts. Each reader
     /// starts after the replacement tick, including readers in other scenes.
     #[cfg(any(
@@ -410,9 +431,8 @@ impl Presentation {
         };
         *events = EventRing::default();
         let baseline = events.counts_through(None);
-        let primary = self.primary_mut();
         for callback in frames.iter().flatten() {
-            callback.rewind(primary, tick, &baseline, true);
+            callback.rewind(&mut self.viewers, tick, &baseline, true);
         }
     }
 

@@ -38,7 +38,7 @@ pub(crate) fn rules_and_signatures(scene: &Plan) -> Vec<(&'static str, &Signatur
         all.push((spawn.name, &spawn.signature));
     }
     for deal in &scene.deals {
-        all.push((deal.0.name, &deal.0.signature));
+        all.push((deal.callback().name, &deal.callback().signature));
     }
     all
 }

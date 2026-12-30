@@ -133,7 +133,20 @@ impl<O, Mode> Invocation<O, Mode> {
 /// fn hold(_: thrum::__derive::Deal) {}
 /// ```
 #[doc(hidden)]
-pub struct Deal(pub(crate) Invocation<Vec<crate::data::value::ValueRef>>);
+pub struct Deal {
+    callback: Invocation<Vec<crate::data::value::ValueRef>>,
+    registration: Option<crate::input::offer::RegisteredDeal>,
+}
+
+impl Deal {
+    pub(crate) fn callback(&self) -> &Invocation<Vec<crate::data::value::ValueRef>> {
+        &self.callback
+    }
+
+    pub(crate) fn registration(&self) -> Option<crate::input::offer::RegisteredDeal> {
+        self.registration
+    }
+}
 
 /// A function or tuple of functions listed in a scene's deals line.
 ///

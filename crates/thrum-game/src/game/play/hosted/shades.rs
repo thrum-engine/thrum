@@ -16,7 +16,8 @@ use thrum_render::{
 };
 
 use super::{pieces::Layout, surfaces::glow};
-use crate::{Material, definition::shader::key};
+use crate::Material;
+use thrum_shader_check::field_key;
 
 /// What a game may do to its own 3D pictures.
 #[derive(Default)]
@@ -299,7 +300,7 @@ impl Surfaces {
         }
         let (names, shaders): (Vec<_>, Vec<_>) = files.into_iter().unzip();
         let names = names.into_iter().map(|name| {
-            let key = key(&name);
+            let key = field_key(&name);
             (name, key)
         });
         Some(Self {
@@ -349,16 +350,29 @@ pub(super) fn tell(told: &mut BTreeSet<u32>, shader: u32) {
 
 #[cfg(test)]
 mod tests {
+    use super::{Files, Surfaces};
+
     #[test]
-    fn a_name_goes_by_the_number_the_renderer_knows_it_by() {
-        for name in ["gone", "dissolve", "effects/lava", ""] {
-            assert_eq!(
-                crate::definition::shader::key(name),
-                thrum_render::hook::field_key(name)
-            );
-        }
+    fn a_material_value_reaches_the_named_surface_and_field() {
+        let plain = "fn shade_surface(sample: SurfaceSample) -> Surface { return sample.surface; }";
+        let tinted = "struct Inputs { gain: f32, gone: f32 }
+fn shade_surface(sample: SurfaceSample) -> Surface {
+    var surface = sample.surface;
+    surface.color = surface.color * inputs.gone;
+    return surface;
+}";
+        let names = ["plain".to_owned(), "effects/lava".to_owned()];
+        let text = [plain.to_owned(), tinted.to_owned()];
+        let files = Files::checked(names.iter().zip(&text)).unwrap();
+        let surfaces = Surfaces::new(files.surfaces).unwrap();
+        let gone = crate::__derive::shader_input::<f32>("effects/lava", "gone");
+        let material = crate::Material::matte(crate::Color::RED).with(gone, 0.75);
+        let worn = surfaces.worn(&material, false).unwrap();
+        assert_eq!(worn.shader, 1);
+        let block = surfaces.shared.block(&worn);
+        assert_eq!(block[..4], [0; 4]);
+        assert_eq!(block[4..8], 0.75_f32.to_le_bytes());
     }
-    use super::Files;
 
     #[test]
     fn one_more_surface_than_the_material_byte_holds_refuses_the_catalog() {

@@ -76,7 +76,10 @@ impl Step {
             | Self::EnterScene(_, rule)
             | Self::EnterPhase(_, _, rule) => (Some(rule), None),
             Self::Length(_, _, Duration::Read(read)) => (None, Some((read.name, &read.signature))),
-            Self::Deal(_, deal) => (None, Some((deal.0.name, &deal.0.signature))),
+            Self::Deal(_, deal) => (
+                None,
+                Some((deal.callback().name, &deal.callback().signature)),
+            ),
             Self::Spawn(_, _, _, spawn) => (None, Some((spawn.name, &spawn.signature))),
             _ => (None, None),
         };
@@ -179,7 +182,7 @@ impl Program {
             .map_or(&[], |plan| plan.resources.as_slice())
     }
 
-    pub(crate) fn deals(&self, scene: usize) -> &Arc<[(&'static str, TypeId)]> {
+    pub(crate) fn deals(&self, scene: usize) -> &Arc<[crate::input::offer::RegisteredDeal]> {
         &self.schedule.scenes[scene].deals
     }
 

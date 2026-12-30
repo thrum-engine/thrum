@@ -121,6 +121,35 @@ struct DealName {
     identity: Option<TypeId>,
 }
 
+/// A scene can deal only this choice type through this named function.
+/// Neither Rust identity is written to a world image.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RegisteredDeal {
+    name: &'static str,
+    callable: TypeId,
+    choice: TypeId,
+}
+
+impl RegisteredDeal {
+    pub(crate) fn of<T: Data>(name: &'static str, callable: TypeId) -> Self {
+        Self {
+            name,
+            callable,
+            choice: TypeId::of::<T>(),
+        }
+    }
+
+    pub(crate) fn callable(self) -> TypeId {
+        self.callable
+    }
+
+    fn accepts<T: Data>(self, requested: DealName) -> bool {
+        self.name == requested.name
+            && Some(self.callable) == requested.identity
+            && self.choice == TypeId::of::<T>()
+    }
+}
+
 /// Define a question for one player, each player, or a vote.
 ///
 /// ```
@@ -272,7 +301,7 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
-    pub(crate) fn new(player: Player, offer: OfferId, choice: impl Data) -> Self {
+    fn new(player: Player, offer: OfferId, choice: impl Data) -> Self {
         Self {
             player,
             offer,
@@ -448,6 +477,7 @@ fn same_cards(cards: Option<&[ValueRef]>, other: Option<&[ValueRef]>) -> bool {
 }
 
 pub(crate) mod image;
+mod replies;
 
 impl OfferBook {
     pub(crate) fn encode_at(&self, digest: &mut Digest<'_>, epoch: crate::ids::Epoch) {
@@ -745,33 +775,6 @@ impl OfferBook {
             })
     }
 
-    pub(crate) fn replay_reply(
-        &self,
-        player: Player,
-        id: OfferId,
-        schema: u128,
-        bytes: &[u8],
-    ) -> Result<Reply> {
-        let choice = self
-            .entries
-            .iter()
-            .find(|offer| offer.id == id)
-            .and_then(|offer| offer.hands.iter().find(|hand| hand.player == player))
-            .and_then(|hand| hand.cards.as_ref())
-            .and_then(|cards| {
-                cards.iter().find(|card| {
-                    card.recorded_as(schema)
-                        && crate::data::value::encode(card.as_ref()).as_deref() == Some(bytes)
-                })
-            })
-            .ok_or_else(|| Error::invalid("recording", "recorded offer choice is unavailable"))?;
-        Ok(Reply {
-            player,
-            offer: id,
-            choice: Arc::clone(choice),
-        })
-    }
-
     pub(crate) fn pending<T: Data>(&self, player: Player) -> Option<Pending<T>> {
         let (offer, hand) = self.front(player, TypeId::of::<T>())?;
         Some(Pending {
@@ -783,36 +786,6 @@ impl OfferBook {
                 .map(|card| card.any().downcast_ref::<T>().expect("typed hand").clone())
                 .collect(),
         })
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(crate) fn reply_card(&self, reply: &Reply) -> Option<CardAt> {
-        let (offer, hand) = self.front(reply.player, reply.kind())?;
-        if offer.id != reply.offer {
-            return None;
-        }
-        let index = hand
-            .cards
-            .as_ref()?
-            .iter()
-            .position(|card| card.equals(reply.choice()))?;
-        CardAt::new(index, reply.choice())
-    }
-
-    #[cfg(feature = "multiplayer")]
-    pub(crate) fn reply_at(&self, player: Player, offer: OfferId, card: CardAt) -> Option<Reply> {
-        let entry = self.entries.iter().find(|entry| entry.id == offer)?;
-        let hand = entry.hands.iter().find(|hand| hand.player == player)?;
-        let choice = Arc::clone(hand.cards.as_ref()?.get(card.index as usize)?);
-        if CardAt::new(card.index as usize, choice.as_ref())?.mark != card.mark {
-            return None;
-        }
-        let reply = Reply {
-            player,
-            offer,
-            choice,
-        };
-        self.valid(&reply).then_some(reply)
     }
 
     pub(crate) fn missing(&self, name: &str) -> Vec<Asked> {
@@ -856,43 +829,6 @@ impl OfferBook {
             offer.deal = None;
         }
         Ok(())
-    }
-
-    pub(crate) fn admit(self: &mut Arc<Self>, replies: &[Reply]) {
-        if replies.is_empty() {
-            return;
-        }
-        let book = Arc::make_mut(self);
-        for reply in replies {
-            book.admit_one(reply);
-        }
-    }
-
-    fn admit_one(&mut self, reply: &Reply) -> bool {
-        if !self.valid(reply) || self.waiting().any(|other| other.key() == reply.key()) {
-            return false;
-        }
-        self.waiting.push(Waiting {
-            reply: reply.clone(),
-            holds_hand: true,
-            fresh: true,
-        });
-        true
-    }
-
-    fn waiting(&self) -> impl Iterator<Item = &Reply> {
-        self.waiting.iter().map(|waiting| &waiting.reply)
-    }
-
-    fn valid(&self, reply: &Reply) -> bool {
-        self.front(reply.player, reply.choice.id())
-            .is_some_and(|(offer, hand)| {
-                !offer.ended
-                    && offer.id == reply.offer
-                    && hand.cards.as_ref().is_some_and(|cards| {
-                        cards.iter().any(|card| card.equals(reply.choice.as_ref()))
-                    })
-            })
     }
 }
 
@@ -982,7 +918,7 @@ pub struct OfferScratch<T> {
     epoch: crate::ids::Epoch,
     book: Arc<OfferBook>,
     read: ReadAnswers,
-    allowed: Arc<[(&'static str, TypeId)]>,
+    allowed: Arc<[RegisteredDeal]>,
     roster: crate::player::Roster,
     away: crate::Away,
     entry: u64,
@@ -1024,7 +960,7 @@ impl<T: Data> Offers<'_, T> {
         let deal = offer.deal.and_then(|deal| {
             if matches!(offer.audience, Audience::All) {
                 self.0.error = Some(Error::invalid(deal.name, "a vote uses .choices(..), not .choices_with(..)"));
-            } else if deal.identity.is_some_and(|id| self.0.allowed.contains(&(deal.name, id))) {
+            } else if self.0.allowed.iter().any(|entry| entry.accepts::<T>(deal)) {
                 return Some(deal.name);
             } else {
                 self.0.error = Some(Error::refused(
@@ -1235,7 +1171,7 @@ pub(crate) struct OfferRead<'a> {
     pub(crate) epoch: crate::ids::Epoch,
     pub(crate) book: &'a Arc<OfferBook>,
     pub(crate) read: ReadAnswers,
-    pub(crate) allowed: &'a Arc<[(&'static str, TypeId)]>,
+    pub(crate) allowed: &'a Arc<[RegisteredDeal]>,
     pub(crate) roster: &'a crate::player::Roster,
     pub(crate) away: crate::Away,
     pub(crate) entry: u64,
@@ -1348,10 +1284,8 @@ impl<T: Data> MyOffer<'_, T> {
     /// fn choose(mut offer: thrum::MyOffer<u32>) { offer.choose(1); }
     /// ```
     pub fn choose(&mut self, choice: T) {
-        if let Some((offer, _)) = self.book.front(self.player, TypeId::of::<T>()) {
-            self.replies
-                .borrow_mut()
-                .push(Reply::new(self.player, offer.id, choice));
+        if let Some(reply) = self.book.chosen(self.player, None, choice) {
+            self.replies.borrow_mut().push(reply);
         }
     }
 

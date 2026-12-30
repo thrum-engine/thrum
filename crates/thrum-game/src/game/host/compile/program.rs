@@ -46,7 +46,7 @@ impl Step {
                 return read.register(names, origin);
             }
             Self::Deal(_, deal) => {
-                let read = &deal.0;
+                let read = deal.callback();
                 read.signature.validate_route(read.name, "deals")?;
                 if let Some(module) = module {
                     read.check_module(module, "scene.deals")?;
@@ -176,11 +176,11 @@ impl Program {
         declared: Vec<crate::__derive::Deal>,
         deal_identities: &mut std::collections::HashMap<&'static str, (TypeId, &'static str)>,
         deals: &mut Vec<Step>,
-    ) -> Result<Arc<[(&'static str, TypeId)]>> {
+    ) -> Result<Arc<[crate::input::offer::RegisteredDeal]>> {
         let mut deal_names = Vec::new();
         for deal in declared {
-            let name = deal.0.name;
-            let identity = deal.0.identity.id().ok_or_else(|| {
+            let name = deal.callback().name;
+            let entry = deal.registration().ok_or_else(|| {
                 Error::refused(
                     "T0207",
                     name,
@@ -188,6 +188,7 @@ impl Program {
                     "Write a named function and pass the name directly to scene.deals.",
                 )
             })?;
+            let identity = entry.callable();
             if let Some(&(first, scene_name)) = deal_identities.get(name)
                 && first != identity
             {
@@ -201,36 +202,12 @@ impl Program {
                 ));
             }
             deal_identities.insert(name, (identity, label));
-            if !deal_names.contains(&(name, identity)) {
-                deal_names.push((name, identity));
+            if !deal_names.contains(&entry) {
+                deal_names.push(entry);
                 deals.push(Step::Deal(scene, deal));
             }
         }
         Ok(deal_names.into())
-    }
-
-    fn validate_command_budgets(main: &[Step]) -> Result {
-        for (rule, signature) in main.iter().flat_map(Step::signatures) {
-            for &crate::input::command::CommandReader {
-                name,
-                max_bytes: size,
-                ..
-            } in &signature.1
-            {
-                let limit = crate::input::frame::ACTION_BYTES;
-                if size > limit {
-                    return Err(Error::refused(
-                        "T0231",
-                        rule,
-                        format!(
-                            "command {name} has encoded size {size} bytes, above the {limit}-byte limit"
-                        ),
-                        "Use smaller or more tightly bounded fields in the command.",
-                    ));
-                }
-            }
-        }
-        Ok(())
     }
 
     #[expect(
@@ -469,20 +446,11 @@ impl Program {
         }
         let registry = Self::registry_for(&columns, &scenes, epoch)?;
 
-        Self::validate_command_budgets(&main)?;
-        let mut command_readers = Vec::<crate::input::command::CommandReader>::new();
-        for reader in main
-            .iter()
-            .flat_map(Step::signatures)
-            .flat_map(|(_, signature)| &signature.1)
-        {
-            if !command_readers
-                .iter()
-                .any(|known| known.name == reader.name)
-            {
-                command_readers.push(*reader);
-            }
-        }
+        let command_readers = crate::input::command::CommandReaders::compile(
+            main.iter()
+                .flat_map(Step::signatures)
+                .flat_map(|(rule, signature)| signature.1.iter().map(move |reader| (rule, reader))),
+        )?;
         let image_readers = main
             .iter()
             .flat_map(Step::signatures)

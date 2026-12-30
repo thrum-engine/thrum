@@ -204,7 +204,7 @@ pub(super) fn advance_replica(
             .outbox
             .get_mut()
             .clear();
-        world.game.session.controls_mut().pending_commands.clear();
+        world.game.session.controls_mut().clear_commands();
         world.game.discard_link_orders();
         ordered.clear();
     }
@@ -312,8 +312,7 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
         }
     }
     if orders.len() < max_orders {
-        let tested = (!game.session.controls().pending_commands.is_empty())
-            .then(|| game.session.controls_mut().pending_commands.remove(0));
+        let tested = game.session.controls_mut().next_match_command();
         let screen = if orders.len() + usize::from(tested.is_some()) < max_orders {
             game.screens
                 .active_mut()

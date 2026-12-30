@@ -1,3 +1,96 @@
+mod action_identity {
+    use crate::{Recording, RulesModule, prelude::*};
+
+    mod former {
+        use crate::prelude::*;
+        #[derive(Actions)]
+        pub(super) struct Steer {
+            #[bind(Key::Space)]
+            pub(super) jump: Button,
+            #[bind(Key::R)]
+            pub(super) roll: Button,
+        }
+    }
+
+    #[derive(Actions)]
+    struct Steer {
+        #[bind(Key::Space)]
+        jump: Button,
+        #[bind(Key::T)]
+        talk: Button,
+    }
+
+    mod rules {
+        use crate::prelude::*;
+        #[expect(
+            clippy::needless_pass_by_value,
+            reason = "rule inputs are passed by value"
+        )]
+        pub(super) fn sample<A: Actions>(input: Inputs<'_, A>) {
+            let _ = input.of(Player::FIRST);
+        }
+    }
+
+    fn game<A: Actions>() -> Game {
+        Game::new("Steering")
+            .add(RulesModule::declared(
+                module_path!(),
+                "crate::game::recording::tests::action_identity::rules",
+                Some("sample"),
+                None,
+                (None, None, "thrum-game", None),
+            ))
+            .scene(|scene: &mut Scene| scene.rules(rules::sample::<A>))
+    }
+
+    /// The two layouts use identical bits. The second button used to be Roll.
+    fn recorded(roll: bool) -> Result<Recording> {
+        let mut live = game::<Steer>().test()?;
+        live.start_recording()?;
+        live.press(if roll { Steer::TALK } else { Steer::JUMP });
+        live.step()?;
+        let mut run = live.finish_recording().expect("recorded");
+        run.0.actions = game::<former::Steer>()
+            .test()?
+            .definition
+            .program()
+            .input
+            .frame_layout();
+        Ok(run)
+    }
+
+    fn lost_button() -> Result<String> {
+        game::<Steer>().play_run(recorded(false)?)?;
+        let Err(refusal) = game::<Steer>().play_run(recorded(true)?) else {
+            panic!("Roll replayed as Talk");
+        };
+        let message = refusal.to_string();
+        assert!(message.contains("Steer.roll at tick 1"), "{message}");
+        Ok(message)
+    }
+
+    #[test]
+    fn replay_refuses_an_action_that_has_vanished() -> Result {
+        lost_button().map(drop)
+    }
+
+    #[cfg(all(
+        feature = "dev",
+        thrum_ui,
+        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+    ))]
+    #[test]
+    fn trace_and_replay_agree_when_an_action_vanishes() -> Result {
+        let message = lost_button()?;
+        game::<Steer>().trace_input(recorded(false)?, 1, None, [640, 360])?;
+        let trace = game::<Steer>()
+            .trace_input(recorded(true)?, 1, None, [640, 360])
+            .expect_err("trace read Roll as Talk");
+        assert_eq!(trace.to_string(), message);
+        Ok(())
+    }
+}
+
 /// A game that counts its ticks. Only the Mac's shell writes a recording to a file as it plays.
 #[cfg(all(thrum_play, target_os = "macos"))]
 mod laps {
@@ -92,6 +185,13 @@ fn a_recording_cut_off_in_its_last_outcome_replays_the_input_once() {
         let run = Recording::read(&file).unwrap();
         assert_eq!(run.digests().last().unwrap().0, ticks);
         assert_eq!(run.cut_off(), short);
+        #[cfg(all(feature = "dev", thrum_ui))]
+        if short {
+            let trace = game()
+                .trace_input(Recording::read(&file).unwrap(), 5, None, [640, 360])
+                .expect_err("a final input without an outcome was traced as a commit");
+            assert!(trace.to_string().contains("T0901"), "{trace}");
+        }
         let mut replayed = game().play_run(run).unwrap();
         replayed.screen().picture(true).unwrap();
         let notices = replayed.screen().diagnostics().join("\n");
@@ -245,6 +345,216 @@ fn a_recorded_scene_is_found_by_the_name_the_game_writes() -> crate::Result {
         .read_scene(&input.name, &input.bytes)?;
     assert_eq!(restored.id(), std::any::TypeId::of::<Opening>());
     Ok(())
+}
+
+mod command_identity {
+    use crate::{RulesModule, prelude::*};
+
+    #[derive(Resource, Default)]
+    struct Count(u32);
+
+    fn counter() -> crate::NewGame {
+        Game::new("Receipts")
+            .add(RulesModule::declared(
+                module_path!(),
+                "crate::game::recording::tests::command_identity",
+                Some("receipts"),
+                None,
+                (None, None, "thrum", None),
+            ))
+            .resource(Count::default())
+    }
+
+    #[derive(Command)]
+    struct Registered;
+
+    #[derive(Command)]
+    struct Unread;
+
+    fn earn(mut commands: Commands<'_, Registered>, mut count: ResMut<'_, Count>) {
+        if commands.read().next().is_some() {
+            count.0 += 1;
+        }
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn retrying_a_refused_turn_does_not_repeat_the_recorded_command() -> Result {
+        fn pair(mut commands: Commands<'_, Registered>, mut count: ResMut<'_, Count>) -> Result {
+            let n = commands.read().count();
+            if n != 2 {
+                return Err(Error::invalid("pair", format!("marks received = {n}")));
+            }
+            count.0 += 2;
+            Ok(())
+        }
+
+        let mut original = counter()
+            .scene(|scene: &mut Scene| scene.rules(earn))
+            .test()?;
+        original.start_recording()?;
+        assert_eq!(original.send(Registered), Delivery::Queued);
+        original.step()?;
+        let recording = original.finish_recording().expect("a single mark");
+
+        let mut target = counter()
+            .scene(|scene: &mut Scene| scene.rules(pair))
+            .carry(recording)?;
+        let before = target.digest();
+        for attempt in 1..=2 {
+            let error = target
+                .dev_step(1)
+                .expect_err("a lone mark cannot make a pair");
+            assert!(
+                error.to_string().contains("marks received = 1"),
+                "attempt {attempt}: {error}"
+            );
+            assert_eq!(target.committed_tick(), 0);
+            assert_eq!(target.digest(), before);
+        }
+        // A new command with the same value is a second intent and must count.
+        assert_eq!(target.send(Registered), Delivery::Queued);
+        target.dev_step(1)?;
+        assert_eq!(target.committed_tick(), 1);
+        assert_eq!(target.resource::<Count>()?.0, 2);
+        Ok(())
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn retrying_a_turn_keeps_each_recorded_request_once() -> Result {
+        fn open(mut offers: Offers<'_, u32>) {
+            offers.open(Offer::to(Player::FIRST).choices([11, 12]));
+        }
+        fn accept(mut offers: Offers<'_, u32>) {
+            let _ = offers.accept().count();
+        }
+        let build = || {
+            counter().scene(|scene: &mut Scene| {
+                scene.on_enter(open);
+                scene.rules((earn, accept));
+            })
+        };
+        let mut original = build().test()?;
+        original.start_recording()?;
+        original.pause();
+        original.unpause();
+        let other = original.join()?;
+        let hand = original.offer::<u32>(Player::FIRST).expect("a hand");
+        original.screen().reply(hand.offer, 12_u32);
+        assert_eq!(original.send(Registered), Delivery::Queued);
+        original.step()?;
+        let mut target = build().carry(original.finish_recording().expect("a single turn"))?;
+        target.pause();
+        target.unpause();
+        assert_eq!(target.send(Registered), Delivery::Queued);
+        for attempt in 1..=2 {
+            let admission = target.admit_tick()?;
+            let inputs = &target.session.controls().inputs;
+            assert_eq!(
+                (
+                    inputs.pause.len(),
+                    inputs.roster.len(),
+                    inputs.replies.len(),
+                    inputs.commands.len()
+                ),
+                (4, 1, 1, 2),
+                "attempt {attempt}"
+            );
+            let refusal = Err(Error::invalid("rule", "refused before commit"));
+            let error = target.settle_tick(admission, refusal).expect_err("refused");
+            assert!(error.to_string().contains("refused before commit"));
+            assert_eq!(target.committed_tick(), 0);
+        }
+        target.dev_step(1)?;
+        assert_eq!(target.committed_tick(), 1);
+        assert_eq!(target.players().status(other), PlayerStatus::Here);
+        assert!(target.offer::<u32>(Player::FIRST).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn both_local_senders_require_the_receiving_type() -> Result {
+        let game = || {
+            counter().scene(|scene: &mut Scene| {
+                scene.rules(earn);
+                scene.each_frame(|mut outbox: Outbox<'_>| {
+                    assert_eq!(outbox.send(Unread), Delivery::Closed);
+                    assert_eq!(outbox.send(Registered), Delivery::Queued);
+                });
+            })
+        };
+        let mut live = game().test()?;
+        live.start_recording()?;
+        assert_eq!(live.send(Unread), Delivery::Closed);
+        live.screen().advance(seconds(0.016))?;
+        live.step()?;
+        assert_eq!(live.resource::<Count>()?.0, 1);
+        let tape = live.finish_recording().unwrap();
+        let replay = game().play_run(tape)?;
+        assert_eq!(live.digest(), replay.digest());
+        Ok(())
+    }
+
+    #[test]
+    fn one_recording_label_cannot_name_two_command_types() {
+        let first = {
+            #[derive(Command)]
+            struct Claim;
+            fn earn(mut commands: Commands<'_, Claim>, mut count: ResMut<'_, Count>) {
+                if commands.read().next().is_some() {
+                    count.0 += 1;
+                }
+            }
+            earn
+        };
+        let second = {
+            #[derive(Command)]
+            struct Claim;
+            fn spend(mut commands: Commands<'_, Claim>, mut count: ResMut<'_, Count>) {
+                if commands.read().next().is_some() {
+                    count.0 += 2;
+                }
+            }
+            spend
+        };
+        let game = counter().scene(move |scene: &mut Scene| scene.rules((first, second)));
+        let Err(error) = game.test() else {
+            panic!("both readers shared the same recording label");
+        };
+        assert!(error.to_string().contains("Claim"), "{error}");
+    }
+
+    #[test]
+    fn replay_cannot_turn_an_unrelated_command_into_a_claim() -> Result {
+        let (rule, label) = {
+            #[derive(Command)]
+            struct Claim;
+            fn earn(mut commands: Commands<'_, Claim>, mut count: ResMut<'_, Count>) {
+                if commands.read().next().is_some() {
+                    count.0 += 1;
+                }
+            }
+            (earn, crate::names::type_name::<Claim>())
+        };
+        let game = || counter().scene(move |scene: &mut Scene| scene.rules(rule));
+        let mut live = game().test()?;
+        live.start_recording()?;
+        let delivery = {
+            #[derive(Command)]
+            struct Claim;
+            assert_eq!(crate::names::type_name::<Claim>(), label);
+            live.send(Claim)
+        };
+        live.step()?;
+        let run = live.finish_recording().unwrap();
+        let replay = game().play_run(run)?;
+        assert_eq!(live.resource::<Count>()?.0, 0);
+        assert_eq!(replay.resource::<Count>()?.0, 0);
+        assert_eq!(live.digest(), replay.digest());
+        assert_eq!(delivery, Delivery::Closed);
+        Ok(())
+    }
 }
 
 mod model_command {

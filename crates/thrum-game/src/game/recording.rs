@@ -6,12 +6,9 @@ use serde::{Deserialize, Serialize};
 use super::restart;
 use crate::{
     Error, Player, Result,
-    input::{
-        command::Message,
-        frame::{
-            Maps, OfferedFrame,
-            carry::{Before, Carry, Layout, Part},
-        },
+    input::frame::{
+        Maps, OfferedFrame,
+        carry::{Before, Carry, Layout, Part},
     },
     player::{RosterChange, SEAT_COUNT},
     run::input::{AdmittedInput, TickInputs},
@@ -78,7 +75,6 @@ impl Stream {
         Ok(())
     }
 }
-pub(super) const COMMAND_LIMIT: usize = 8;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Start {
@@ -190,11 +186,7 @@ impl RecordedRun {
 /// How a run's frames are read by the rules that declare `maps`: `actions` is where the run says
 /// each one sits, and `root` what its first world had admitted. None when they are frames of these
 /// rules already, or when an older run does not say.
-pub(super) fn reading(
-    actions: &Layout,
-    root: Option<&Part>,
-    maps: &Maps,
-) -> Option<(Carry, Before)> {
+fn reading(actions: &Layout, root: Option<&Part>, maps: &Maps) -> Option<(Carry, Before)> {
     let current = maps.frame_layout();
     if actions.is_empty() || *actions == current {
         return None;
@@ -436,8 +428,8 @@ impl Input {
                 .iter()
                 .map(|message| {
                     Ok((
-                        RecordedPlayer(message.player),
-                        Portable::new(message.value.as_ref())?,
+                        RecordedPlayer(message.player()),
+                        Portable::new(message.value())?,
                     ))
                 })
                 .collect::<Result<_>>()?,
@@ -517,17 +509,16 @@ impl Input {
             .map(|(RecordedPlayer(player), portable)| {
                 let reader = program
                     .command_readers
-                    .iter()
-                    .find(|reader| crate::names::recorded_as(reader.name, &portable.name))
+                    .recorded(&portable.name)
                     .ok_or_else(|| {
                         Error::invalid(&portable.name, "recorded command is not registered")
                     })?;
                 let value = (reader.decode)(&portable.bytes, program.content.as_ref())
                     .map_err(|why| Error::invalid(&portable.name, why))?;
-                Ok(Message {
-                    player,
-                    value: portable.check(value)?,
-                })
+                program
+                    .command_readers
+                    .restored(player, portable.check(value)?)
+                    .ok_or_else(|| Error::invalid("recording", "decoded command has no reader"))
             })
             .filter_map(|taken| terms.take(taken).transpose())
             .collect::<Result<_>>()?;
@@ -831,15 +822,15 @@ impl Recording {
     )
 )]
 pub(super) struct Playback {
-    pub(super) compare: bool,
+    compare: bool,
     /// The rule-set identity the recording was made under.
-    pub(super) rules: String,
+    rules: String,
     /// How the recorded frames are read, when these rules declare other actions.
-    pub(super) carry: Option<(Carry, Before)>,
-    pub(super) first: u64,
-    pub(super) last: u64,
-    pub(super) remaining: std::iter::Peekable<std::vec::IntoIter<Committed>>,
-    pub(super) pending: Option<Box<Pending>>,
+    carry: Option<(Carry, Before)>,
+    first: u64,
+    last: u64,
+    remaining: std::vec::IntoIter<Committed>,
+    pending: Option<Box<Pending>>,
 }
 
 /// A complete entry has a recorded outcome. At the end of a cut-off
@@ -852,9 +843,44 @@ pub(super) enum RecordedStep {
 }
 
 impl Playback {
+    /// The host has opened the recording's root and knows the action maps of the running game.
+    pub(super) fn start(
+        run: RecordedRun,
+        compare: bool,
+        first: u64,
+        root: Option<&Part>,
+        maps: &Maps,
+    ) -> Self {
+        Self {
+            compare,
+            rules: run.rules,
+            first,
+            last: run.ticks.last().map_or(first, |entry| entry.tick),
+            remaining: run.ticks.into_iter(),
+            pending: run.pending,
+            carry: reading(&run.actions, root, maps),
+        }
+    }
+
+    pub(super) fn last_commit(&self) -> u64 {
+        self.last
+    }
+
+    /// Replay and trace agree on what each recorded action means. Only a
+    /// replay can go on to the last input that has no recorded outcome.
+    pub(super) fn read_committed(
+        &mut self,
+        world: &crate::run::WorldRun,
+    ) -> Result<Option<Committed>> {
+        let Some(mut entry) = self.remaining.next() else {
+            return Ok(None);
+        };
+        self.translate(world, entry.tick, &mut entry.input)?;
+        Ok(Some(entry))
+    }
+
     pub(super) fn read(&mut self, world: &crate::run::WorldRun) -> Result<Option<ReplayStep>> {
-        let step = if let Some(mut entry) = self.remaining.next() {
-            self.translate(world, entry.tick, &mut entry.input)?;
+        let step = if let Some(entry) = self.read_committed(world)? {
             RecordedStep::Complete(entry, self.compare)
         } else if let Some(mut last) = self.pending.take() {
             self.translate(world, last.tick, &mut last.input)?;

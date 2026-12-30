@@ -298,7 +298,7 @@ impl TestGame {
         self.session.controls_mut().input_scene = None;
         self.session.controls_mut().inputs = TickInputs::default();
         self.session.saves_mut().cancel();
-        self.session.controls_mut().pending_commands.clear();
+        self.session.controls_mut().clear_commands();
         self.screens.active_mut().discard_branch_requests();
         self.screens.active_mut().primary_mut().last_page = None;
         self.screens.active_mut().primary_mut().reset_pose_cuts();

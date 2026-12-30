@@ -230,7 +230,7 @@ impl Plan {
         if let Some((_, spawn)) = &self.player_spawn {
             names.push(spawn.name);
         }
-        names.extend(self.deals.iter().map(|deal| deal.0.name));
+        names.extend(self.deals.iter().map(|deal| deal.callback().name));
         names.extend(self.tiles.callbacks().map(|callback| callback.invoke.name));
     }
 

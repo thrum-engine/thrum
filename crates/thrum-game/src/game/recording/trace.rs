@@ -7,6 +7,20 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+impl Playback {
+    pub(in crate::game) fn unmatched_rules(&self) -> Option<&str> {
+        (!self.compare).then_some(self.rules.as_str())
+    }
+
+    pub(in crate::game) fn only_root(&self, tick: u64) -> bool {
+        self.first == self.last && tick == self.first
+    }
+
+    pub(in crate::game) fn trace_bounds(&self, current: u64) -> (u64, u64) {
+        (self.first.max(current), self.last)
+    }
+}
+
 pub(in crate::game) fn changes(before: &Value, after: &Value) -> Vec<Value> {
     let keys = |v: &Value| {
         v.as_object()

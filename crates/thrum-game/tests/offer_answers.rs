@@ -224,3 +224,52 @@ fn expired_at_opening_neither_accepts_a_bot_answer_nor_blocks_the_next_hand() ->
     );
     Ok(())
 }
+
+#[test]
+fn only_choices_the_player_could_make_enter_the_recording() -> Result {
+    fn open(mut offers: Offers<'_, u32>) {
+        offers.open(Offer::to(Player::FIRST).choices([11, 12]));
+    }
+    fn receive(mut offers: Offers<'_, u32>, mut total: ResMut<'_, Total>) {
+        for answer in offers.accept() {
+            total.0 += answer.choice;
+        }
+    }
+    #[derive(Resource, Default)]
+    struct Total(u32);
+    let build = || {
+        Game::new("One hand")
+            .add(thrum::RulesModule::declared(
+                module_path!(),
+                "crate::offer_answers",
+                Some("one-hand"),
+                None,
+                (None, None, "it", None),
+            ))
+            .resource(Total::default())
+            .scene(|scene: &mut Scene| {
+                scene.on_enter(open);
+                scene.rules(receive);
+                scene.each_frame(|mut hand: MyOffer<'_, u32>| {
+                    hand.choose(99);
+                    assert_eq!(hand.status(), OfferStatus::Waiting);
+                });
+            })
+    };
+    let mut live = build().test()?;
+    live.start_recording()?;
+    let hand = live.offer::<u32>(Player::FIRST).unwrap().offer;
+    live.screen().picture(true)?;
+    let other = live.join()?;
+    live.screen().reply_for(other, hand, 12_u32);
+    live.screen().reply(hand, 12_u64);
+    live.screen().reply(hand, 12_u32);
+    live.step()?;
+    live.screen().reply(hand, 11_u32);
+    live.step()?;
+    assert_eq!(live.resource::<Total>()?.0, 12);
+    let replayed = build().play_run(live.finish_recording().unwrap())?;
+    assert_eq!(replayed.resource::<Total>()?.0, 12);
+    assert_eq!(replayed.digest(), live.digest());
+    Ok(())
+}

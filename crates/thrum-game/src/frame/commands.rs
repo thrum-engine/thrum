@@ -14,6 +14,7 @@ impl FrameArgument for Outbox<'_> {
     ) -> Result<Outbox<'a>> {
         Ok(Outbox::new(
             context.player,
+            context.command_readers,
             context.outbox_closed,
             context.outbox,
         ))

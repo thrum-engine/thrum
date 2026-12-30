@@ -11,7 +11,7 @@ pub(crate) struct OfferImage<'a> {
     pub(crate) readers: &'a ValueReaders,
     pub(crate) content: &'a dyn crate::data::ImageSource,
     pub(crate) epoch: crate::ids::Epoch,
-    pub(crate) deals: &'a [(&'static str, std::any::TypeId)],
+    pub(crate) deals: &'a [super::RegisteredDeal],
 }
 
 impl OfferBook {
@@ -133,19 +133,22 @@ fn offer(
     let deal = if name.is_empty() {
         None
     } else {
-        Some(
-            layout
-                .deals
-                .iter()
-                .find(|&&(known, _)| known == name)
-                .ok_or_else(|| {
-                    crate::data::record_image_issue(reader,format!(
-                        "open offer of type {offer_type_name} waits for deal function '{name}', which is gone"
-                    ));
-                    invalid
-                })?
-                .0,
-        )
+        let dealer = layout.deals.iter().find(|dealer| dealer.name == name).ok_or_else(|| {
+            crate::data::record_image_issue(reader, format!(
+                "open offer of type {offer_type_name} waits for deal function '{name}', which is gone"
+            ));
+            invalid
+        })?;
+        if dealer.choice != kind {
+            crate::data::record_image_issue(
+                reader,
+                format!(
+                    "open offer of type {offer_type_name} waits for deal function '{name}', which now deals a different type"
+                ),
+            );
+            return Err(invalid);
+        }
+        Some(dealer.name)
     };
     let common = cards(reader, layout, schema)?;
     let count = read_count::<Hand>(reader, crate::player::SEAT_COUNT)?;

@@ -695,34 +695,19 @@ impl TestGame {
                 record.displaced.rewind(recording, tick, window);
             }
         }
-        self.session.controls_mut().pending_commands.clear();
+        self.session.controls_mut().clear_commands();
         self.session.controls_mut().inputs = TickInputs::default();
         self.session.record_mut().screen_events.clear();
-        self.screens.active_mut().discard_branch_requests();
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), tick)?;
         self.session.saves_mut().cancel();
-        self.screens.active_mut().primary_mut().reset_pose_cuts();
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .speaker
-            .get_mut()
-            .drop_travelling();
-        self.screens.active_mut().primary_mut().drop_kicks();
+        self.screens.active_mut().rewind_viewers();
         self.publish_screen_page();
         self.record_pose_cuts();
         self.session.inbox().clear();
-        if let Some(events) = self.screens.active_mut().events_mut() {
-            let tick = self.session.world().tick();
-            let lost_counts = events.truncate(tick);
-            let restored = events.counts_through(Some(tick));
-            for callback in self.definition.frames().iter().flatten() {
-                for screen in self.screens.active_mut().viewers_mut() {
-                    callback.rewind(screen, tick, &restored, lost_counts);
-                }
-            }
-        }
+        self.screens
+            .active_mut()
+            .rewind_events(tick, self.definition.frames());
         self.session.resume_controls();
         self.settle_seats();
         self.sync_input_state();

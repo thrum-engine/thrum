@@ -40,15 +40,13 @@ impl TestGame {
         self.session
             .world_mut()
             .restore_twin(&world.capture, &world.state)?;
-        self.session.controls_mut().pending_commands.clear();
+        self.session.controls_mut().clear_commands();
         let (live, storage) = self.session.checkpoint();
         storage.rewind(live.state(), world.tick())?;
         self.session.saves_mut().cancel();
         self.session.record_mut().recording = None;
         self.session.record_mut().recorded_file = None;
-        self.screens.active_mut().discard_branch_requests();
-        self.screens.active_mut().primary_mut().reset_pose_cuts();
-        self.screens.active_mut().primary_mut().drop_kicks();
+        self.screens.active_mut().rewind_viewers();
         self.session.inbox().clear();
         self.screens
             .active_mut()

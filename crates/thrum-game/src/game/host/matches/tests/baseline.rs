@@ -594,7 +594,12 @@ fn a_reliable_command_reaches_the_committed_world_once_over_a_conditioned_link()
             let game = &client.world().game;
             // Only the payload travels. The receiving world names the
             // sender using the sending slot and its committed stay.
-            let message = crate::input::command::Message::new(Player::FIRST, SetAge(300)).unwrap();
+            let message = game
+                .definition
+                .program()
+                .command_readers
+                .message(Player::FIRST, SetAge(300))
+                .unwrap();
             let action =
                 Sample::command(&message, &game.definition.program().command_readers).unwrap();
             command_id = Some(client.command(&action).unwrap());

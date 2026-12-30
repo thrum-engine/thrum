@@ -642,8 +642,7 @@ impl SaveCoordinator {
             .commands
             .iter()
             .map(|command| {
-                crate::data::value::encode(command.value.as_ref())
-                    .map_or(256, |bytes| bytes.len() + 8)
+                crate::data::value::encode(command.value()).map_or(256, |bytes| bytes.len() + 8)
             })
             .sum::<usize>();
         let len = PIECE_BYTES.saturating_sub(budget);

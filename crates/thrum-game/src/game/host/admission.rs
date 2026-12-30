@@ -1,7 +1,10 @@
 //! Admit one sample before the world sees it. Only successful commits settle
 //! the queues and produce output warnings.
 
-use crate::{Error, Result, input::command::Message, player::Roster, run::input::TickInputs};
+use crate::{
+    Command, Delivery, Error, Result, input::command::Message, player::Roster,
+    run::input::TickInputs,
+};
 use std::collections::VecDeque;
 use thrum_core::noted::Work;
 use {
@@ -25,6 +28,23 @@ pub(in crate::game) struct Admission {
 }
 
 impl TestGame {
+    /// Queue a command from the solo player for the next committed tick.
+    /// Check for `Delivery::Queued` before stepping. A full queue or a command
+    /// type with no reader in this game returns `Delivery::Closed`.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// #[derive(Command)] struct Buy(u16);
+    /// fn buy(game: &mut thrum::TestGame) { let _ = game.send(Buy(12)); }
+    /// ```
+    pub fn send(&mut self, command: impl Command) -> Delivery {
+        if self.screens.active().primary().submission.outbox_closed {
+            return Delivery::Closed;
+        }
+        let readers = &self.definition.program().command_readers;
+        self.session.controls_mut().queue_command(readers, command)
+    }
+
     pub(in crate::game) fn report_notices(&mut self) {
         let warnings = self.session.take_output_warnings();
         self.show_notices(warnings);
@@ -57,11 +77,12 @@ impl TestGame {
     /// does not inherit replies, scene changes or part of someone else's save.
     pub(in crate::game) fn retire_requests(&mut self, roster: &Roster) {
         let retired = |player| roster.get(player).is_none();
+        let offers = &self.session.world().state().offers;
         let pending = &mut self.screens.active_mut().primary_mut().submission;
         pending
             .replies
             .get_mut()
-            .retain(|reply| !retired(reply.player));
+            .retain(|reply| !retired(reply.player) && offers.accepts(reply));
         pending
             .requested_scene
             .get_mut()
@@ -78,10 +99,10 @@ impl TestGame {
         roster: &Roster,
         input: &TickInputs,
     ) -> Option<Message> {
-        outbox.retain(|message| roster.get(message.player).is_some());
+        outbox.retain(|message| roster.get(message.player()).is_some());
         outbox
             .front()
-            .filter(|message| input.frames[message.player.seat()].fresh())
+            .filter(|message| input.frames[message.player().seat()].fresh())
             .cloned()
     }
 
@@ -89,11 +110,6 @@ impl TestGame {
         let roster = self.input_roster();
         *self.session.controls_mut().inputs.frames =
             self.session.controls_mut().sampler.frames(&roster);
-        let controls = self.session.controls_mut();
-        controls
-            .inputs
-            .commands
-            .clone_from(&controls.pending_commands);
         self.screens.get()?;
         self.retire_requests(&roster);
         let screen_command = Self::ready_command(
@@ -119,6 +135,8 @@ impl TestGame {
                 .replies
                 .get_mut(),
         );
+        #[cfg(feature = "dev")]
+        self.session.controls_mut().stage_turn_replies(&roster);
         #[cfg(feature = "multiplayer")]
         self.admit_solo_lobby_setup();
         self.admit_save_input();
@@ -164,8 +182,18 @@ impl TestGame {
         if self.screens.get().is_some() {
             self.finish_unseen_tick()?;
         }
+        let admitted = self.sample_tick();
+        #[cfg(feature = "dev")]
+        if admitted.is_err() {
+            self.session.controls_mut().end_turn_attempt();
+        }
+        admitted
+    }
+
+    fn sample_tick(&mut self) -> Result<Admission> {
         #[cfg(all(feature = "dev", thrum_play))]
         let tool_stepped = self.session.controls().inputs.time_step;
+        self.session.controls_mut().stage_commands();
         #[cfg(feature = "dev")]
         let carried = self.admit_carried()?;
         #[cfg(feature = "dev")]
@@ -275,6 +303,8 @@ impl TestGame {
         }
         #[cfg(feature = "dev")]
         self.finish_carried_settings(stepped.as_ref().err());
+        #[cfg(feature = "dev")]
+        self.session.controls_mut().end_turn_attempt();
         let endpoint = stepped?;
         debug_assert_eq!(self.session.outputs().pending(), 1);
         let mut committed = self.session.outputs().take();
@@ -297,7 +327,7 @@ impl TestGame {
             }
         }
         self.session.controls_mut().inputs.commands.clear();
-        self.session.controls_mut().pending_commands.clear();
+        self.session.controls_mut().clear_commands();
         if screen_command.is_some() {
             self.screens
                 .active_mut()

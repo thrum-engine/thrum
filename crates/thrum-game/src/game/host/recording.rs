@@ -7,15 +7,12 @@
 use crate::game::recording::{STREAM, Stream};
 use crate::game::{
     recording::{
-        Audience, COMMAND_LIMIT, Committed, FORMAT, Input, Playback, RecordedRun, RecordedStep,
-        Recording, ReplayStep, Start, Terms, reading, unchecked,
+        Audience, Committed, FORMAT, Input, Playback, RecordedRun, RecordedStep, Recording,
+        ReplayStep, Start, Terms, unchecked,
     },
     restart,
 };
-use crate::{
-    Command, Delivery, Error, Game, Player, Result, TestGame, input::command::Message,
-    run::input::TickInputs,
-};
+use crate::{Error, Game, Result, TestGame, run::input::TickInputs};
 use std::path::Path;
 
 impl Input {
@@ -64,26 +61,6 @@ impl TestGame {
 }
 
 impl TestGame {
-    /// Admit a command from the solo player at the next committed tick.
-    ///
-    /// ```
-    /// use thrum::prelude::*;
-    /// #[derive(Command)] struct Buy(u16);
-    /// fn buy(game: &mut thrum::TestGame) { let _ = game.send(Buy(12)); }
-    /// ```
-    pub fn send(&mut self, command: impl Command) -> Delivery {
-        if self.screens.active().primary().submission.outbox_closed
-            || self.session.controls().pending_commands.len() == COMMAND_LIMIT
-        {
-            return Delivery::Closed;
-        }
-        let Some(message) = Message::new(Player::FIRST, command) else {
-            return Delivery::Closed;
-        };
-        self.session.controls_mut().pending_commands.push(message);
-        Delivery::Queued
-    }
-
     /// Record admitted inputs from this point of the game.
     ///
     /// A recording begun at the game's entry starts from its seed and first scene. One begun
@@ -393,31 +370,28 @@ pub(in crate::game) trait ReplaySource: Sized {
         entry: restart::Entry,
     ) -> Result<TestGame>;
 
-    fn open_playback(self, Recording(run): Recording) -> Result<TestGame> {
+    fn open_playback(self, Recording(mut run): Recording) -> Result<TestGame> {
         let rules = self.replay_digest().ok_or_else(unchecked)?;
         let compare = rules == run.rules;
         let first = run.initial_tick();
-        let last = run.ticks.last().map_or(first, |entry| entry.tick);
         let part = run.image.as_ref().and_then(|image| image.input.clone());
-        let mut game = self.replay_root(run.start, run.image, compare, run.initial_digest)?;
+        let mut game = self.replay_root(
+            run.start.take(),
+            run.image.take(),
+            compare,
+            run.initial_digest,
+        )?;
         game.screens.active_mut().primary_mut().tool_hold = run.tool_hold;
         if run.sent.is_some() {
             game.session.record_mut().audience = Audience::Receiver;
         }
         let maps = &game.definition.program().input;
-        let carry = reading(&run.actions, part.as_ref(), maps);
-        // A recording with no commit is a playback too, so a trace of its root still knows which
-        // rules made it.
-        game.session.begin_replay(Playback {
-            compare,
-            rules: run.rules,
-            carry,
-            first,
-            last,
-            remaining: run.ticks.into_iter().peekable(),
-            pending: run.pending,
-        });
-        if run.cut_off {
+        let cut_off = run.cut_off;
+        let playback = Playback::start(run, compare, first, part.as_ref(), maps);
+        let last = playback.last_commit();
+        // Keep the rules and range even when the file holds only its root.
+        game.session.begin_replay(playback);
+        if cut_off {
             game.session.warnings().push(format!(
                 "T0904: the recording was cut off. The last verified tick is {last}. Any remaining complete input replays without a digest."
             ));

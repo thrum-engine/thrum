@@ -260,18 +260,13 @@ impl TestGame {
         let tick = self.session.world().tick() + 1;
         let (sample, edit) = carried.sample(at, tick, &self.session.world().state().players.input);
         let mut left = Vec::new();
-        let input = sample.decode_on(self, Terms(Some(&mut left)))?;
+        let mut input = sample.decode_on(self, Terms(Some(&mut left)))?;
         carried.leave(tick, left);
 
         // A new rule may have let go of the pause that the turn was stepped under.
         self.session.controls_mut().inputs.time_step =
             input.time_step && self.session.world().state().paused();
-        self.session.controls_mut().inputs.pause.extend(input.pause);
-        self.session
-            .controls_mut()
-            .inputs
-            .roster
-            .extend(input.roster);
+        self.session.controls_mut().add_turn(&mut input);
         self.session
             .controls_mut()
             .inputs
@@ -299,17 +294,6 @@ impl TestGame {
             self.session.controls_mut().inputs.edit = input.edit;
             self.session.controls_mut().inputs.recorded_edit = edit;
         }
-        self.session
-            .controls_mut()
-            .pending_commands
-            .extend(input.commands);
-        self.screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .replies
-            .get_mut()
-            .extend(input.replies);
         let roster = self.input_roster();
         for player in Players(&roster).iter() {
             self.session

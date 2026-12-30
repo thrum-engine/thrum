@@ -872,7 +872,7 @@ impl Program {
                 .inputs
                 .commands
                 .iter()
-                .filter(|message| state.players.roster.get(message.player).is_some())
+                .filter(|message| state.players.roster.get(message.player()).is_some())
                 .cloned(),
         );
         if paused
@@ -1234,7 +1234,9 @@ impl Program {
                 call.candidate.state.stage.phase_clock.remaining =
                     Some(time.ticks(self.rate()).max(1));
             }
-            Step::Deal(when_scene, deal) if *when_scene == scene => self.deal(&deal.0, call)?,
+            Step::Deal(when_scene, deal) if *when_scene == scene => {
+                self.deal(deal.callback(), call)?;
+            }
             Step::FinishRules => {
                 self.finish_rules(call)?;
                 #[cfg(feature = "dev")]

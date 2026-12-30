@@ -18,6 +18,11 @@ pub(in crate::game::host::matches) struct Arrivals(pub(in crate::game::host::mat
 #[derive(Command)]
 struct DeliveryProbe;
 
+// A closed link must be the reason this otherwise readable command is refused.
+fn read_probe(mut commands: Commands<'_, DeliveryProbe>) {
+    let _ = commands.read().count();
+}
+
 fn delivery_probe(
     mut ui: Ui<'_>,
     mut session: Session<'_>,
@@ -93,7 +98,7 @@ pub(in crate::game::host::matches) fn two_seats() -> Game {
         .resource(Arrivals::default())
         .scene(|scene: &mut Scene| {
             scene.players().spawn(seated_character);
-            scene.rules(offer_to_joiners);
+            scene.rules((offer_to_joiners, read_probe));
             scene.each_frame(delivery_probe);
         })
 }

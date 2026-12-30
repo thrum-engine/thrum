@@ -74,7 +74,7 @@ impl TestGame {
                 .outbox
                 .get_mut()
                 .front()
-                .map(|message| message.player.seat())
+                .map(|message| message.player().seat())
         } else {
             None
         };

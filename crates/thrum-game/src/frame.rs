@@ -1,5 +1,6 @@
 pub(crate) mod actions;
 pub(crate) mod aim;
+mod button;
 pub(crate) mod camera3d;
 pub(crate) mod cloth;
 mod commands;
@@ -339,6 +340,7 @@ pub struct FrameContext<'a> {
     /// What the host of a match last confirmed, where the world is played ahead of it.
     pub(crate) confirmed: Option<&'a PublishedContext>,
     pub(crate) names: &'a crate::scene::Names,
+    pub(crate) command_readers: &'a crate::input::command::CommandReaders,
     pub(crate) events: &'a EventRing,
     /// The last [moment](events) that this picture has reached.
     pub(crate) reached: u64,
@@ -386,6 +388,7 @@ pub(crate) struct Picture<'a> {
     /// What the host of a match last confirmed, where the world is played ahead of it.
     pub(crate) confirmed: Option<&'a PublishedContext>,
     pub(crate) names: &'a crate::scene::Names,
+    pub(crate) command_readers: &'a crate::input::command::CommandReaders,
     pub(crate) events: &'a EventRing,
     /// The last [moment](events) that it has reached.
     pub(crate) reached: u64,
@@ -884,13 +887,16 @@ impl FrameCallback {
 
     pub(crate) fn rewind(
         &self,
-        screen: &mut ViewerScreen,
+        viewers: &mut [ViewerScreen],
         tick: u64,
         restored: &std::sync::Arc<EventCounts>,
         lost_counts: bool,
     ) {
-        if self.reads_events {
-            let end = at_the_end(tick);
+        if !self.reads_events {
+            return;
+        }
+        let end = at_the_end(tick);
+        for screen in viewers {
             let cursor = screen.cursor(self.slot);
             if lost_counts || cursor.last().is_some_and(|last| last > end) {
                 cursor.set_event_cursor(Some(end), restored);
@@ -1013,7 +1019,7 @@ pub(crate) struct FrameSubmission {
 impl FrameSubmission {
     /// Discard work requested on a displaced branch. Admission and save permissions
     /// belong to the viewer's session and continue to limit the next submission.
-    pub(crate) fn discard_requests(&mut self) {
+    fn discard_requests(&mut self) {
         let Self {
             #[cfg(all(thrum_play, any(target_os = "macos", target_os = "ios")))]
             pending_hold,
@@ -1206,8 +1212,16 @@ impl ViewerScreen {
         )
     }
 
-    /// Going back in time leaves no kick or mark of what has not happened yet.
-    pub(crate) fn drop_kicks(&mut self) {
+    /// The modal stays open. It can ask for its hold again on the next picture.
+    pub(crate) fn discard_branch_requests(&mut self) {
+        self.interface.get_mut().asked_hold = None;
+        self.submission.discard_requests();
+    }
+
+    /// Going back in time leaves no sound or mark of what has not happened yet.
+    pub(crate) fn rewind_effects(&mut self) {
+        self.reset_pose_cuts();
+        self.speaker.get_mut().drop_travelling();
         let looks = self.looks.get_mut();
         looks.poses.models.still();
         if let Some(drawn) = &mut looks.drawn3d {
@@ -1431,6 +1445,7 @@ impl ViewerScreen {
             world,
             confirmed,
             names,
+            command_readers,
             events,
             reached,
             frame,
@@ -1471,6 +1486,7 @@ impl ViewerScreen {
                 world,
                 confirmed,
                 names,
+                command_readers,
                 events,
                 reached,
                 page,
@@ -1633,7 +1649,7 @@ impl CallbackDraft {
             .lock()
             .expect("frame trace");
         for msg in screen.submission.outbox.borrow().iter().skip(self.commands) {
-            rows.push(json!({"command":crate::names::presented(msg.name()),"fields":msg.value.read_fields(layers),"seat":msg.player.seat()}));
+            rows.push(json!({"command":crate::names::presented(msg.name()),"fields":msg.value().read_fields(layers),"seat":msg.player().seat()}));
         }
         for r in screen.submission.replies.borrow().iter().skip(self.replies) {
             rows.push(json!({"reply":r.key().1.dev_read(),"choice":r.choice().read_fields(layers),"seat":r.player.seat()}));

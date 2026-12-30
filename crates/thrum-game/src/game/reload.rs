@@ -555,6 +555,65 @@ mod tests {
     use crate::prelude::*;
 
     #[test]
+    fn a_waiting_hand_only_continues_with_a_dealer_for_its_choices() -> Result {
+        fn receipts(mut offers: Offers<'_, u32>) {
+            let _ = offers.accept().count();
+        }
+        let hand = |offers: Offers<'_, u32>| {
+            let hand = offers.pending(Player::FIRST).expect("dealt hand");
+            (hand.offer, hand.choices().to_vec())
+        };
+        let original = {
+            fn prizes() -> [u32; 2] {
+                [21, 22]
+            }
+            fn open(mut offers: Offers<'_, u32>) {
+                offers.open(Offer::to(Player::FIRST).choices([11, 12]));
+                offers.open(Offer::to(Player::FIRST).choices_with(prizes));
+            }
+            || {
+                Game::new("Deals").scene(|scene: &mut Scene| {
+                    scene.deals(prizes);
+                    scene.on_enter(open);
+                    scene.rules(receipts);
+                })
+            }
+        };
+        let mut before = original().test()?;
+        let (id, first) = before.run(hand)?;
+        assert_eq!(first, [11, 12]);
+        let image = before.take_reload_handoff()?;
+        let (mut after, same) = original().start_for_reload(image.clone())?;
+        assert!(same.kept_world);
+        after.screen().reply(id, 12_u32);
+        after.step()?;
+        assert_eq!(after.run(hand)?.1, [21, 22]);
+
+        // Both games still read u32 offers and have a function with the same full path.
+        let changed = {
+            fn prizes() -> [u64; 2] {
+                [21, 22]
+            }
+            fn open(mut offers: Offers<'_, u32>) {
+                offers.open(Offer::to(Player::FIRST).choices([11, 12]));
+            }
+            Game::new("Deals").scene(|scene: &mut Scene| {
+                scene.deals(prizes);
+                scene.on_enter(open);
+                scene.rules(receipts);
+            })
+        };
+        let (_, outcome) = changed.start_for_reload(image)?;
+        assert!(!outcome.kept_world);
+        let why = outcome.diagnostic.unwrap_or_default();
+        assert!(
+            why.contains("prizes") && why.contains("different type"),
+            "{why}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_new_random_rule_cannot_inherit_another_rules_run_count() -> Result {
         fn blue(_: Random) {}
         fn green(_: Random) {}

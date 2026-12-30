@@ -160,8 +160,9 @@ impl Identity {
             self.number(axis_bits);
             self.number(action_bytes);
         }
-        self.number(program.command_readers.len());
-        for reader in &program.command_readers {
+        let commands = program.command_readers.ordered();
+        self.number(commands.len());
+        for reader in commands {
             self.declaration(reader.name);
             self.data(&reader.schema);
         }

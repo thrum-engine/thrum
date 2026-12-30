@@ -26,7 +26,8 @@ pub enum Delivery {
     /// assert_eq!(delivery, thrum::Delivery::Queued);
     /// ```
     Queued,
-    /// The command cannot be sent.
+    /// The link closed, the queue is full, the command failed its data checks,
+    /// or the game has no rule that reads this command type.
     ///
     /// ```
     /// let delivery = thrum::Delivery::Closed;
@@ -37,18 +38,31 @@ pub enum Delivery {
 
 #[derive(Clone)]
 pub(crate) struct Message {
-    pub(crate) player: Player,
-    pub(crate) value: ValueRef,
+    player: Player,
+    value: ValueRef,
 }
 
 impl Message {
-    pub(crate) fn new<T: Command>(player: Player, command: T) -> Option<Self> {
+    fn new<T: Command>(player: Player, command: T) -> Option<Self> {
         (T::MAX_ENCODED_BYTES <= super::packet::ACTION_BYTES
             && crate::data::value::check_value(&command).is_ok())
         .then(|| Self {
             player,
             value: Arc::new(command),
         })
+    }
+
+    pub(crate) fn player(&self) -> Player {
+        self.player
+    }
+
+    pub(crate) fn value(&self) -> &dyn crate::data::value::Value {
+        self.value.as_ref()
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn share(&self) -> ValueRef {
+        Arc::clone(&self.value)
     }
 
     pub(crate) fn kind(&self) -> TypeId {
@@ -91,21 +105,29 @@ impl Message {
 /// fn send(mut outbox: thrum::Outbox) { let _ = outbox.send(Buy(12)); }
 /// ```
 pub struct Outbox<'a> {
+    readers: &'a CommandReaders,
     player: Player,
     closed: bool,
     queue: &'a RefCell<VecDeque<Message>>,
 }
 
 impl<'a> Outbox<'a> {
-    pub(crate) fn new(player: Player, closed: bool, queue: &'a RefCell<VecDeque<Message>>) -> Self {
+    pub(crate) fn new(
+        player: Player,
+        readers: &'a CommandReaders,
+        closed: bool,
+        queue: &'a RefCell<VecDeque<Message>>,
+    ) -> Self {
         Self {
+            readers,
             player,
             closed,
             queue,
         }
     }
 
-    /// Queue a value after this player's earlier commands.
+    /// Queue a value after this player's earlier commands. At least one rule
+    /// in the game must read `Commands<T>` for this type.
     ///
     /// ```
     /// #[derive(thrum::Command)] struct Buy(u16);
@@ -115,7 +137,7 @@ impl<'a> Outbox<'a> {
         if self.closed {
             return Delivery::Closed;
         }
-        let Some(message) = Message::new(self.player, command) else {
+        let Some(message) = self.readers.message(self.player, command) else {
             return Delivery::Closed;
         };
         self.queue.borrow_mut().push_back(message);
@@ -184,10 +206,90 @@ impl<T> Default for CommandRead<T> {
 pub(crate) struct CommandReader {
     pub(crate) kind: TypeId,
     pub(crate) name: &'static str,
-    pub(crate) max_bytes: usize,
+    max_bytes: usize,
     pub(crate) decode: crate::data::value::DecodeValue,
     #[cfg(feature = "multiplayer")]
     pub(crate) schema: u128,
+}
+
+/// One entry per command type, in first-reader order. A running rule selects
+/// by Rust identity, a recording by portable name and a peer by slot.
+pub(crate) struct CommandReaders(Vec<CommandReader>);
+
+impl CommandReaders {
+    pub(crate) fn compile<'a>(
+        declarations: impl IntoIterator<Item = (&'static str, &'a CommandReader)>,
+    ) -> crate::Result<Self> {
+        let mut readers = Vec::<CommandReader>::new();
+        for (rule, &reader) in declarations {
+            if readers.iter().any(|known| known.kind == reader.kind) {
+                continue;
+            }
+            let size = reader.max_bytes;
+            let name = reader.name;
+            let limit = super::packet::ACTION_BYTES;
+            if size > limit {
+                return Err(crate::Error::refused(
+                    "T0231",
+                    rule,
+                    format!(
+                        "command {name} has encoded size {size} bytes, above the {limit}-byte limit"
+                    ),
+                    "Use smaller or more tightly bounded fields in the command.",
+                ));
+            }
+            let recorded = crate::names::presented(name);
+            if readers
+                .iter()
+                .any(|known| crate::names::recorded_as(known.name, &recorded))
+            {
+                return Err(crate::Error::invalid(
+                    rule,
+                    format!(
+                        "two command types record as {recorded}. Give the commands distinct names."
+                    ),
+                ));
+            }
+            readers.push(reader);
+        }
+        Ok(Self(readers))
+    }
+
+    pub(crate) fn message<T: Command>(&self, player: Player, command: T) -> Option<Message> {
+        self.slot(TypeId::of::<T>())?;
+        Message::new(player, command)
+    }
+
+    /// A snapshot or recording has already checked its schema and bytes.
+    /// The decoded Rust type must still have a reader in this definition.
+    pub(crate) fn restored(&self, player: Player, value: ValueRef) -> Option<Message> {
+        self.slot(value.id())?;
+        Some(Message { player, value })
+    }
+
+    /// A sample carries an ordinal. Bind its value only to the same reader.
+    #[cfg(feature = "multiplayer")]
+    pub(super) fn sample(&self, slot: usize, player: Player, value: &ValueRef) -> Option<Message> {
+        (self.0.get(slot)?.kind == value.id()).then(|| Message {
+            player,
+            value: Arc::clone(value),
+        })
+    }
+
+    pub(crate) fn recorded(&self, name: &str) -> Option<&CommandReader> {
+        self.0
+            .iter()
+            .find(|reader| crate::names::recorded_as(reader.name, name))
+    }
+
+    pub(super) fn slot(&self, kind: TypeId) -> Option<usize> {
+        self.0.iter().position(|reader| reader.kind == kind)
+    }
+
+    #[cfg(feature = "multiplayer")]
+    pub(crate) fn ordered(&self) -> &[CommandReader] {
+        &self.0
+    }
 }
 
 impl CommandReader {

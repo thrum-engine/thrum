@@ -399,7 +399,10 @@ impl crate::TestGame {
                                 setting_replies.push((id, outcome));
                             }
                         }
-                    } else if let Some(command) = action.admitted_command(entry.player) {
+                    } else if let Some(command) = action.admitted_command(
+                        entry.player,
+                        &self.definition.program().command_readers,
+                    )? {
                         input.commands.push(command);
                     }
                     #[cfg(feature = "dev")]

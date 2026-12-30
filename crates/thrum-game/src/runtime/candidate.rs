@@ -81,7 +81,7 @@ pub(crate) struct Candidate {
     pub(crate) replaced_glyphs: Vec<(u64, std::collections::BTreeSet<u128>)>,
     pub(crate) placed: Option<crate::Placed>,
     pub(crate) asked: Option<crate::Asked>,
-    pub(crate) deal_names: Arc<[(&'static str, TypeId)]>,
+    pub(crate) deal_names: Arc<[crate::input::offer::RegisteredDeal]>,
     pub(crate) events: EventBuffers,
     /// The rule that runs has read a press, or a command, that came in with this tick.
     pub(crate) answers: std::sync::atomic::AtomicBool,

@@ -1446,14 +1446,17 @@ impl TestScreen<'_> {
         id: crate::OfferId,
         choice: T,
     ) {
-        self.0
-            .screens
-            .active_mut()
-            .primary_mut()
-            .submission
-            .replies
-            .get_mut()
-            .push(crate::input::offer::Reply::new(player, id, choice));
+        let offers = &self.0.published_view().state().offers;
+        if let Some(reply) = offers.chosen(player, Some(id), choice) {
+            self.0
+                .screens
+                .active()
+                .primary()
+                .submission
+                .replies
+                .borrow_mut()
+                .push(reply);
+        }
     }
 
     /// Draw this screen's next pictures for a window of this many pixels across and down,

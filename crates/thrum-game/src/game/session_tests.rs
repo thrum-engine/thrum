@@ -29,10 +29,11 @@ fn arena() -> Game {
 }
 
 fn mark(player: Player) -> Message {
-    Message {
-        player,
-        value: Arc::new(Mark),
-    }
+    use crate::input::command::{CommandReader, CommandReaders};
+    CommandReaders::compile([("score", &CommandReader::of::<Mark>())])
+        .unwrap()
+        .message(player, Mark)
+        .unwrap()
 }
 
 #[test]
@@ -119,6 +120,72 @@ fn the_same_pausing_modal_stops_the_restored_branch_at_once() -> Result {
     fresh.step_ticks(branch.committed_tick())?;
     assert!(stopped(&mut fresh)?);
     assert!(stopped(&mut branch)?);
+    Ok(())
+}
+
+#[test]
+fn rewind_clears_the_kick_and_shake_from_both_local_cameras() -> Result {
+    let mut game = Game::new("Split")
+        .look(Look::plain())
+        .local_players(LocalPlayers::up_to(2))
+        .scene(|scene: &mut Scene| {
+            scene.players().spawn(|| (Transform3d::ORIGIN,));
+            scene.split(Split::per_player());
+            scene.camera(Camera3d::looking_at([0.0, 0.0, 5.0], [0.0; 3]));
+            // Trigger both effects for just the long picture.
+            scene.each_frame(|mut camera: Screen<'_, Camera3d>, frame: Frame<'_>| {
+                if frame.dt() >= 0.03 {
+                    camera.kick(Kick::back(1.0));
+                    camera.shake(0.7);
+                }
+            });
+        })
+        .test()?;
+    for down in [true, false] {
+        game.screen().key(Key::D, down);
+        game.step()?;
+        game.screen().advance(seconds(0.016))?;
+    }
+    let pad = game.plug_in_pad();
+    for button in [Pad::START, Pad::SOUTH] {
+        game.pad(pad).press(button);
+        game.step()?;
+        game.screen().advance(seconds(0.016))?;
+    }
+    assert_eq!(game.players().count(), 2);
+    game.step_ticks(2)?;
+    let before = game.digest();
+    game.step()?;
+    game.screen().advance(seconds(0.016))?;
+    assert_eq!(game.screens.active().viewers().len(), 2);
+    let eyes = |game: &crate::TestGame| {
+        game.screens
+            .active()
+            .viewers()
+            .iter()
+            .map(|screen| screen.view3d.expect("picture").eye)
+            .collect::<Vec<_>>()
+    };
+    game.screen().advance(seconds(0.032))?;
+    game.screen().advance(seconds(0.016))?;
+    let kicked = eyes(&game);
+    assert!(
+        kicked
+            .iter()
+            .all(|[x, y, z]| (*z - 5.0).abs() > 0.01 && x.abs() + y.abs() > 0.001),
+        "{kicked:?}"
+    );
+    game.rewind(1)?;
+    assert_eq!(game.digest(), before);
+    game.screen().advance(seconds(0.016))?;
+    let restored = eyes(&game);
+    assert_eq!(restored.len(), 2);
+    assert!(
+        restored
+            .iter()
+            .all(|[x, y, z]| (*z - 5.0).abs() < 0.001 && x.abs() + y.abs() < 0.001),
+        "{restored:?}"
+    );
     Ok(())
 }
 
@@ -483,7 +550,7 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
 
     let ask = |saves: Saves<'_>, mut outbox: Outbox<'_>, pause: Pause<'_>| {
         saves.save::<Score>(Slot::new("other"));
-        let _ = outbox.send(Mark);
+        assert_eq!(outbox.send(Mark), Delivery::Queued);
         pause.off();
     };
 
@@ -494,7 +561,7 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
                 mut audio: Audio<'_>| {
         saves.save::<Score>(Slot::AUTO);
         request.scene(Lobby).restoring::<Score>(Slot::new("late"));
-        let _ = outbox.send(Mark);
+        assert_eq!(outbox.send(Mark), Delivery::Queued);
         pause.on();
         let _ = audio
             .play_any(&[
@@ -510,6 +577,9 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
             .save(|| Score(9))
             .scene(move |scene: &mut Scene<Lobby>| {
                 scene.accepts::<Lobby>();
+                scene.rules(|mut commands: Commands<'_, Mark>| {
+                    let _ = commands.read().count();
+                });
                 scene.each_frame((ask, fail));
             })
             .test_setup()

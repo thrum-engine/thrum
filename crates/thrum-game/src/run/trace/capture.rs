@@ -219,8 +219,8 @@ impl RuleTrace {
                     (
                         m.send_identity(),
                         m.name(),
-                        m.player.seat(),
-                        m.value.read_fields(&c.layers),
+                        m.player().seat(),
+                        m.value().read_fields(&c.layers),
                     )
                 })
                 .collect(),
