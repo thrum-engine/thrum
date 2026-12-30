@@ -489,9 +489,12 @@ impl PreparedSynthetic {
                 });
             target.set_drawn_viewport(&mut pass);
             pass.set_scissor_rect(probes.pixel[0], probes.pixel[1], 1, 1);
-            let offsets = [look.offset, 0];
-            let count = if self.bucket_route.is_some() { 2 } else { 1 };
-            pass.set_bind_group(0, &look.group, &offsets[..count]);
+            super::view_uniform::ViewBinding::new(
+                &look.group,
+                look.offset,
+                self.bucket_route.is_some(),
+            )
+            .render(&mut pass, 0);
             if declaration.kind == AfterOpaqueKind::LitRender {
                 self.bind_forward_lighting(&mut pass, target, look.frame.exposure_side)?;
                 if declaration.depth {

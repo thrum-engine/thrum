@@ -231,3 +231,25 @@ impl SceneContext<'_> {
         )
     }
 }
+
+impl SceneContext<'_> {
+    pub(super) fn probe_volume(
+        &mut self,
+        stage: crate::pass_key::stages::ProbeVolumeStage,
+        compiled: &CompiledPass,
+    ) -> Result<(), RenderError> {
+        let probes = self
+            .prepared
+            .probe_volume
+            .as_deref()
+            .ok_or(RenderError::GraphPassMismatch)?;
+        let Some(work) = probes.work(stage) else {
+            return Ok(());
+        };
+        let hits = work
+            .traces()
+            .then(|| self.prepared.ray_hit_radiance_group())
+            .transpose()?;
+        work.encode(self.exposure_side, hits.as_ref(), self.recording(compiled))
+    }
+}

@@ -125,6 +125,32 @@ impl ViewUniform {
     }
 }
 
+/// Every camera pass starts at the selected record. A bucketed draw
+/// replaces its second dynamic offset as it enters each geometry segment.
+pub(super) struct ViewBinding<'a> {
+    group: &'a wgpu::BindGroup,
+    offsets: [u32; 2],
+    count: usize,
+}
+
+impl<'a> ViewBinding<'a> {
+    pub(super) fn new(group: &'a wgpu::BindGroup, offset: u32, bucketed: bool) -> Self {
+        Self {
+            group,
+            offsets: [offset, 0],
+            count: 1 + usize::from(bucketed),
+        }
+    }
+
+    pub(super) fn render(self, pass: &mut wgpu::RenderPass<'_>, slot: u32) {
+        pass.set_bind_group(slot, self.group, &self.offsets[..self.count]);
+    }
+
+    pub(super) fn compute(self, pass: &mut wgpu::ComputePass<'_>, slot: u32) {
+        pass.set_bind_group(slot, self.group, &self.offsets[..self.count]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,7 +2,7 @@
 //! contribution, and the pipeline choice and bindings Occlusion's depth
 //! prepass shares with it.
 
-use super::mesh_arena::MeshId;
+use super::{mesh_arena::MeshId, view_uniform::ViewBinding};
 pub(super) mod bindings;
 pub(super) use bindings::{CameraDraw, Weather, view_entries};
 pub(super) mod cache;
@@ -206,17 +206,25 @@ impl PreparedSynthetic {
         pass.ok_or(RenderError::GraphPassMismatch)
     }
 
-    /// Shaded and ordinary camera draws start at the same view. The bucket
-    /// route sets its second dynamic offset for each segment as it draws.
+    pub(super) fn view_binding<'a>(
+        &self,
+        target: &OffscreenTarget,
+        group: &'a wgpu::BindGroup,
+    ) -> ViewBinding<'a> {
+        ViewBinding::new(
+            group,
+            self.view_uniform.offset(target.frame_revision),
+            self.bucket_route.is_some(),
+        )
+    }
+
     pub(super) fn bind_view(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         target: &OffscreenTarget,
         group: &wgpu::BindGroup,
     ) {
-        let offset = self.view_uniform.offset(target.frame_revision);
-        let bound = if self.bucket_route.is_some() { 2 } else { 1 };
-        pass.set_bind_group(0, group, &[offset, 0][..bound]);
+        self.view_binding(target, group).render(pass, 0);
     }
 
     /// Bind groups 0, 1, 2 and 3 matching the forward opaque pass.

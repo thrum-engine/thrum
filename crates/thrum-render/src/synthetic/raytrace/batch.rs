@@ -10,7 +10,7 @@ use super::radiance::HitRadianceProducts;
 use crate::atmosphere::EnvironmentProducts;
 use crate::binding;
 use crate::device::PipelineDevice;
-use crate::synthetic::{RenderError, SceneContext};
+use crate::error::RenderError;
 
 /// Uniform header for one batch dispatch (16 bytes).
 #[repr(C)]
@@ -50,7 +50,7 @@ pub(crate) struct RayBatchResult {
 
 /// Traces batches of rays through `ray_hit_radiance_raw`.
 pub(in crate::synthetic) struct RayBatch {
-    pub(in crate::synthetic) environment: EnvironmentProducts,
+    environment: EnvironmentProducts,
     batch_layout: wgpu::BindGroupLayout,
     pipeline: crate::device::ComputePipeline,
 }
@@ -147,26 +147,33 @@ impl RayBatch {
         })
     }
 
-    /// The picture's own groups, which hold the sky and the scene that the rays read.
-    pub(in crate::synthetic) fn scene_groups(
-        &self,
-        frame: &SceneContext<'_>,
-    ) -> Result<[wgpu::BindGroup; 2], RenderError> {
-        let environment = self
+    pub(in crate::synthetic) fn sees(&self, exposure: &wgpu::Buffer) -> bool {
+        &self.environment.exposure_buffers()[0] == exposure
+    }
+
+    pub(in crate::synthetic) fn use_sky(&mut self, sky: EnvironmentProducts) {
+        self.environment = sky;
+    }
+
+    /// The exposure changes which group supplies the sky, while the
+    /// scene lease stays with the caller for the entire dispatch.
+    pub(in crate::synthetic) fn scene_groups<'a>(
+        &'a self,
+        exposure: usize,
+        scene: &'a wgpu::BindGroup,
+    ) -> Result<[&'a wgpu::BindGroup; 2], RenderError> {
+        let sky = self
             .environment
-            .group(frame.exposure_side)
+            .group(exposure)
             .ok_or(RenderError::GraphPassMismatch)?;
-        Ok([
-            environment.clone(),
-            frame.prepared.ray_hit_radiance_group()?.clone(),
-        ])
+        Ok([sky, scene])
     }
 
     /// Trace the first `ray_count` requests. `indirect` is the caller's own group.
     pub(in crate::synthetic) fn dispatch(
         &self,
         pass: &mut wgpu::ComputePass<'_>,
-        [environment, scene]: &[wgpu::BindGroup; 2],
+        [environment, scene]: [&wgpu::BindGroup; 2],
         batch: &wgpu::BindGroup,
         indirect: &wgpu::BindGroup,
         ray_count: u32,

@@ -5,7 +5,7 @@
 //! light those find into what the probes hold and moves probes out of solids. The picture's own surfaces are
 //! lit by it: after them it would cost less, but a door that opens would light its room a picture late. Where
 //! no light from before can be right a fill takes the step's place, so that the first picture of a room is
-//! lit. What traces the rays, the device's hardware or a shader, is the affair of `raytrace::RayBatch`.
+//! lit. What traces the rays, the device's hardware or a shader, is the affair of `RayBatch`.
 
 use std::collections::BTreeSet;
 use std::mem::offset_of;
@@ -17,16 +17,16 @@ use crate::binding;
 use crate::device::PipelineDevice;
 use crate::features::programs::Shader;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
-    ResourceDescriptor, ResourceId, ResourceScope,
+    Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceDescriptor,
+    ResourceId, ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
-use crate::synthetic::contributed::RayInputs;
 use crate::synthetic::raytrace::{
-    HitRadianceProducts, RayBatch, RayBatchConfig, RayBatchRequest, RayBatchResult,
+    HitRadianceProducts,
+    batch::{RayBatch, RayBatchConfig, RayBatchRequest, RayBatchResult},
 };
-use crate::synthetic::{RenderError, SceneContext};
+use crate::{error::RenderError, synthetic::recording::PassRecording};
 
 pub(crate) mod math;
 pub(crate) mod program;
@@ -418,10 +418,10 @@ impl ProbeVolume {
         self.schedule.held()
     }
     pub(super) fn sees(&self, exposure: &wgpu::Buffer) -> bool {
-        &self.ray_batch.environment.exposure_buffers()[0] == exposure
+        self.ray_batch.sees(exposure)
     }
     pub(super) fn use_sky(&mut self, sky: EnvironmentProducts) {
-        self.ray_batch.environment = sky;
+        self.ray_batch.use_sky(sky);
     }
     pub(super) fn did_work(&self) -> bool {
         !self.steps.is_empty()
@@ -519,14 +519,9 @@ impl ProbeVolume {
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
         base: PipelineKey,
-        rays: &RayInputs,
+        scene: Access,
         forward_accesses: &mut Vec<Access>,
     ) -> Result<(), RenderError> {
-        let scene = match (&rays.tree, &rays.structure) {
-            (Some(tree), _) => Access::new(tree.clone(), 0..1, AccessKind::StorageRead),
-            (None, Some(structure)) => Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
-            (None, None) => return Err(RenderError::GraphPassMismatch),
-        };
         let volume = Self::volume_resource(graph, base, 0x5056_0001)?;
         let before = Self::atlas_resource(graph, base, 0x5056_0002)?;
         let atlas = Self::atlas_resource(graph, base, 0x5056_0003)?;
@@ -672,54 +667,70 @@ impl ProbeVolume {
         );
     }
 
-    pub(in crate::synthetic) fn encode(
-        &self,
-        stage: Stage,
-        frame: &mut SceneContext<'_>,
-        compiled: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        let fill = [Stage::Generate, Stage::Trace, Stage::Blend, Stage::Write];
-        // A fill or the picture's own step, never both: the chip gives a pass without work no times.
-        if (stage == Stage::Fill) != self.fills || !self.did_work() {
-            return Ok(());
-        }
-        let own = [stage];
-        let stages = if self.fills { &fill[..] } else { &own[..] };
-        let scene = if stages.contains(&Stage::Trace) {
-            Some(self.ray_batch.scene_groups(frame)?)
+    /// A fill and a picture's own step are exclusive. An empty pass would
+    /// reserve timestamps that Metal never writes.
+    pub(super) fn work(&self, stage: Stage) -> Option<ProbeWork<'_>> {
+        ((stage == Stage::Fill) == self.fills && self.did_work()).then_some(ProbeWork {
+            volume: self,
+            stage,
+        })
+    }
+}
+
+/// A nonempty pass over this frame's published probe schedule.
+pub(super) struct ProbeWork<'a> {
+    volume: &'a ProbeVolume,
+    stage: Stage,
+}
+
+impl ProbeWork<'_> {
+    fn stages(&self) -> &[Stage] {
+        if self.stage == Stage::Fill {
+            &[Stage::Generate, Stage::Trace, Stage::Blend, Stage::Write]
         } else {
-            None
-        };
-        let mut pass = compiled
-            .begin_compute(
-                frame.encoder,
-                frame.generation,
-                frame.timings.as_deref_mut(),
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
+            std::slice::from_ref(&self.stage)
+        }
+    }
+
+    pub(super) fn traces(&self) -> bool {
+        self.stages().contains(&Stage::Trace)
+    }
+
+    pub(super) fn encode(
+        self,
+        exposure: usize,
+        hits: Option<&wgpu::BindGroup>,
+        recording: PassRecording<'_>,
+    ) -> Result<(), RenderError> {
+        let volume = self.volume;
+        let stages = self.stages();
+        let scene = hits
+            .map(|group| volume.ray_batch.scene_groups(exposure, group))
+            .transpose()?;
+        let mut pass = recording.compute()?;
         let offsets = (0_u32..).step_by(CONFIG_STRIDE);
-        for (step, (offset, &[probes, hurried, rays])) in offsets.zip(&self.steps).enumerate() {
+        for (step, (offset, &[probes, hurried, rays])) in offsets.zip(&volume.steps).enumerate() {
             for stage in stages {
-                match (stage, &scene) {
+                match (stage, scene) {
                     (Stage::Generate, _) => {
                         // Cells enter once. All steps of a fill and its readers know the volume is new.
                         if step == 0 {
-                            (self.enter).dispatch(&mut pass, offset, TOTAL_PROBES.div_ceil(64));
+                            (volume.enter).dispatch(&mut pass, offset, TOTAL_PROBES.div_ceil(64));
                         }
                         if hurried > 0 {
-                            self.choose.dispatch(&mut pass, offset, hurried);
+                            volume.choose.dispatch(&mut pass, offset, hurried);
                         }
-                        (self.generate).dispatch(&mut pass, offset, probes.div_ceil(64));
+                        (volume.generate).dispatch(&mut pass, offset, probes.div_ceil(64));
                     }
-                    (Stage::Trace, Some(scene)) => self.ray_batch.dispatch(
+                    (Stage::Trace, Some(scene)) => volume.ray_batch.dispatch(
                         &mut pass,
                         scene,
-                        &self.ray_batch_group,
-                        &self.read_group,
+                        &volume.ray_batch_group,
+                        &volume.read_group,
                         probes * rays,
                     ),
-                    (Stage::Blend, _) => self.blend.dispatch(&mut pass, offset, probes),
-                    (Stage::Write, _) => self.write.dispatch(&mut pass, offset, probes),
+                    (Stage::Blend, _) => volume.blend.dispatch(&mut pass, offset, probes),
+                    (Stage::Write, _) => volume.write.dispatch(&mut pass, offset, probes),
                     (Stage::Trace | Stage::Fill, _) => return Err(RenderError::GraphPassMismatch),
                 }
             }
@@ -750,21 +761,6 @@ fn step_config_layout() -> wgpu::BindGroupLayoutEntry {
         *has_dynamic_offset = true;
     }
     entry
-}
-
-impl SceneContext<'_> {
-    pub(super) fn probe_volume(
-        &mut self,
-        stage: Stage,
-        compiled: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        let probes = self
-            .prepared
-            .probe_volume
-            .as_deref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        probes.encode(stage, self, compiled)
-    }
 }
 
 #[cfg(test)]

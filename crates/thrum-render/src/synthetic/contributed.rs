@@ -24,7 +24,7 @@ use crate::graph::{
 /// Extent of each contribution token resource. Tokens only order the contribution passes before
 /// forward for resources the contribution owns; they are not those resources' extent, memory or
 /// hazard evidence.
-pub(super) const CONTRIBUTION_TOKEN_BYTES: u64 = 4;
+const CONTRIBUTION_TOKEN_BYTES: u64 = 4;
 
 impl PreparedSynthetic {
     pub(crate) fn set_effect_graph(&mut self, graph: EffectGraph) {
@@ -68,12 +68,23 @@ impl PreparedSynthetic {
     }
 }
 
-/// What a picture's rays are traced through. A scene has one of the two at most.
+/// Resources the graph declares for this picture's ray queries.
 pub(super) struct RayInputs {
     /// The hardware's own structure.
     pub(super) structure: Option<ResourceId>,
     /// The engine's trees, for a shader.
-    pub(super) tree: Option<ResourceId>,
+    tree: Option<ResourceId>,
+}
+
+impl RayInputs {
+    /// Match the reader to the producer chosen for hit radiance.
+    pub(super) fn probe_read(&self) -> Result<Access, RenderError> {
+        Ok(match (&self.tree, &self.structure) {
+            (Some(tree), _) => Access::new(tree.clone(), 0..1, AccessKind::StorageRead),
+            (None, Some(structure)) => Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
+            (None, None) => return Err(RenderError::GraphPassMismatch),
+        })
+    }
 }
 
 impl super::SyntheticTargetInputs {
@@ -135,7 +146,19 @@ impl super::SyntheticTargetInputs {
             (None, None)
         };
         let rays = RayInputs {
-            structure: self.append_ray_structure(graph, mesh, products.as_ref())?,
+            structure: self
+                .ray_structure
+                .then(|| {
+                    let input = products.as_ref().map(|products| {
+                        Access::new(
+                            products.clone(),
+                            0..CONTRIBUTION_TOKEN_BYTES,
+                            AccessKind::AccelerationInput,
+                        )
+                    });
+                    super::raytrace::append_graph(graph, mesh, input)
+                })
+                .transpose()?,
             tree: (self.ray_tree)
                 .then(|| super::raytrace::compute::append_graph(graph, upload))
                 .transpose()?,

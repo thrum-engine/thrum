@@ -7,9 +7,13 @@ use super::normals::RayNormals;
 use super::radiance::{HitRadianceProducts, HitRadianceState, write_config};
 use crate::atmosphere::EnvironmentProducts;
 use crate::device::PipelineDevice;
-use crate::graph::{CompiledPass, GraphColorAttachment};
+use crate::graph::GraphColorAttachment;
 use crate::records::RayHitRecord;
-use crate::synthetic::{RenderError, SCENE_FORMAT, SceneContext};
+use crate::{
+    error::RenderError,
+    render_config::SCENE_FORMAT,
+    synthetic::{recording::PassRecording, view_uniform::ViewBinding},
+};
 
 const NO_NORMALS: u32 = u32::MAX;
 const INITIAL_NORMAL_CAPACITY: usize = 4096;
@@ -232,38 +236,21 @@ impl TracedReflectionView {
 
     pub(in crate::synthetic) fn encode(
         &self,
-        frame: &mut SceneContext<'_>,
-        compiled: &CompiledPass,
+        exposure: usize,
+        hits: &wgpu::BindGroup,
+        view: ViewBinding<'_>,
+        colour: GraphColorAttachment<'_>,
+        recording: PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let prepared = frame.prepared;
-        let hit_group = prepared.ray_hit_radiance_group()?;
-        let env_group = self
+        let environment = self
             .environment
-            .group(frame.exposure_side)
+            .group(exposure)
             .ok_or(RenderError::GraphPassMismatch)?;
-        let target = frame.target;
-        let (resource, view) = (&frame.graph_ids.pre_tone.colour, &target.display.colour);
-        let mut pass = compiled
-            .begin_render(
-                frame.encoder,
-                [Some(GraphColorAttachment {
-                    resource,
-                    range: 0..1,
-                    view,
-                    clear: wgpu::Color::BLACK,
-                })],
-                None,
-                frame.generation,
-                frame.timings.as_deref_mut(),
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let offset = prepared.view_uniform.offset(target.frame_revision);
-        let offsets = [offset, 0];
-        let count = 1 + usize::from(prepared.bucket_route.is_some());
+        let mut pass = recording.render([Some(colour)], None)?;
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, env_group, &[]);
-        pass.set_bind_group(1, &hit_group, &[]);
-        pass.set_bind_group(2, &target.view_bind_group, &offsets[..count]);
+        pass.set_bind_group(0, environment, &[]);
+        pass.set_bind_group(1, hits, &[]);
+        view.render(&mut pass, 2);
         pass.draw(0..3, 0..1);
         Ok(())
     }

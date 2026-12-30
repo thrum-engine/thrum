@@ -1,9 +1,13 @@
 //! Display a primary-ray inspection of the same frame's opaque geometry.
 
-use super::super::{OUTPUT_FORMAT, RenderError, SceneContext};
 use crate::binding;
 use crate::device::PipelineDevice;
-use crate::graph::{CompiledPass, GraphColorAttachment};
+use crate::graph::GraphColorAttachment;
+use crate::{
+    error::RenderError,
+    render_config::OUTPUT_FORMAT,
+    synthetic::{recording::PassRecording, view_uniform::ViewBinding},
+};
 
 pub(in crate::synthetic) struct TracedView {
     layout: wgpu::BindGroupLayout,
@@ -56,56 +60,28 @@ impl TracedView {
         }
     }
 
-    pub(in crate::synthetic) fn encode(
+    pub(super) fn group(&self, device: &wgpu::Device, tlas: &wgpu::Tlas) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("traced view structure"),
+            layout: &self.layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: tlas.as_binding(),
+            }],
+        })
+    }
+
+    pub(super) fn encode(
         &self,
-        frame: &mut SceneContext<'_>,
-        compiled: &CompiledPass,
+        group: &wgpu::BindGroup,
+        view: ViewBinding<'_>,
+        colour: GraphColorAttachment<'_>,
+        recording: PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let prepared = frame.prepared;
-        let mut state = prepared
-            .ray_structure
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
-        let super::SceneInstances {
-            tlas, traced_group, ..
-        } = &mut *state;
-        let group = traced_group.get_or_insert_with(|| {
-            prepared
-                .capabilities
-                .device()
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("traced view structure"),
-                    layout: &self.layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: tlas.as_binding(),
-                    }],
-                })
-        });
-        let target = frame.target;
-        let mut pass = compiled
-            .begin_render(
-                frame.encoder,
-                [Some(GraphColorAttachment {
-                    resource: &frame.graph_ids.output,
-                    range: 0..1,
-                    view: &target.view,
-                    clear: wgpu::Color::BLACK,
-                })],
-                None,
-                frame.generation,
-                frame.timings.as_deref_mut(),
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let offset = prepared.view_uniform.offset(target.frame_revision);
-        let offsets = [offset, 0];
-        let count = 1 + usize::from(prepared.bucket_route.is_some());
+        let mut pass = recording.render([Some(colour)], None)?;
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &target.view_bind_group, &offsets[..count]);
-        pass.set_bind_group(1, &*group, &[]);
+        view.render(&mut pass, 0);
+        pass.set_bind_group(1, group, &[]);
         pass.draw(0..3, 0..1);
         Ok(())
     }

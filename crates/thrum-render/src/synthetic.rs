@@ -96,6 +96,7 @@ pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
 mod readback;
 pub use crate::render_config::scale::RenderScale;
 mod history_images;
+mod inspection;
 mod receivers;
 mod recording;
 #[cfg(feature = "creation-counters")]
@@ -531,15 +532,6 @@ impl SceneContext<'_> {
         )
     }
 
-    fn traced_reflection_view(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
-        let view = self
-            .prepared
-            .traced_reflection_view
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        view.encode(self, pass)
-    }
-
     fn tone(&mut self, pass: &CompiledPass) -> Result<(), RenderError> {
         if let Some(traced) = &self.prepared.traced_view
             && self
@@ -548,7 +540,7 @@ impl SceneContext<'_> {
                 .unwrap_or(self.prepared.view_sample)
                 .traced_geometry()
         {
-            return traced.encode(self, pass);
+            return self.traced_geometry_view(traced, pass);
         }
         let output = ToneOutput {
             draws: &self.target.draws,

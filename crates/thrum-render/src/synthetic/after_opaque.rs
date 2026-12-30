@@ -415,17 +415,8 @@ impl SceneContext<'_> {
         if colour == &self.graph_ids.scene {
             self.target.set_drawn_viewport(&mut pass);
         }
-        let view_offset = self
-            .prepared
-            .view_uniform
-            .offset(self.target.frame_revision);
-        let offsets = [view_offset, 0];
-        let count = if self.prepared.bucket_route.is_some() {
-            2
-        } else {
-            1
-        };
-        pass.set_bind_group(0, &self.target.view_bind_group, &offsets[..count]);
+        self.prepared
+            .bind_view(&mut pass, self.target, &self.target.view_bind_group);
         if declaration.kind == AfterOpaqueKind::LitRender {
             self.prepared
                 .bind_forward_lighting(&mut pass, self.target, self.exposure_side)?;
@@ -451,17 +442,9 @@ impl SceneContext<'_> {
             let mut pass = compiled
                 .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
                 .ok_or(RenderError::GraphPassMismatch)?;
-            let offset = self
-                .prepared
-                .view_uniform
-                .offset(self.target.frame_revision);
-            let offsets = [offset, 0];
-            let count = if self.prepared.bucket_route.is_some() {
-                2
-            } else {
-                1
-            };
-            pass.set_bind_group(0, &self.target.view_bind_group, &offsets[..count]);
+            self.prepared
+                .view_binding(self.target, &self.target.view_bind_group)
+                .compute(&mut pass, 0);
             pass.set_bind_group(1, self.target.effects.inputs(index)?, &[]);
             contribution.encode_after_opaque(index, &mut pass, &self.contribution_frame);
             drop(pass);

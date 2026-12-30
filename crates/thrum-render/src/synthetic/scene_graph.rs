@@ -750,7 +750,7 @@ impl super::SyntheticTargetInputs {
                 &mut graph,
                 &mut prepared_keys,
                 self.key,
-                &rays,
+                rays.probe_read()?,
                 &mut accesses,
             )?;
         }

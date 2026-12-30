@@ -32,7 +32,6 @@ pub(crate) mod program;
 pub(super) mod radiance;
 pub(super) mod soft;
 mod view;
-pub(super) use batch::{RayBatch, RayBatchConfig, RayBatchRequest, RayBatchResult};
 pub use compute::RayShape;
 pub(super) use compute::SceneTree;
 pub(super) use hit_radiance::TracedReflectionView;
@@ -186,6 +185,26 @@ struct SceneInstances {
 }
 
 impl SceneStructure {
+    /// A diagnostic draw holds the recording lock across use of the retained TLAS group.
+    pub(super) fn draw_view(
+        &self,
+        device: &wgpu::Device,
+        traced: &TracedView,
+        view: super::view_uniform::ViewBinding<'_>,
+        colour: crate::graph::GraphColorAttachment<'_>,
+        recording: super::recording::PassRecording<'_>,
+    ) -> Result<(), RenderError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| RenderError::GraphPassMismatch)?;
+        let SceneInstances {
+            tlas, traced_group, ..
+        } = &mut *state;
+        let group = traced_group.get_or_insert_with(|| traced.group(device, tlas));
+        traced.encode(group, view, colour, recording)
+    }
+
     /// Hold the recording lock while selecting and, on a cache miss, building a
     /// light group. A replacement must wait until the group owns its TLAS binding.
     pub(super) fn with_tlas(
@@ -656,53 +675,40 @@ impl PreparedSynthetic {
     }
 }
 
-impl super::SyntheticTargetInputs {
-    pub(super) fn append_ray_structure(
-        &self,
-        graph: &mut FrameGraph,
-        mesh: &[Access; 2],
-        contribution_products: Option<&ResourceId>,
-    ) -> Result<Option<ResourceId>, GraphError> {
-        if !self.ray_structure {
-            return Ok(None);
-        }
-        let structure = graph.resource(
-            ResourceDescriptor::AccelerationStructure,
-            ResourceScope::Imported { initialized: false },
-        )?;
-        let mut accesses: Vec<_> = mesh
-            .iter()
-            .map(|read| {
-                Access::new(
-                    read.resource.clone(),
-                    read.range.clone(),
-                    AccessKind::AccelerationInput,
-                )
-            })
-            .collect();
-        if let Some(products) = contribution_products {
-            accesses.push(Access::new(
-                products.clone(),
-                0..super::contributed::CONTRIBUTION_TOKEN_BYTES,
-                AccessKind::AccelerationInput,
-            ));
-        }
-        accesses.push(Access::new(
-            structure.clone(),
-            0..1,
-            AccessKind::AccelerationBuild,
-        ));
-        graph.declare(
-            PassKey::RayStructureBuild,
-            PassBody {
-                scope: PassScope::Shared,
-                pipeline: None,
-                accesses,
-                external_side_effect: true,
-            },
-        );
-        Ok(Some(structure))
-    }
+pub(super) fn append_graph(
+    graph: &mut FrameGraph,
+    mesh: &[Access; 2],
+    contribution_input: Option<Access>,
+) -> Result<ResourceId, GraphError> {
+    let structure = graph.resource(
+        ResourceDescriptor::AccelerationStructure,
+        ResourceScope::Imported { initialized: false },
+    )?;
+    let mut accesses =
+        Vec::with_capacity(mesh.len() + 1 + usize::from(contribution_input.is_some()));
+    accesses.extend(mesh.iter().map(|read| {
+        Access::new(
+            read.resource.clone(),
+            read.range.clone(),
+            AccessKind::AccelerationInput,
+        )
+    }));
+    accesses.extend(contribution_input);
+    accesses.push(Access::new(
+        structure.clone(),
+        0..1,
+        AccessKind::AccelerationBuild,
+    ));
+    graph.declare(
+        PassKey::RayStructureBuild,
+        PassBody {
+            scope: PassScope::Shared,
+            pipeline: None,
+            accesses,
+            external_side_effect: true,
+        },
+    );
+    Ok(structure)
 }
 
 impl PreparedSynthetic {
