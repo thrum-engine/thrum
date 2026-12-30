@@ -54,6 +54,7 @@ fn a_refused_camera_does_not_repeat_the_previous_submission() {
         .await;
         let lease = RefuseOnce::default();
         world.set_submission_lease(Box::new(lease.clone()));
+        assert_eq!(capabilities.pool().retained_bytes(), 0);
         // The camera submitted. The window did not. Its next order stays the same.
         world
             .advance(Duration::ZERO)
@@ -63,6 +64,7 @@ fn a_refused_camera_does_not_repeat_the_previous_submission() {
             .skip();
         assert_eq!(world.last_submission(), None);
         assert_eq!(world.source.monitor_submissions.get(), 1);
+        assert!(capabilities.pool().retained_bytes() > 0);
         let retry = world.advance(Duration::ZERO).unwrap();
         lease.0.store(true, Ordering::SeqCst);
         retry.encode_scene().unwrap().skip();
@@ -101,6 +103,7 @@ fn a_refused_player_cannot_publish_an_incomplete_window() {
             extent: surface().extent,
         };
         for (players, late) in [(2, true), (4, false)] {
+            capabilities.pool().trim(0);
             let mut world = host(
                 &capabilities,
                 &queue,
@@ -122,6 +125,7 @@ fn a_refused_player_cannot_publish_an_incomplete_window() {
             .unwrap();
             assert!(!lease.0.load(Ordering::SeqCst));
             assert!(result.dropped_view);
+            assert_eq!(capabilities.pool().retained_bytes(), 0);
             assert_eq!(world.source.selected, 0);
             assert_eq!(
                 world.panes.as_ref().unwrap().others[0]
@@ -153,6 +157,7 @@ fn a_refused_player_cannot_publish_an_incomplete_window() {
             assert!(retry.can_acquire_surface());
             let accepted = retry.submit(Some(&output)).unwrap();
             assert!(accepted.surface_presented && accepted.submitted && !accepted.dropped_view);
+            assert!(capabilities.pool().retained_bytes() > 0);
             assert_eq!(world.last_submission(), Some(0));
             assert!(
                 world

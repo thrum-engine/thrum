@@ -294,13 +294,14 @@ impl SdrToneStage {
     /// whether one is an outline, and `extents` are the scene's as it is drawn and the picture's.
     pub(super) fn change(
         &mut self,
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         view: &super::SyntheticView,
         extents: [[u32; 2]; 2],
         marked: [bool; 2],
     ) {
         if let Some(made) = &mut self.made {
-            made.show(queue, view, extents, marked);
+            made.show(device, queue, view, extents, marked);
         }
     }
 

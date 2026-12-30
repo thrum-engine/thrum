@@ -225,6 +225,8 @@ impl PreparedSynthetic {
 /// Fully prepared opaque/static forward and SDR display roles. Both pipelines
 /// finish creation before this object is returned; encode never builds them.
 pub struct PreparedSynthetic {
+    /// Leases follow the accepted scene through every camera exchange.
+    programs: crate::device::PipelineResidency,
     /// A camera keeps the same storage whether it is mounted or parked.
     mounted: ViewStorage,
     monitors: Option<(monitor_sheet::Sheet, RenderPipeline)>,
@@ -1220,7 +1222,9 @@ impl PreparedSynthetic {
         );
         self.display.look_through(queue, view.lens());
         let marked = self.marked();
-        self.display.change(queue, &view, [drawn, output], marked);
+        let site = self.capabilities.site();
+        self.display
+            .change(site, queue, &view, [drawn, output], marked);
         if let Some(lamps) = &mut self.lamp_shadows {
             lamps.update(queue, (&scene.local_lights, scene.carried()), view.eye());
         }

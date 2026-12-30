@@ -73,6 +73,7 @@ fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
     let sun = [angle.cos(), angle.sin(), 0.0];
     let view = placed_fixture::column_view(0.0);
     let extent = [66; 2];
+    let mut plain_sky_ready = false;
     pollster::block_on(async {
         let mut samples = [Vec::new(), Vec::new()];
         let mut prior = std::collections::BTreeMap::new();
@@ -196,8 +197,10 @@ fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
                     "atmosphere diffuse irradiance",
                     "atmosphere sky specular prefilter",
                 ] {
-                    check_creation(name, !world_light);
+                    check_creation(name, !world_light && !plain_sky_ready);
                 }
+                plain_sky_ready |= !world_light;
+                check_sky_passes(&graph);
                 check_creation("cloud placed weather map", shapes);
                 let resources = input.resource_bytes();
                 let has = |needle: &str| {
@@ -244,6 +247,21 @@ fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
             );
         }
     });
+}
+
+#[cfg(target_os = "macos")]
+fn check_sky_passes(graph: &thrum_render::graph::CompiledGraph) {
+    // Switching from ground to sky can reuse the lighting pipelines.
+    // Both scenes still schedule the diffuse and specular work.
+    for stage in [
+        "atmosphere diffuse irradiance",
+        "atmosphere reflection mip 0",
+    ] {
+        assert!(
+            graph.pass_names().any(|name| name.ends_with(stage)),
+            "{stage}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -32,7 +32,9 @@ use std::sync::Arc;
 /// Each eye has its own view-dependent atmosphere charts and sky bindings.
 /// The lighting buffer, cloud field and the pipelines belong to the scene.
 pub(super) fn camera_atmosphere(
-    capabilities: &DeviceContext,
+    device: &crate::device::PipelineDevice,
+    generation: u64,
+    prepared_draws: bool,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
     lighting: FrameLighting,
@@ -41,12 +43,7 @@ pub(super) fn camera_atmosphere(
     exposure_samples: &[wgpu::Buffer; 2],
     cloud: Option<&CloudPrepared>,
 ) -> Result<Option<AtmospherePrepared>, RenderError> {
-    let device = capabilities.device();
-    let generation = capabilities.generation();
     let shadow_enabled = scene.sun_shadows;
-    let prepared_draws = crate::command_recording::prepares_draws(
-        capabilities.recipe().map_err(RenderError::Recipe)?,
-    );
     let FrameLighting::Atmosphere(frame) = lighting else {
         return if scene.sky_overlay {
             Err(RenderError::GraphPassMismatch)
@@ -428,6 +425,10 @@ impl PreparedSynthetic {
             .is_some()
             .then(|| device.push_error_scope(wgpu::ErrorFilter::OutOfMemory));
         let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        // A ray or probe fallback starts a new candidate. Only the programs
+        // inside this validation scope can reach the submitted scene.
+        let (recording, programs) = device.prepare_pipelines(capabilities.pool());
+        let device = &recording;
         let live_materials = LiveMaterials::new(
             device,
             queue,
@@ -552,7 +553,9 @@ impl PreparedSynthetic {
         });
         let exposure_samples = ExposureResolve::allocate_samples(device);
         let atmosphere = camera_atmosphere(
-            capabilities,
+            device,
+            generation,
+            prepared_draws,
             queue,
             scene,
             lighting,
@@ -1237,10 +1240,10 @@ impl PreparedSynthetic {
         };
         let bloom = camera_chain
             .bloom
-            .then(|| super::camera_bloom::BloomPipelines::new(capabilities.site()));
+            .then(|| super::camera_bloom::BloomPipelines::new(device));
         let eye = camera_chain
             .eye
-            .then(|| super::camera_eye::EyePipelines::new(capabilities.site(), &exposure_resolve));
+            .then(|| super::camera_eye::EyePipelines::new(device, &exposure_resolve));
         // SceneShaderConfig::for_draw omits the monitor sheet for contributions.
         // Lend them matching layouts in the main view and every secondary view.
         let (surface_pipeline, surface_material) = if monitors.is_some() {
@@ -1259,6 +1262,10 @@ impl PreparedSynthetic {
         } else {
             (layout, material_layout.clone())
         };
+        let marks = scene
+            .marks
+            .clone()
+            .map(|marks| super::marks::Prepared::new(device, marks));
         let mut pipeline_error = None;
         for scope in [Some(validation_scope), memory_scope, internal_scope]
             .into_iter()
@@ -1285,6 +1292,7 @@ impl PreparedSynthetic {
             return Err(RenderError::Gpu(error));
         }
         Ok(Self {
+            programs,
             mounted: super::ViewStorage {
                 observer_sky: None,
                 eye,
@@ -1388,10 +1396,7 @@ impl PreparedSynthetic {
             materials,
             laid,
             surfaces,
-            marks: scene
-                .marks
-                .clone()
-                .map(|marks| super::marks::Prepared::new(device, marks)),
+            marks,
             row_materials,
             stars,
             secondary: super::secondary::SecondarySet::default(),

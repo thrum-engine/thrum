@@ -198,7 +198,7 @@ impl Recorded {
 
 /// The faces, the pipelines and this picture's casters.
 pub(in crate::synthetic) struct Drawn {
-    device: PipelineDevice,
+    device: wgpu::Device,
     queue: wgpu::Queue,
     pub(super) faces: Faces,
     refresh: wgpu::Buffer,
@@ -319,7 +319,7 @@ impl Drawn {
             cache: None,
         });
         Self {
-            device: device.clone(),
+            device: wgpu::Device::clone(device),
             queue: queue.clone(),
             faces,
             refresh: refresh.clone(),

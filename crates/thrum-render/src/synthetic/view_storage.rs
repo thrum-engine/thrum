@@ -84,7 +84,11 @@ impl PreparedSynthetic {
         let exposure_samples = ExposureResolve::allocate_samples(device);
         let atmosphere = if let Some(air) = &self.mounted.atmosphere {
             preparation::camera_atmosphere(
-                &self.capabilities,
+                device,
+                self.capabilities.generation(),
+                crate::command_recording::prepares_draws(
+                    self.capabilities.recipe().map_err(RenderError::Recipe)?,
+                ),
                 queue,
                 scene,
                 FrameLighting::Atmosphere(air.camera_frame()),

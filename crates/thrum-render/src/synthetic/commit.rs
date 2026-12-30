@@ -127,8 +127,15 @@ impl PreparedSynthetic {
         }
     }
 
-    /// Advance retained camera, transform and exposure sides after successful submission.
+    /// A detached capture can submit the scene's first draw without advancing a camera.
+    pub(crate) fn submit_programs(&mut self) {
+        self.programs.submitted();
+    }
+
+    /// Publish this scene's pipelines and advance camera, transform and exposure
+    /// history after successful submission.
     pub fn commit_frame(&mut self) {
+        self.submit_programs();
         if let Some(atmosphere) = self.mounted.atmosphere.as_mut() {
             atmosphere.commit();
         }

@@ -577,13 +577,16 @@ fn sun_cascades_gpu_kept_maps_match_a_cold_frame() {
         .unwrap();
         scene
     };
+    // A prepared world has its own depth maps. The submitted programs may be
+    // shared by later preparations on the same device.
+    let capabilities = crate::capabilities::DeviceContext::capture_device(&device, 30);
     let prepare = |scene: &SyntheticScene, lean| {
-        let prepared = pollster::block_on(PreparedSynthetic::prepare_with_light(
-            &device,
+        let prepared = pollster::block_on(PreparedSynthetic::prepare_with_capabilities(
+            &capabilities,
             &queue,
-            30,
             scene,
-            light(lean),
+            FrameLighting::Diagnostic(light(lean)),
+            1.0,
         ))
         .unwrap();
         let target = OffscreenTarget::with_capture_source(
@@ -602,7 +605,29 @@ fn sun_cascades_gpu_kept_maps_match_a_cold_frame() {
         queue.submit([encoder.finish()]);
         prepared.commit_frame();
     };
+    let programs = |prepared: &PreparedSynthetic| {
+        let shadow = prepared.shadow.as_ref().unwrap();
+        let handles: [&wgpu::RenderPipeline; 5] = [
+            &prepared.pipeline,
+            &prepared.pipeline_two_sided,
+            &shadow.blank,
+            &shadow.pipelines.rows[0],
+            &shadow.pipelines.rows[1],
+        ];
+        handles.map(wgpu::RenderPipeline::clone)
+    };
+    let discarded = {
+        let (prepared, target) = prepare(&placed(steps[0]), steps[0].3);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        prepared.encode(&mut encoder, 30, &target, None).unwrap();
+        drop(encoder);
+        programs(&prepared)
+    };
+    assert_eq!(capabilities.pool().retained_bytes(), 0);
     let (mut live, mut live_target) = prepare(&placed(steps[0]), steps[0].3);
+    let mut previous = programs(&live);
+    assert!(previous.iter().zip(&discarded).all(|(a, b)| a != b));
+    assert_eq!(capabilities.pool().retained_bytes(), 0);
     for (index, step) in steps.into_iter().enumerate() {
         let scene = placed(step);
         live.upload_instances(&queue, &scene.instances, &[1, 3])
@@ -616,7 +641,17 @@ fn sun_cascades_gpu_kept_maps_match_a_cold_frame() {
         )
         .unwrap();
         draw(&mut live, &live_target);
+        assert!(capabilities.pool().retained_bytes() > 0);
+        // Eviction makes the next scene cold again while the old scene keeps drawing.
+        if index == 3 {
+            capabilities.pool().trim(0);
+        }
         let (mut cold, cold_target) = prepare(&scene, step.3);
+        let current = programs(&cold);
+        for (role, (a, b)) in current.iter().zip(&previous).enumerate() {
+            assert_eq!(a == b, index != 3, "program {role} at step {index}");
+        }
+        previous = current;
         draw(&mut cold, &cold_target);
         let differences = sun_depth_differences(&device, &queue, &live_target, &cold_target);
         assert!(

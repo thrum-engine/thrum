@@ -65,7 +65,10 @@ fn portable_launch_graph_survives_endpoint_warmup_and_retired_first_target() {
         let (capabilities, queue) = gpu(&test_gpu, 7).await;
         let mut host = host(&capabilities, &queue, Policy::default()).await;
         let startup_graph = host.scene_graph().expect("initial graph");
+        assert_eq!(capabilities.pool().retained_bytes(), 0);
         host.render_once().expect("cook residency endpoint draw");
+        let resident = capabilities.pool().retained_bytes();
+        assert!(resident > 0, "an endpoint draw is a submission");
         let retired = host
             .advance(Duration::ZERO)
             .expect("first display callback")
@@ -83,6 +86,7 @@ fn portable_launch_graph_survives_endpoint_warmup_and_retired_first_target() {
         assert!(host.scene_graph_variant(true).is_ok());
         let [width, height] = host.active.render_extent;
         let pixels = host.capture_pixels().expect("validated endpoint readback");
+        assert_eq!(capabilities.pool().retained_bytes(), resident);
         assert_eq!(pixels.len(), (width * height * 4) as usize);
         let encoded = host
             .advance(Duration::ZERO)

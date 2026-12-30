@@ -169,6 +169,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .gate
             .capture(&self.queue, encoder)
             .map_err(FrameError::InvalidState)?;
+        prepared.submit_programs();
         prepared.submit_mesh_rows();
         self.submit_features(false);
         Ok((pixels, submitted))

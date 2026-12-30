@@ -78,7 +78,6 @@ impl MadePicture {
 /// The displays of a scene whose finished pictures its game has a hand in, prepared beside the plain one.
 #[derive(Clone)]
 pub(super) struct MadeTone {
-    device: PipelineDevice,
     shared: PictureShaders,
     glow: bool,
     version: u64,
@@ -147,12 +146,12 @@ impl MadeTone {
             version,
             glow,
             shared,
-            device: device.clone(),
         }
     }
 
-    /// Take the files that a maker saved since the last picture.
-    fn follow(&mut self) {
+    /// A save can arrive before the first draw. Keep it outside the scene's
+    /// already validated pipeline preparation.
+    fn follow(&mut self, device: &PipelineDevice) {
         if self.version == self.shared.version() {
             return;
         }
@@ -162,7 +161,7 @@ impl MadeTone {
         for (at, shader) in (1..).zip(shaders) {
             let kept = self.tones.get(at).and_then(|(kept, _)| kept.as_ref());
             if kept != Some(&shader) {
-                let made = tone(&self.device, Some(&shader), self.glow);
+                let made = tone(device, Some(&shader), self.glow);
                 let slot = (Some(shader), made);
                 if at < self.tones.len() {
                     self.tones[at] = slot;
@@ -176,12 +175,13 @@ impl MadeTone {
     /// Say what is done to the next picture. It is on for a picture that something is done to.
     pub(super) fn show(
         &mut self,
+        device: &PipelineDevice,
         queue: &wgpu::Queue,
         view: &SyntheticView,
         extents: [[u32; 2]; 2],
         marked: [bool; 2],
     ) {
-        self.follow();
+        self.follow(device);
         let (change, values) = self.shared.change();
         let lens = view.lens();
         self.bend = lens.bend;

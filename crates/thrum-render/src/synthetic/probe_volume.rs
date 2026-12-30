@@ -184,12 +184,11 @@ impl ComputeStep {
                 step.pipeline.clone(),
             )
         } else {
-            let layout = device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some(pass),
-                    entries: &layout,
-                })
-                .into_raw();
+            // The pipeline layout needs the binding descriptor to identify a reusable step.
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(pass),
+                entries: &layout,
+            });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(pass),
                 bind_group_layouts: &[Some(&layout)],
@@ -203,7 +202,7 @@ impl ComputeStep {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 cache: None,
             });
-            (layout, pipeline)
+            (layout.into_raw(), pipeline)
         };
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(pass),

@@ -156,20 +156,43 @@ fn play_builds_nothing_and_transitions_are_charged_to_their_thread() {
 
         // A visual generation prepared on another thread shares the
         // generation's site, and is a transition there.
-        let inputs = host.visual_prepare_inputs();
-        let prepared = std::thread::Builder::new()
-            .name("visual-preparation".to_owned())
-            .spawn(move || {
-                pollster::block_on(inputs.prepare(
-                    FrameLighting::Diagnostic(SyntheticLight::default()),
-                    1.0,
-                    None,
-                ))
-            })
-            .expect("spawn")
-            .join()
-            .expect("join");
-        let mut prepared = prepared.expect("visual candidate");
+        let prepare = || {
+            let inputs = host.visual_prepare_inputs();
+            let prepared = std::thread::Builder::new()
+                .name("visual-preparation".to_owned())
+                .spawn(move || {
+                    pollster::block_on(inputs.prepare(
+                        FrameLighting::Diagnostic(SyntheticLight::default()),
+                        1.0,
+                        None,
+                    ))
+                })
+                .expect("spawn")
+                .join()
+                .expect("join");
+            prepared.expect("visual candidate")
+        };
+        let scene_builds = || {
+            let counts = host.creation_report().named_pipelines;
+            [
+                "prepared opaque synthetic role",
+                "synthetic Sun caster",
+                "empty part of a Sun map",
+            ]
+            .map(|label| counts[label])
+        };
+        let submitted = scene_builds();
+        drop(prepare());
+        let warm = scene_builds();
+        assert_eq!(warm, submitted);
+        // Keep a real compilation on the worker for the attribution check below.
+        capabilities.pool().trim(0);
+        let mut prepared = prepare();
+        let cold = scene_builds();
+        assert!(cold.iter().zip(warm).all(|(&now, then)| now > then));
+        println!(
+            "Opaque, Sun caster and empty Sun builds: submitted {submitted:?}, warm {warm:?}, after eviction {cold:?}"
+        );
         assert!(host.publish_visual(&mut prepared).expect("publish"));
         drop(prepared);
         play(&mut host, &resized, 4);

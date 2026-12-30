@@ -1082,6 +1082,16 @@ fn lit_open_ground(
     selection
 }
 
+/// Three generation entries, then one blend and one write.
+fn step_builds(caps: &DeviceContext) -> u64 {
+    use crate::pass_key::stages::{BLEND_PASS, GENERATE_PASS, WRITE_PASS};
+    let counts = caps.site().ledger().report().named_pipelines;
+    [GENERATE_PASS, BLEND_PASS, WRITE_PASS]
+        .into_iter()
+        .filter_map(|pass| counts.get(pass))
+        .sum()
+}
+
 fn every_refusal_of_the_hardware_leaves_a_shader(
     portable: &crate::test_device::Opened,
     traces: &crate::test_device::Opened,
@@ -1122,13 +1132,18 @@ fn every_refusal_of_the_hardware_leaves_a_shader(
         &failing(&[RayProvider::Hardware]),
         RayStructureSelection::PreparationFailed,
     );
-    // Where neither can, there is the bounce of what the camera sees.
+    // Neither attempt may seed the other or the next scene. The bounce
+    // of what the camera sees is the only tier submitted here.
+    traces.capabilities.pool().trim(0);
+    let before = step_builds(&traces.capabilities);
     let neither = lit_open_ground(
         traces,
         &failing(&[RayProvider::Hardware, RayProvider::Compute]),
     );
     assert_eq!(neither.method, Some(GlobalIlluminationMethod::Screen));
     assert_eq!(neither.fallback, Some(GlobalIlluminationFallback::NotMade));
+    let refused = step_builds(&traces.capabilities);
+    assert_eq!(refused - before, 2 * 5, "hardware and compute refused");
 
     // A contribution that refused the hardware's rays.
     let prepared = pollster::block_on(PreparedSynthetic::prepare_admitted(
@@ -1145,6 +1160,11 @@ fn every_refusal_of_the_hardware_leaves_a_shader(
     assert_eq!(
         prepared.global_illumination_selection().ray_provider,
         Some(RayProvider::Compute)
+    );
+    assert_eq!(
+        step_builds(&traces.capabilities) - refused,
+        5,
+        "the submitted screen tier must not publish the refused programs"
     );
 }
 
@@ -1169,7 +1189,10 @@ fn lives_through_a_cut_a_jump_and_a_discarded_picture(gpu: &crate::test_device::
         draw.lighting = horizon;
         draw.scene.view = draw.scene.view.with_history_reset(true);
         let after_cut = draw.frame(true);
+        let submitted = step_builds(&gpu.capabilities);
+        assert!(submitted >= 5);
         let mut fresh_cut = Draw::new(gpu, open_ground_scene(true), horizon);
+        assert_eq!(step_builds(&gpu.capabilities), submitted);
         let fresh_cut_bytes = fresh_cut.frame(true);
         assert_eq!(
             after_cut, fresh_cut_bytes,
