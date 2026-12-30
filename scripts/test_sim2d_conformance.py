@@ -12,6 +12,17 @@ from sim2d_conformance import ROOT, Runner, SIZES, build_settings, control, last
 
 
 class RegisteredRules(unittest.TestCase):
+    def test_refuse_an_incomplete_record_before_starting_any_runner(self):
+        with tempfile.TemporaryDirectory() as work, patch("sim2d_conformance.Runner") as runner:
+            path = Path(work) / "missing.txt"
+            path.write_text("# Empty after an incomplete recording.\n")
+            config = {"traces": [{"retained": str(path), "variant": False}]}
+            with patch("sim2d_conformance.registration", return_value=config), \
+                    patch("sim2d_conformance.source_key", return_value="source"), \
+                    self.assertRaisesRegex(ValueError, "missing.txt"):
+                run("chrome-webgpu")
+            runner.assert_not_called()
+
     def test_other_rules_choose_traces_sizes_vectors_and_witnesses(self):
         config = {"runner": "other-run", "sizes": [[3, 9]], "vectors": "other-vectors.json",
                   "witnesses": ["changed_rewinds"], "traces": [

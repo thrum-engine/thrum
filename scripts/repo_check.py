@@ -30,6 +30,7 @@ from cargo_sources import check_unused_direct_dependencies, rust_under
 import dev_features
 import ledger as maturity_ledger
 import ported
+import retained_traces
 import rust_compiler
 import rust_imports
 import runtime_owners
@@ -1292,6 +1293,7 @@ def check_crate_policy(root):
     """The faults of the workspace's crates: their edges, versions, releases and what the games ship."""
     policy = tomllib.loads((root / ".config/architecture.toml").read_text(encoding="utf-8"))
     errors = check_workspace_lints(root)
+    errors += retained_traces.check(root, policy["packages"])
     errors += sim2d_profile.coverage_errors(policy["packages"])
     profile_packages = sim2d_profile.profile_packages(policy["packages"])
     allowed = {"thrum-core", *profile_packages}
@@ -1370,6 +1372,9 @@ def only(paths):
         errors += check_feature_trees(ROOT, channel, metadata=metadata, read=read)
     else:
         metadata = None
+        policy = tomllib.loads((ROOT / ".config/architecture.toml").read_text(encoding="utf-8"))
+        readers = {"scripts/retained_traces.py", "scripts/sim2d_conformance.py", "scripts/repo_check.py"}
+        errors += retained_traces.check(ROOT, policy["packages"], None if readers.intersection(paths) else paths)
     if any(path.endswith(dev_features.INPUTS) for path in files):
         if metadata is None:
             metadata, channel = workspace_metadata(ROOT)
@@ -1382,7 +1387,6 @@ def only(paths):
         modules_of = module_reader(ROOT, metadata, sources, known, paths)
         errors += check_source_modules(ROOT, metadata, modules_of, paths)
         if not recheck_all:
-            policy = tomllib.loads((ROOT / ".config/architecture.toml").read_text(encoding="utf-8"))
             errors += check_unused_direct_dependencies(metadata, policy, root=ROOT, only=paths, snapshot=sources)
         if folders:
             packages = [package for package in metadata["packages"] if Path(package["manifest_path"]).parent in folders]

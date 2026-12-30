@@ -22,6 +22,34 @@ def setUpModule():
     unittest.enterModuleContext(repo_check.rust_imports.parser_session())
 
 
+class RetainedTraces(unittest.TestCase):
+    def test_require_the_registered_runs_even_when_only_a_retained_file_changes(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            trace = root / "patrol.txt"
+            policy = {"patrol": {"conformance": {
+                "traces": [{"retained": trace.name}], "sizes": [[1, 120], [6, 240]],
+            }}}
+            check = repo_check.retained_traces.check
+            self.assertTrue(check(root, policy, [trace.name]))
+            self.assertEqual([], check(root, policy, ["elsewhere.txt"]))
+            one = ("fold 1 120 0000000000000001\n"
+                   "checkpoint 1 120 0000000000000002\n")
+            six = ("fold 6 240 0000000000000003\n"
+                   "checkpoint 6 1 0000000000000004\n"
+                   "checkpoint 6 240 0000000000000005\n")
+            trace.write_text(one + six)
+            self.assertEqual([], check(root, policy))
+            for bad in ["", six.split("\n", 1)[1], six + six, six.replace("240", "245"),
+                        six.replace("checkpoint 6 240", "checkpoint 6 1"),
+                        six + "slice 6 1 0000000000000007\n", six + "slice 6 0 123\n"]:
+                with self.subTest(rows=bad):
+                    trace.write_text(one + bad)
+                    for paths in (None, [trace.name]):
+                        [error] = check(root, policy, paths)
+                        self.assertIn(trace.name, error)
+
+
 class PlatformSources(unittest.TestCase):
     def test_an_edit_to_either_consumer_checks_the_other(self):
         root = Path(__file__).resolve().parents[1]

@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 
 import device_lock
+import retained_traces
 import simulator_lifecycle
 from rust_compiler import CHANNEL
 
@@ -116,7 +117,7 @@ def source_inputs(edges="normal,build"):
     settings = build_settings(tomllib.loads((ROOT / "Cargo.toml").read_text()),
                               tomllib.loads((ROOT / "Cargo.lock").read_text()), identities)
     files = [ROOT / name for name in ["rust-toolchain.toml", "scripts/sim2d_conformance.py", "scripts/sim2d_browser.mjs",
-                                       "scripts/simulator_lifecycle.py"]]
+                                       "scripts/retained_traces.py", "scripts/simulator_lifecycle.py"]]
     directories = [ROOT / ".cargo"] + [Path(packages[p]["manifest_path"]).parent
                                        for p in selected if packages[p]["source"] is None]
     for directory in directories:
@@ -199,23 +200,7 @@ class Runner:
 
 
 def references(path=RETAINED):
-    result = {}
-    for line in path.read_text().splitlines():
-        if line.startswith("#") or not line:
-            continue
-        kind, count, tick, value = line.split()
-        entry = result.setdefault(int(count), {"checkpoints": [], "slice": []})
-        if kind == "fold":
-            entry.update(ticks=int(tick), fold=value)
-        elif kind == "checkpoint":
-            entry["checkpoints"].append([int(tick), value])
-        elif kind == "slice":
-            entry["slice"].append(value)
-        else:
-            raise ValueError(f"Unknown retained row {kind}")
-    if set(result) != {count for count, _ in SIZES}:
-        raise RuntimeError("Retained crowd sizes are incomplete")
-    return result
+    return retained_traces.read(path, SIZES)
 
 
 def compare(row, retained):
@@ -271,6 +256,7 @@ def retain_mixed():
 def run(target, parallel=False):
     config = registration()
     measured_source = source_key()
+    records = [references(ROOT / trace["retained"]) for trace in config["traces"]]
     runner = Runner(target)
     requests = [("vectors", [])] if "vectors" in config else []
     for trace in config["traces"]:
@@ -294,9 +280,7 @@ def run(target, parallel=False):
     if "vectors" in config:
         assert next(results) == json.loads((ROOT / config["vectors"]).read_text()), "profile vectors differ"
     rows = []
-    for trace in config["traces"]:
-        mixed = trace["variant"]
-        retained = references(ROOT / trace["retained"])
+    for trace, retained in zip(config["traces"], records, strict=True):
         for count, ticks in SIZES:
             row = next(results)
             compare(row, retained)
@@ -312,9 +296,9 @@ def run(target, parallel=False):
             wire.pop("timeline", None)
             rows.append(wire)
     if target == "mac-metal":
-        for trace, job in zip(config["traces"], debug_jobs, strict=True):
+        for retained, job in zip(records, debug_jobs, strict=True):
             row = job.result()
-            compare(row, references(ROOT / trace["retained"]))
+            compare(row, retained)
             row.pop("timeline")
             row["build"] = "debug"
             rows.append(row)
