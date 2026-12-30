@@ -3,7 +3,7 @@ use std::sync::Arc;
 use thrum_core::profile::{StateDecode, StateDecodeError, StateReader};
 
 use super::{Entity, Part, Tree};
-use crate::runtime::image::{read_count, read_data};
+use crate::data::image::{read_count, read_data};
 
 impl Tree {
     pub(crate) fn read_image(

@@ -228,7 +228,7 @@ pub struct Context<'a, 'w> {
     pub(crate) bindings: &'a Bindings,
     pub(crate) candidate: &'a mut Candidate,
     pub(crate) columns: &'a [super::access::Column],
-    pub(crate) changes: &'a mut crate::entity::Changes,
+    pub(crate) changes: &'a mut crate::run::edits::Changes,
     pub(crate) name: &'a str,
 }
 

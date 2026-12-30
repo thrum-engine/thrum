@@ -702,7 +702,7 @@ impl Respawn {
         spawn_order(links).map(drop)
     }
 
-    pub(crate) fn run(self, changes: &mut crate::entity::Changes) -> Result {
+    pub(crate) fn run(self, changes: &mut crate::run::edits::Changes) -> Result {
         let catalog = Arc::clone(&changes.prefabs);
         let mut names = BTreeSet::new();
         for name in &self.names {

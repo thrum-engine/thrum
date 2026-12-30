@@ -7,7 +7,6 @@ pub type FieldValue = serde_json::Value;
 
 #[cfg(feature = "dev")]
 pub(crate) mod action;
-pub(crate) mod entity;
 #[cfg(feature = "dev")]
 pub(crate) mod layer;
 pub(crate) mod location;
@@ -207,4 +206,4 @@ impl AuthoredField {
 }
 
 /// Live handles in entity order for a loan at a rule barrier.
-pub(crate) type LiveDirectory = std::sync::Arc<Vec<(entity::Entity, thrum_core::Handle)>>;
+pub(crate) type LiveDirectory = std::sync::Arc<Vec<(crate::Entity, thrum_core::Handle)>>;

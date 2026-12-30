@@ -4,6 +4,7 @@ use thrum_core::profile::{Digest, StateDecode, StateDecodeError, StateEncode, St
 
 #[cfg(test)]
 mod identity;
+pub(crate) mod image;
 pub(crate) mod names;
 pub(crate) mod value;
 

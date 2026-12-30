@@ -1210,7 +1210,7 @@ impl DerivedCaches {
     reason = "each flag records an independent fact about the tick being built"
 )]
 pub(crate) struct Candidate {
-    pub(crate) shapes: crate::entity::ShapeEdits,
+    pub(crate) shapes: crate::run::edits::ShapeEdits,
     pub(crate) notes: thrum_core::noted::Notes,
     #[cfg(feature = "dev")]
     pub(crate) layers: crate::ids::layer::LayerNames,
@@ -1264,13 +1264,13 @@ pub(crate) struct Candidate {
     pub(crate) retired_entities: Vec<Entity>,
     /// Where each entity that went in this tick last stood, for the game's own screen.
     pub(crate) departed: Vec<(Entity, crate::Transform3d)>,
-    pub(crate) spawns: Vec<crate::entity::Birth>,
+    pub(crate) spawns: Vec<crate::run::edits::Birth>,
     pub(crate) prefabs: Arc<crate::prefab::Catalog>,
     pub(crate) staging: Arc<Mutex<crate::prefab::staging::Staging>>,
     pub(crate) staged_spawns: bool,
-    pub(crate) changes: Vec<Box<dyn crate::entity::QueuedComponent>>,
+    pub(crate) changes: Vec<Box<dyn crate::definition::column::QueuedComponent>>,
     pub(crate) values: Arc<Mutex<SceneValues>>,
-    pub(crate) edit_pool: Arc<Mutex<crate::entity::EditPool>>,
+    pub(crate) edit_pool: Arc<Mutex<crate::run::edits::EditPool>>,
     pub(crate) player_edits: Vec<crate::player::PlayerEdit>,
     pub(crate) reserved_seats: [bool; SEAT_COUNT],
     pub(crate) seat_limit: Option<usize>,
@@ -1732,7 +1732,7 @@ pub(crate) fn spawn_edit(
     edits: &mut EditWriter<'_, Candidate>,
     candidate: &mut Candidate,
     id: StableId,
-    value: crate::entity::Birth,
+    value: crate::run::edits::Birth,
 ) {
     let index = candidate.spawns.len();
     candidate.spawns.push(value);

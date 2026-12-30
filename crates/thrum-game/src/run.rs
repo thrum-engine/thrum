@@ -14,6 +14,7 @@ use crate::{
 use std::num::NonZeroUsize;
 use thrum_core::sim::{GameRuntime, RuntimeHistory};
 
+pub(crate) mod edits;
 pub(crate) mod input;
 #[cfg(feature = "dev")]
 pub(crate) mod makers;

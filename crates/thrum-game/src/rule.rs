@@ -491,7 +491,7 @@ pub(crate) struct Condition {
 #[derive(Default)]
 pub(crate) struct ExecutionScratch {
     arguments: Arguments,
-    pub(crate) changes: Option<Box<crate::entity::Changes>>,
+    pub(crate) changes: Option<Box<crate::run::edits::Changes>>,
     conditions: HashMap<usize, (bool, bool)>,
 }
 

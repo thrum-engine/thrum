@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use crate::{
     Away, Error, PhaseType, Prefab, Result, Spawn,
-    entity::Changes,
     rule::{
         Invocation, ReadFunction, Rule, RuleNames, RuleOrigin, RuleOutput, RuleShape,
         ScheduledFunction, access::Signature, params::ParameterList,
     },
+    run::edits::Changes,
 };
 
 use super::{Definition, Landing, phase_index};

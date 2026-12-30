@@ -231,7 +231,7 @@ impl Signature {
         self.0
             .iter()
             .any(|parameter| matches!(parameter, Parameter::Family))
-            || crate::entity::contains_entities(self)
+            || crate::run::edits::contains_entities(self)
     }
 
     pub(crate) fn reads_space(&self) -> bool {
@@ -257,7 +257,7 @@ impl Signature {
                 Parameter::Query(..) | Parameter::Family | Parameter::Space | Parameter::Space3d
             )
         }) || crate::level::edits(self)
-            || crate::entity::contains_entities(self)
+            || crate::run::edits::contains_entities(self)
             || self.mutates_roster()
     }
 

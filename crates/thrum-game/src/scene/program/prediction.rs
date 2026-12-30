@@ -6,13 +6,13 @@ use super::{Landing, Names, Program, Step};
 use crate::game::multiplayer::prediction::Snapshot;
 use crate::{
     Result, Tick, TickNumber,
-    entity::Changes,
     fault::{self, At},
     rule::{
         Invocation, ReadContextParts,
         access::{Bindings, Column},
         params::Context,
     },
+    run::edits::Changes,
     runtime::Candidate,
 };
 

@@ -90,8 +90,8 @@ pub use content::{Content, ContentType, Id, test_id};
 pub use data::{Component, Data, Event, PhaseType, Resource, SceneType};
 #[cfg(not(thrum_flat))]
 pub use doors3d::{Door3d, DoorUse, DoorUsed3d, Doors3d};
-pub use entity::family::{Family, Part};
-pub use entity::{Attach, Detach, Entities, Reparenting, Spawn};
+pub use entity::Entity;
+pub use entity::family::Part;
 pub use error::{Diagnostic, Error, Result};
 pub use frame::SceneRequest;
 pub use frame::camera::Camera2d;
@@ -144,7 +144,6 @@ pub use game::{
     StandardLobby, TestMatch, TestMatchSetup, TestService,
 };
 pub use ids::ViewName;
-pub use ids::entity::Entity;
 pub use input::aim::Aim;
 pub use input::command::{Command, Commands, Delivery, Outbox};
 pub use input::offer::{
@@ -174,12 +173,15 @@ pub use player::{
     Away, CharacterSpawned, Joined, PerPlayer, Player, PlayerAway, PlayerBack, PlayerJoined,
     PlayerLeft, PlayerStatus, Players, PlayersMut, Text,
 };
+pub use prefab::Spawn;
 pub use prefab::{Bundle, Place, Pose, Prefab, PrefabDef, PrefabSpawn, SpawnEdits};
 pub use rule::params::{Emit, Events, Random, Res, ResMut};
 pub use rule::query::{
     Disabled, Filter, Iter, IterMut, Query, QueryData, Single, With, WithDisabled, Without,
 };
 pub use rule::{ConfiguredRules, Rules, Scheduling};
+pub use run::edits::family::Family;
+pub use run::edits::{Attach, Detach, Entities, Reparenting};
 pub use scene::{
     HitStop, Phase, PhaseBlock, PhaseMut, PlayerLine, Scene, SceneCamera, Scenes, ShaderAsset,
 };
@@ -499,7 +501,6 @@ pub mod __derive {
         DataReader, DataWriter, FrameComponent, InvalidData, PlayerSeats, WritableComponent,
         schema_id,
     };
-    pub use crate::entity::{Changes, family::FamilyRows};
     pub use crate::frame::actions::ActionMap;
     pub use crate::frame::input::{BoundField, DeviceInput, Field, Look, ScreenActions};
     pub use crate::frame::pad::{FieldBinding, PadReading};
@@ -534,6 +535,7 @@ pub mod __derive {
         Function, Group, Invocation, ReadFunction, Rule, RuleFunction, RuleOutput,
         ScheduledFunction,
     };
+    pub use crate::run::edits::{Changes, family::FamilyRows};
     pub use crate::scene::authored::{AuthoredField, OwnDefault, ReadSceneField, SceneField};
     pub use crate::scene::{Duration, PhaseDuration, PlayerSpawn, SceneDescription, SpawnCallback};
     pub use crate::scene::{PhaseRequests, SceneRequests, StillRequests};

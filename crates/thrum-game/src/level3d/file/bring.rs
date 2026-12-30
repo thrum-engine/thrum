@@ -12,9 +12,9 @@ use crate::{
     Collider3d, Component, Entities, Entity, Level3d, LevelMut3d, LevelPiece, Light3d, Mark, Model,
     Query, Result, Transform3d,
     data::Stored,
-    entity::{Spawn, SpawnValue},
     level3d::{Feel, Piece, Solid},
     prefab::{Field, SpawnPatches, SpawnSpec},
+    prefab::{Spawn, SpawnValue},
     rule::access::Column,
 };
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};

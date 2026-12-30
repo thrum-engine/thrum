@@ -8,7 +8,6 @@ use thrum_core::sim::{
 
 use crate::{
     Error, Result, Tick, TickNumber, Transform2d, Transform3d,
-    entity::{Changes, contains_entities},
     fault::{self, At},
     prefab::{Catalog, Origin},
     rule::{
@@ -16,6 +15,7 @@ use crate::{
         access::{Bindings, Column, Signature},
         params::Context,
     },
+    run::edits::{Changes, contains_entities},
     runtime::{
         Authority, AuthorityState, Candidate, Operation, SceneValue, Transition, despawn_all,
     },

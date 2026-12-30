@@ -16,15 +16,13 @@ use super::Body2d;
 use crate::{
     Collider2d, Component, Data, Entity, Error, Result,
     data::Stored,
-    entity::{
-        ShapeEdits, ShapeLane,
-        family::{Climb, Tree},
-    },
+    entity::family::{Climb, Tree},
     prefab::Prepared,
     rule::{
         access::{Bindings, Column},
         params::Context,
     },
+    run::edits::{ShapeEdits, ShapeLane},
     save::kept::component,
     transform::Transform,
 };

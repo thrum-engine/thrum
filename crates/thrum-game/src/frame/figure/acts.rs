@@ -3,8 +3,8 @@
 use crate::{
     Component, Data, Entity, Rot3, Tick, Transform3d, Vec3,
     data::schema_id,
-    entity::{Spawn, SpawnValue},
     frame::model::{ModelClip, Name, Play},
+    prefab::{Spawn, SpawnValue},
 };
 use thrum_core::sim::{EntityWriter, RegisteredWorldError};
 

@@ -14,14 +14,77 @@ use thrum_core::{
 };
 
 use crate::{
-    Angle, Component, Data, Entity, Error, Num, Result, Spawn, Transform2d, Transform3d, Vec2,
-    Vec3,
+    Angle, Component, Data, Entity, Error, Num, Part, Result, Transform2d, Transform3d, Vec2, Vec3,
     content::Catalog as ContentCatalog,
     data::{DataReader, DataWriter, InvalidData, Stored, WritableComponent, schema_id},
-    entity::SpawnValue,
+    definition::column::add,
     rule::access::{Column, Signature},
     runtime::Value,
 };
+
+/// A tuple of components with which to spawn an entity.
+/// ```
+/// use thrum::{Component, Entities, Spawn};
+/// #[derive(Component)] struct Health(u32);
+/// fn actor() -> impl Spawn { (Health(3),) }
+/// fn start(mut entities: Entities) { entities.spawn(actor()); }
+/// ```
+#[expect(private_bounds, reason = "spawn bundles are implemented by the SDK")]
+pub trait Spawn: SpawnValue + Sized + 'static {}
+
+pub(crate) trait SpawnValue: Send + Sync {
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+    fn fill(&self, writer: &mut EntityWriter<'_>)
+    -> core::result::Result<(), RegisteredWorldError>;
+    fn columns(&self, expect: &mut dyn FnMut(Column));
+    fn fields(&self, add: &mut dyn FnMut(&dyn Field));
+    fn patch(&self, _: &mut dyn SpawnPatches) -> Result {
+        Ok(())
+    }
+    fn children(&self, _: &mut dyn FnMut(&dyn SpawnValue) -> Result) -> Result {
+        Ok(())
+    }
+    fn prefab(&self) -> Option<&SpawnSpec> {
+        None
+    }
+    /// The name that it has under what it is spawned under.
+    fn part(&self) -> Option<Part> {
+        None
+    }
+}
+
+impl Spawn for () {}
+impl SpawnValue for () {
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn fill(&self, _: &mut EntityWriter<'_>) -> core::result::Result<(), RegisteredWorldError> {
+        Ok(())
+    }
+    fn columns(&self, _: &mut dyn FnMut(Column)) {}
+    fn fields(&self, _: &mut dyn FnMut(&dyn Field)) {}
+}
+
+macro_rules! bundle {
+    ($(($($ty:ident $index:tt),+)),+ $(,)?) => {$(
+        impl<$($ty: WritableComponent),+> Spawn for ($($ty,)+) {}
+        impl<$($ty: WritableComponent),+> SpawnValue for ($($ty,)+) {
+            fn as_any_mut(&mut self) -> &mut dyn Any { self }
+            fn fill(&self, writer: &mut EntityWriter<'_>) -> core::result::Result<(), RegisteredWorldError> {
+                $(add(writer, self.$index.clone())?;)+
+                Ok(())
+            }
+            fn columns(&self, expect: &mut dyn FnMut(Column)) {
+                $(expect(Column::of::<$ty>());)+
+            }
+            fn fields(&self, add: &mut dyn FnMut(&dyn Field)) {
+                $(add(&Stored(self.$index.clone()));)+
+            }
+        }
+    )+};
+}
+
+bundle!((A 0), (A 0, B 1), (A 0, B 1, C 2), (A 0, B 1, C 2, D 3), (A 0, B 1, C 2, D 3, E 4), (A 0, B 1, C 2, D 3, E 4, F 5), (A 0, B 1, C 2, D 3, E 4, F 5, G 6), (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7));
 
 /// A typed prefab name declared by the game.
 /// ```
@@ -363,7 +426,7 @@ impl From<Vec3> for Place {
 pub(crate) struct Origin {
     pub(crate) prefab: u128,
     pub(crate) child: bool,
-    pub(crate) part: Option<crate::Part>,
+    pub(crate) part: Option<Part>,
 }
 
 pub(crate) trait Field: Send + Sync {
@@ -1053,12 +1116,12 @@ impl<S: Spawn> Decorations for OwnChild<S> {
 }
 
 pub(crate) struct Child {
-    pub(crate) part: Option<crate::Part>,
+    pub(crate) part: Option<Part>,
     pub(crate) spawn: Box<dyn SpawnValue>,
 }
 
 impl Child {
-    fn new(part: Option<crate::Part>, spawn: impl Spawn) -> Self {
+    fn new(part: Option<Part>, spawn: impl Spawn) -> Self {
         Self {
             part,
             spawn: Box::new(spawn),
@@ -1140,7 +1203,7 @@ impl PrefabDef {
     /// use thrum::prelude::*;
     /// let _ = PrefabDef::new(()).part(Part::new("back"), ());
     /// ```
-    pub fn part(mut self, part: crate::Part, spawn: impl Spawn) -> Self {
+    pub fn part(mut self, part: Part, spawn: impl Spawn) -> Self {
         self.children.push(Child::new(Some(part), spawn));
         self
     }
@@ -1198,7 +1261,7 @@ pub(crate) struct Prepared {
 #[derive(Clone)]
 pub(crate) struct PreparedChild {
     pub(crate) value: Arc<Prepared>,
-    pub(crate) part: Option<crate::Part>,
+    pub(crate) part: Option<Part>,
 }
 
 impl Prepared {
@@ -1218,7 +1281,7 @@ impl Prepared {
         &self,
         writer: &mut EntityWriter<'_>,
         child: bool,
-        part: Option<crate::Part>,
+        part: Option<Part>,
         omitted: impl Fn(Column) -> bool,
     ) -> std::result::Result<(), RegisteredWorldError> {
         for field in &self.fields {

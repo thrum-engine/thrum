@@ -14,8 +14,8 @@ use super::{asset, light, posed, print, print_of, stretched, unstretched};
 use crate::{
     Collider3d, Data, Light3d, Model, Part, Result, Transform3d,
     data::{DataWriter, Stored},
-    entity::{Spawn, SpawnValue},
     prefab::Field,
+    prefab::{Spawn, SpawnValue},
     rule::access::Column,
     space3d::MAX_PARTS,
     transform::Transform,
