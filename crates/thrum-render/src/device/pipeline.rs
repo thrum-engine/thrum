@@ -93,6 +93,22 @@ impl PipelineDevice {
         self
     }
 
+    fn owns_pool(&self, pool: &DevicePool) -> bool {
+        self.generation.as_ref() == Some(pool.generation()) && !pool.generation().is_retired()
+    }
+
+    /// May this site borrow or publish immutable output baked by a built-in shader?
+    /// A hit skips shader creation, so a watched shader or a trial must bake
+    /// again. The producer still checks its own inputs and waits for submission.
+    #[must_use]
+    pub fn can_share_baked_products(&self, pool: &DevicePool) -> bool {
+        #[cfg(live_shaders)]
+        if !self.shaders.can_share_baked_products() {
+            return false;
+        }
+        self.owns_pool(pool)
+    }
+
     /// Prepare a scene's immutable pipelines against its device pool. Use the
     /// returned site through the first draw. Drop the residency on any failure,
     /// or call [submitted](PipelineResidency::submitted) on success.
@@ -102,7 +118,7 @@ impl PipelineDevice {
     pub fn prepare_pipelines(&self, pool: &DevicePool) -> (Self, PipelineResidency) {
         let mut site = self.clone();
         site.recording = Weak::new();
-        if self.generation.as_ref() != Some(pool.generation()) {
+        if !self.owns_pool(pool) {
             return (site, PipelineResidency::default());
         }
         #[cfg(live_shaders)]

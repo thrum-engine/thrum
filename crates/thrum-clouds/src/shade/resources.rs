@@ -13,6 +13,7 @@ pub(super) struct Prepared {
     pub(super) sun: SunPath,
     pub(super) ground: Option<GroundGpu>,
     pub(super) queue: wgpu::Queue,
+    pub(super) device_key: thrum_render::device::DeviceGeneration,
     pub(super) device: wgpu::Device,
     #[cfg(target_arch = "wasm32")]
     pub(super) ground_reference: Option<crate::sun_path::ground_reference::GroundReference>,

@@ -33,6 +33,12 @@ pub(super) struct Staged {
 }
 
 impl Shade {
+    pub(super) fn retained(&self, surface: &SceneSurface<'_>) -> Option<&Prepared> {
+        self.gpu.as_deref().filter(|gpu| {
+            self.generation == surface.generation && gpu.device_key == *surface.device_key
+        })
+    }
+
     pub(super) fn stage(&self, surface: &SceneSurface<'_>) -> Result<Staged, FrameError> {
         let target = surface.sun_path_target().ok_or(MISSING_TARGET)?;
         // Check access during preparation. Publication updates only prepared
@@ -44,11 +50,7 @@ impl Shade {
                 .map_err(|_| frame_prepare_error(&Error::InputUnavailable))?,
         );
         let mut initialization = Vec::new();
-        let (resources, bytes) = if let Some(gpu) = self
-            .gpu
-            .as_ref()
-            .filter(|_| self.generation == surface.generation)
-        {
+        let (resources, bytes) = if let Some(gpu) = self.retained(surface) {
             let sun = gpu
                 .sun
                 .prepare_target(surface.device, target)
@@ -151,7 +153,7 @@ impl Shade {
             .as_ref()
             .map(|shapes| crate::shapes::map::ShapeMap::new(device, weather.profile(), shapes));
         let mut sun = SunPath::new_with_shapes(
-            device,
+            crate::noise_product::NoiseSite::scene(surface),
             &weather,
             self.config.sun.clone(),
             Some(target),
@@ -198,6 +200,7 @@ impl Shade {
             sun,
             ground,
             queue: surface.queue.clone(),
+            device_key: surface.device_key.clone(),
             device: wgpu::Device::clone(device),
             #[cfg(target_arch = "wasm32")]
             ground_reference: None,
@@ -287,7 +290,7 @@ impl Staged {
                 }
 
                 if let Some((sky, old)) = sky.as_mut().zip(gpu.sky.as_mut()) {
-                    sky.inherit_history(old);
+                    sky.inherit_from(old);
                 }
                 gpu.sky = sky.map(|sky| *sky);
             }
@@ -326,7 +329,7 @@ impl Prepared {
                     &mut graph,
                     ground,
                     targets,
-                    self.sun.shape_noise.read(shape_noise),
+                    self.sun.shape_noise().read(shape_noise),
                     generation,
                 )
             });
@@ -335,7 +338,7 @@ impl Prepared {
             sky.append_graph(
                 &mut graph,
                 generation,
-                self.sun.shape_noise.read(shape_noise),
+                self.sun.shape_noise().read(shape_noise),
             );
         }
         if let Some(shapes) = &self.shapes {
@@ -448,7 +451,7 @@ impl Prepared {
                     .sum(),
             ));
         }
-        resources.push(("cloud shape noise".into(), self.sun.shape_noise.bytes()));
+        resources.push(("cloud shape noise".into(), self.sun.shape_noise().bytes()));
         if let Some(map) = &self.placed_map {
             resources.extend([
                 (

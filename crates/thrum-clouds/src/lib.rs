@@ -4,6 +4,7 @@ mod field_overlay;
 mod ground;
 mod layer;
 mod noise;
+mod noise_product;
 mod open_sky;
 mod passes;
 mod shade;

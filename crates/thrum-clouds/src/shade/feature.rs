@@ -392,8 +392,7 @@ impl FeatureEntry for Shade {
         let target = surface
             .sun_path_target()
             .ok_or(preparation::MISSING_TARGET)?;
-        if let Some(gpu) = &self.gpu
-            && self.generation == surface.generation
+        if let Some(gpu) = self.retained(surface)
             && gpu.sun.ground() == &target.0
             && gpu.sun.mapping() == &target.1
             && surface

@@ -5,7 +5,7 @@ use super::{
     kernel::{FILL, Kernel, OVERLAY, buf, buffer, kernel, sampler, tex},
     lighting::Lighting,
 };
-use crate::noise::{Noise, SHAPE_SIZE};
+use crate::noise_product::{NoiseSite, PreparedNoise};
 use thrum_cloud_model::Cirrus;
 use thrum_render::atmosphere::EnvironmentProducts;
 use thrum_render::{
@@ -169,7 +169,7 @@ fn field_kernels(
     [parcels, indices, columns]: [&wgpu::Buffer; 3],
     field: [&wgpu::TextureView; 2],
     air: [&wgpu::TextureView; 3],
-    noise: &Noise,
+    noise: &PreparedNoise,
     ground: &wgpu::Texture,
     storm: bool,
 ) -> (Kernel, Lighting, Kernel, wgpu::Sampler) {
@@ -193,7 +193,7 @@ fn field_kernels(
             buf(2, indices),
             tex(3, mid),
             noise.bind(4),
-            sampler(5, &noise.sampler),
+            sampler(5, noise.sampler()),
             tex(6, shallow),
             buf(7, columns),
         ],
@@ -203,7 +203,7 @@ fn field_kernels(
         params,
         field,
         air,
-        [&filter, &noise.sampler],
+        [&filter, noise.sampler()],
         ground,
         storm,
     );
@@ -273,7 +273,7 @@ fn prepare_mist(
 pub(super) fn gpu(
     sky: &Sky,
     surface: &SceneSurface<'_>,
-) -> Result<(Gpu, wgpu::CommandBuffer), FrameError> {
+) -> Result<(Gpu, Option<wgpu::CommandBuffer>), FrameError> {
     let device = surface.device;
     let environment = surface
         .environment_products()
@@ -299,8 +299,7 @@ pub(super) fn gpu(
             "front volume or tile storage".into(),
         ));
     }
-    let noise = Noise::new(device, SHAPE_SIZE, "front billows");
-    let init = noise.prepare(device, sky.seed, "shape");
+    let (noise, init) = NoiseSite::scene(surface).shape(sky.seed, "front billows");
     let grid = grid::Grid::new(&sky.source);
     let params = buffer(
         device,
@@ -388,7 +387,7 @@ pub(super) fn gpu(
         tex(1, &lit),
         sampler(2, &filter),
         noise.bind(3),
-        sampler(4, &noise.sampler),
+        sampler(4, noise.sampler()),
         buf(5, &view),
         tex(8, &mid),
         tex(9, &bright),

@@ -568,6 +568,11 @@ impl LiveShaders {
         !self.registry().trial
     }
 
+    pub(super) fn can_share_baked_products(&self) -> bool {
+        let registry = self.registry();
+        !registry.trial && !registry.watching
+    }
+
     /// Make a shader from its current text and keep it for later saves.
     pub(super) fn module(
         &self,

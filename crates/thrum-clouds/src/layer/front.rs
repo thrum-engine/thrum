@@ -15,7 +15,7 @@ pub use optics::front_extinction;
 pub use report::FrontReport;
 
 use super::parameters::Uniform;
-use crate::{WeatherInput, noise::Noise};
+use crate::{WeatherInput, noise_product::PreparedNoise};
 use bytemuck::Zeroable as _;
 use grid::{Bins, Grid, Parameters};
 use kernel::Kernel;
@@ -93,7 +93,7 @@ struct Gpu {
     indices: wgpu::Buffer,
     columns: wgpu::Buffer,
     transport: [wgpu::Texture; 2],
-    noise: Noise,
+    noise: PreparedNoise,
     ground: wgpu::Texture,
     mapping: wgpu::Buffer,
     overlay: wgpu::Texture,

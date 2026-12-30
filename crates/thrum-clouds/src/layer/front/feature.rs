@@ -262,12 +262,14 @@ impl FeatureEntry for Sky {
             graph,
             move |sky: &mut Self| sky.install(gpu),
         )
-        .with_initialization(vec![init]))
+        .with_initialization(init.into_iter().collect()))
     }
 
     fn rebuild(&mut self, surface: &SceneSurface<'_>) -> Result<(), FrameError> {
         let (gpu, init) = prepare::gpu(self, surface)?;
-        let _submitted = surface.device.initialize(surface.queue, [init]);
+        if let Some(command) = init {
+            let _submitted = surface.device.initialize(surface.queue, [command]);
+        }
         self.install(gpu);
         Ok(())
     }
@@ -292,6 +294,7 @@ impl FeatureEntry for Sky {
 
     fn submitted(&mut self, history_advanced: bool) {
         if let Some(gpu) = &mut self.gpu {
+            gpu.noise.submitted();
             if history_advanced {
                 gpu.previous = gpu.pending.take();
             }

@@ -115,6 +115,7 @@ fn check(site: &PipelineDevice, pool: &DevicePool) {
         }
         pipeline
     };
+    assert!(site.can_share_baked_products(pool));
     let refused = visit(Change::None, false);
     assert_eq!(pool.retained_bytes(), 0);
     let first = visit(Change::None, true);
@@ -146,6 +147,7 @@ fn check(site: &PipelineDevice, pool: &DevicePool) {
     }
     assert_eq!(first, visit(Change::None, true));
     let foreign = DevicePool::new(1 << 20);
+    assert!(!site.can_share_baked_products(&foreign));
     let (other, mut refused) = site.prepare_pipelines(&foreign);
     assert_ne!(first, render(&other, Change::None));
     refused.submitted();
@@ -175,6 +177,7 @@ fn check(site: &PipelineDevice, pool: &DevicePool) {
     assert_eq!(before_loss, render(&late, Change::Format));
     let key = pool.generation().clone();
     pool.retire();
+    assert!(!site.can_share_baked_products(pool));
     assert_ne!(
         before_loss,
         render(&late, Change::Format),
@@ -238,6 +241,7 @@ fn check_saved_source(device: &wgpu::Device) {
         residency.submitted();
         pipeline
     };
+    assert!(!site.can_share_baked_products(&pool));
     let title = visit();
     let first = wgpu::RenderPipeline::clone(&title);
     assert_eq!(first, *visit());
@@ -273,6 +277,7 @@ fn trial_edits_bypass_even_an_open_preparation() {
     let (before, mut pending) = site.prepare_pipelines(&pool);
     // The empty trial is the reference arm of a shader measurement.
     site.shaders().try_edits("").unwrap();
+    assert!(!site.can_share_baked_products(&pool));
     assert_ne!(first, render(&before, Change::None));
     site.shaders()
         .try_edits("vec4f(gain)\0vec4f(gain * 0.5)")

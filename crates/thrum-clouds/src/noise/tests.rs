@@ -1,9 +1,10 @@
 use std::fmt::Write as _;
 use thrum_cloud_model::{Density, Field, HeapedForm, Profile, Type, plume_edge_density};
-use thrum_render::runtime::PipelineDevice;
+use thrum_render::{capabilities::DeviceContext, runtime::PipelineDevice};
 use thrum_test_support::readback::Readback;
 
-use super::{Noise, SHAPE_SIZE, heaped_noise};
+use super::heaped_noise;
+use crate::noise_product::{NoiseSite, PreparedNoise};
 
 const SEED: u32 = 39;
 const STRENGTH: f64 = 0.85;
@@ -32,6 +33,79 @@ const INPUTS: [(f64, f64); 6] = [
     (1.0, 0.85),
 ];
 
+fn texture(noise: &PreparedNoise) -> &wgpu::Texture {
+    let wgpu::BindingResource::TextureView(view) = noise.bind(0).resource else {
+        panic!("noise must bind its sampled texture");
+    };
+    view.texture()
+}
+
+fn repeated_shape(context: &DeviceContext, queue: &wgpu::Queue) -> PreparedNoise {
+    let pool = context.pool();
+    let site = NoiseSite::new(context.site(), pool, context.key());
+    let before = pool.retained_bytes();
+
+    // A discarded preparation cannot supply even the next identical request.
+    let (discarded, init) = site.shape(SEED, "abandoned");
+    drop(init.expect("first bake"));
+    let (mut original, init) = site.shape(SEED, "cloud shape noise");
+    assert_ne!(texture(&original), texture(&discarded));
+    drop(discarded);
+    queue.submit([init.expect("retry the discarded bake")]);
+    assert_eq!(pool.retained_bytes(), before);
+    original.submitted();
+    original.submitted();
+    let bytes = before + original.bytes();
+    assert_eq!(pool.retained_bytes(), bytes);
+
+    let (mut repeated, init) = site.shape(SEED, "front billows");
+    assert!(init.is_none());
+    assert_eq!(texture(&original), texture(&repeated));
+    assert_eq!(original.resource(), repeated.resource());
+    assert_eq!(original.read(3), repeated.read(3));
+    repeated.submitted();
+    assert_eq!(pool.retained_bytes(), bytes);
+    repeated
+}
+
+#[test]
+fn cloud_noise_shares_only_the_submitted_recipe_on_its_device() {
+    let (device, queue) = thrum_test_support::device_without_gpu();
+    let context = DeviceContext::capture_device(&device, 1);
+    let pool = context.pool();
+    let site = NoiseSite::new(context.site(), pool, context.key());
+    let shape = repeated_shape(&context, &queue);
+    assert!(site.shape(SEED + 1, "other seed").1.is_some());
+
+    let (mut detail, init) = site.detail(SEED);
+    assert_ne!(texture(&shape), texture(&detail));
+    let mut tentative = detail.for_rebuild();
+    queue.submit([init.expect("detail has a different recipe")]);
+    detail.submitted();
+    tentative.submitted();
+    assert_eq!(pool.retained_bytes(), shape.bytes() + detail.bytes());
+    let (again, init) = site.detail(SEED);
+    assert!(init.is_none());
+    assert_eq!(texture(&detail), texture(&again));
+
+    // An equal generation number and even the same raw handle are insufficient.
+    let foreign = DeviceContext::capture_device(&device, 1);
+    for other in [
+        NoiseSite::new(foreign.site(), pool, context.key()),
+        NoiseSite::new(context.site(), pool, foreign.key()),
+        NoiseSite::new(foreign.site(), foreign.pool(), foreign.key()),
+        NoiseSite::standalone(context.site()),
+    ] {
+        let (candidate, init) = other.shape(SEED, "other context");
+        assert!(init.is_some());
+        assert_ne!(texture(&shape), texture(&candidate));
+    }
+    pool.trim(0);
+    assert_eq!(pool.retained_bytes(), 0);
+    assert_eq!(texture(&detail), texture(&again));
+    assert!(site.detail(SEED).1.is_some());
+}
+
 #[test]
 fn heaped_material_is_invariant_to_sampling_origin_on_metal() {
     let Some(gpu) = thrum_test_support::open(
@@ -42,9 +116,9 @@ fn heaped_material_is_invariant_to_sampling_origin_on_metal() {
     ) else {
         return;
     };
-    let device = PipelineDevice::untracked(gpu.device.clone());
-    let noise = Noise::new(&device, SHAPE_SIZE, "heaped erosion origin witness");
-    gpu.queue.submit([noise.prepare(&device, SEED, "shape")]);
+    let repeated = repeated_shape(&gpu.capabilities, &gpu.queue);
+    let device = gpu.capabilities.site();
+    let noise = &repeated;
 
     let weather = Profile {
         pitch: 4600.0,
@@ -67,7 +141,7 @@ fn heaped_material_is_invariant_to_sampling_origin_on_metal() {
         let field = Field::new(SEED, weather, vec![kind; 2])
             .expect("seeded field")
             .with_heaped_form(form);
-        let data = sample(&device, &gpu.queue, &noise, plumes);
+        let data = sample(device, &gpu.queue, noise, plumes);
         let mut widest_change: f32 = 0.0;
         let mut worst: f32 = 0.0;
         let mut base_mip_error: f64 = 0.0;
@@ -115,7 +189,12 @@ fn heaped_material_is_invariant_to_sampling_origin_on_metal() {
     }
 }
 
-fn sample(device: &PipelineDevice, queue: &wgpu::Queue, noise: &Noise, plumes: bool) -> Vec<f32> {
+fn sample(
+    device: &PipelineDevice,
+    queue: &wgpu::Queue,
+    noise: &PreparedNoise,
+    plumes: bool,
+) -> Vec<f32> {
     let mut source = format!(
         "{}\n{}\n{}",
         include_str!("../erosion.wgsl"),
@@ -188,7 +267,7 @@ fn sample(device: &PipelineDevice, queue: &wgpu::Queue, noise: &Noise, plumes: b
             noise.bind(0),
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::Sampler(&noise.sampler),
+                resource: wgpu::BindingResource::Sampler(noise.sampler()),
             },
             wgpu::BindGroupEntry {
                 binding: 2,

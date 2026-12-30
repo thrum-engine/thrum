@@ -11,7 +11,7 @@ use crate::{
         band::Band,
         lighting::{FIRST, LightTable},
     },
-    noise::{DETAIL_SIZE, Noise},
+    noise_product::{NoiseSite, PreparedNoise},
 };
 use thrum_render::contribution::{AfterOpaqueKind, SceneSurface};
 use thrum_render::{binding, runtime::PipelineInput};
@@ -32,16 +32,14 @@ fn validate_profile(profile: SkyProfile, max_extent: u32) -> Result<(), Error> {
 }
 
 fn prepare_detail_noise(
-    device: &thrum_render::runtime::PipelineDevice,
+    surface: &SceneSurface<'_>,
     seed: u32,
     accepted: Option<&Layer>,
-) -> (Noise, Option<wgpu::CommandBuffer>) {
+) -> (PreparedNoise, Option<wgpu::CommandBuffer>) {
     if let Some(layer) = accepted {
-        (layer.detail_noise.clone(), None)
+        (layer.detail_noise.for_rebuild(), None)
     } else {
-        let noise = Noise::new(device, DETAIL_SIZE, "cloud detail noise");
-        let command = noise.prepare(device, seed, "detail");
-        (noise, Some(command))
+        NoiseSite::scene(surface).detail(seed)
     }
 }
 
@@ -65,7 +63,8 @@ impl Layer {
     ) -> Result<(Self, Option<wgpu::CommandBuffer>), Error> {
         validate_profile(profile, surface.limits.max_texture_dimension_2d)?;
         let device = surface.device;
-        let (detail_noise, initialization) = prepare_detail_noise(device, weather.seed(), accepted);
+        let (detail_noise, initialization) =
+            prepare_detail_noise(surface, weather.seed(), accepted);
         let environment = if ground.is_some() && shapes.is_some() {
             surface.environment_transport_products()
         } else {
@@ -235,11 +234,11 @@ impl Layer {
             resource: lighting.ambient.as_entire_binding(),
         });
         entries.extend([
-            sun.shape_noise.bind(11),
+            sun.shape_noise().bind(11),
             detail_noise.bind(12),
             wgpu::BindGroupEntry {
                 binding: 13,
-                resource: wgpu::BindingResource::Sampler(&sun.shape_noise.sampler),
+                resource: wgpu::BindingResource::Sampler(sun.shape_noise().sampler()),
             },
         ]);
         entries.extend(weather.volume.read_entries(20, 21, 22));

@@ -77,6 +77,8 @@ fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
     pollster::block_on(async {
         let mut samples = [Vec::new(), Vec::new()];
         let mut prior = std::collections::BTreeMap::new();
+        let mut shape_ready = false;
+        let mut detail_ready = false;
         for &shapes in shapes_modes {
             for &(sky, world_light) in light_modes {
                 let mut host = scene_fixture::prepare_view_with_overlay(
@@ -183,6 +185,12 @@ fn run(shapes_modes: &[bool], light_modes: &[(bool, bool)]) {
                     let value = count(name);
                     assert_eq!(value > 0, enabled, "{name} created {value} times");
                 };
+                // All hosts use the same seed and generation. A fresh feature
+                // still declares the noise it reads, even on a device-pool hit.
+                check_creation("shape", !shape_ready);
+                check_creation("detail", sky && !detail_ready);
+                shape_ready = true;
+                detail_ready |= sky;
                 for name in SKY_PASSES {
                     check_creation(name, sky);
                 }

@@ -119,7 +119,7 @@ impl Medium {
             },
             wgpu::BindGroupEntry {
                 binding: 13,
-                resource: wgpu::BindingResource::Sampler(&sun.shape_noise.sampler),
+                resource: wgpu::BindingResource::Sampler(sun.shape_noise().sampler()),
             },
         ]);
         entries.extend(
@@ -150,7 +150,7 @@ impl Medium {
                     binding: 9,
                     resource: lighting.phase.as_entire_binding(),
                 },
-                sun.shape_noise.bind(11),
+                sun.shape_noise().bind(11),
             ]);
             entries.extend(
                 (1..3)

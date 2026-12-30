@@ -85,7 +85,7 @@ pub(super) fn declaration(
         ));
     }
     let shape_noise = resources.len();
-    resources.push(gpu.sun.shape_noise.resource());
+    resources.push(gpu.sun.shape_noise().resource());
     let access = |resource, range, kind| EffectAccess {
         resource,
         range,
@@ -147,7 +147,7 @@ pub(super) fn declaration(
                 ),
                 access(12 + i, 0..gpu.sun.uniforms()[i].size(), A::UniformRead),
                 access(cache, 0..clear.size(), A::StorageReadWrite),
-                gpu.sun.shape_noise.read(shape_noise),
+                gpu.sun.shape_noise().read(shape_noise),
             ],
         });
     }

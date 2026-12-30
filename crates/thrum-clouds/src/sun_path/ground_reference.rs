@@ -104,10 +104,10 @@ impl GroundReference {
                             binding: 4,
                             resource: mask.as_entire_binding(),
                         },
-                        sun.shape_noise.bind(9),
+                        sun.shape_noise().bind(9),
                         wgpu::BindGroupEntry {
                             binding: 10,
-                            resource: wgpu::BindingResource::Sampler(&sun.shape_noise.sampler),
+                            resource: wgpu::BindingResource::Sampler(sun.shape_noise().sampler()),
                         },
                     ]
                     .into_iter()

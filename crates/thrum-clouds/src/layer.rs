@@ -1,5 +1,6 @@
 //! Visible transport, recorded after the scene's opaque and celestial passes.
-use crate::noise::{DETAIL_PERIOD, Noise, SHAPE_PERIOD};
+use crate::noise::{DETAIL_PERIOD, SHAPE_PERIOD};
+use crate::noise_product::PreparedNoise;
 use crate::{Error, WeatherMap};
 use glam::{Mat4, Vec2, Vec3};
 use thrum_cloud_model::{State, Type};
@@ -134,7 +135,7 @@ pub(crate) struct Layer {
     params: wgpu::Buffer,
     queue: wgpu::Queue,
     textures: [wgpu::Texture; 2],
-    detail_noise: Noise,
+    detail_noise: PreparedNoise,
     programs: programs::Programs,
     light_cache: light_cache::LightCache,
     local_light: light_cache::LocalLight,
@@ -179,7 +180,10 @@ impl Layer {
         self.detail_noise.tally(tally);
     }
 
-    pub(crate) fn inherit_history(&mut self, accepted: &mut Self) {
+    pub(crate) fn inherit_from(&mut self, accepted: &mut Self) {
+        // The candidate already bound these samples. Keep their one lease
+        // even if the old layer received its first submission while we staged.
+        std::mem::swap(&mut self.detail_noise, &mut accepted.detail_noise);
         std::mem::swap(&mut self.temporal.clock, &mut accepted.temporal.clock);
     }
 
@@ -963,6 +967,7 @@ impl Layer {
         }
     }
     pub(crate) fn submitted(&mut self) {
+        self.detail_noise.submitted();
         if let Some(sample) = self.pending.take() {
             self.committed = Some(sample);
             self.refresh.commit(sample.weather, sample.cleared_history);

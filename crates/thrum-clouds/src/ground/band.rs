@@ -135,11 +135,11 @@ impl Band {
             },
             wgpu::BindGroupEntry {
                 binding: 12,
-                resource: wgpu::BindingResource::Sampler(&sun.shape_noise.sampler),
+                resource: wgpu::BindingResource::Sampler(sun.shape_noise().sampler()),
             },
             wgpu::BindGroupEntry {
                 binding: 13,
-                resource: wgpu::BindingResource::Sampler(&sun.shape_noise.sampler),
+                resource: wgpu::BindingResource::Sampler(sun.shape_noise().sampler()),
             },
         ]);
         entries.extend(

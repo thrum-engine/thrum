@@ -6,7 +6,8 @@ mod schedule;
 use profile::validate_profile;
 pub use profile::{SunLevel, SunProfile};
 
-use crate::noise::{Noise, SHAPE_PERIOD, SHAPE_SIZE};
+use crate::noise::SHAPE_PERIOD;
+use crate::noise_product::{NoiseSite, PreparedNoise};
 use crate::{Error, RowStamp, WeatherMap};
 use schedule::{PlacedInput, ScheduleInput, SunSchedule};
 use thrum_cloud_model::State;
@@ -87,13 +88,17 @@ pub struct SunPath {
     params: Vec<wgpu::Buffer>,
     pipelines: [thrum_render::runtime::ComputePipeline; 3],
     groups: Vec<wgpu::BindGroup>,
-    pub(crate) shape_noise: Noise,
+    shape_noise: PreparedNoise,
     noise_preparation: Option<(PipelineDevice, wgpu::CommandBuffer)>,
     pub(crate) frame_heights: [f64; 2],
     schedule: SunSchedule,
 }
 
 impl SunPath {
+    pub(crate) fn shape_noise(&self) -> &PreparedNoise {
+        &self.shape_noise
+    }
+
     pub(crate) fn tally(&self, tally: &mut thrum_render::memory::MemoryTally) {
         for texture in &self.products {
             tally.texture("light through the clouds", texture);
@@ -129,16 +134,23 @@ impl SunPath {
         profile: SunProfile,
         target: Option<(wgpu::Texture, wgpu::Buffer)>,
     ) -> Result<Self, Error> {
-        Self::new_with_shapes(device, weather, profile, target, None)
+        Self::new_with_shapes(
+            NoiseSite::standalone(device),
+            weather,
+            profile,
+            target,
+            None,
+        )
     }
 
     pub(crate) fn new_with_shapes(
-        device: &PipelineDevice,
+        site: NoiseSite<'_>,
         weather: &WeatherMap,
         profile: SunProfile,
         target: Option<(wgpu::Texture, wgpu::Buffer)>,
         shapes: Option<&crate::shapes::Shapes>,
     ) -> Result<Self, Error> {
+        let device = site.device();
         validate_profile(device, weather, &profile)?;
         let texture = |name, width, layers| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -218,11 +230,8 @@ impl SunPath {
             label: Some("cloud Sun ground and far"),
             source: wgpu::ShaderSource::Wgsl(COMPOSE_SHADER.into()),
         });
-        let shape_noise = Noise::new(device, SHAPE_SIZE, "cloud shape noise");
-        let noise_preparation = Some((
-            device.clone(),
-            shape_noise.prepare(device, weather.seed(), "shape"),
-        ));
+        let (shape_noise, command) = site.shape(weather.seed(), "cloud shape noise");
+        let noise_preparation = command.map(|command| (device.clone(), command));
         let pipelines = std::array::from_fn(|i| {
             device.compute(&wgpu::ComputePipelineDescriptor {
                 label: Some(["cloud Sun path", GROUND_PASS, FAR_PASS][i]),
@@ -283,7 +292,7 @@ impl SunPath {
                         shape_noise.bind(9),
                         wgpu::BindGroupEntry {
                             binding: 10,
-                            resource: wgpu::BindingResource::Sampler(&shape_noise.sampler),
+                            resource: wgpu::BindingResource::Sampler(shape_noise.sampler()),
                         },
                     ]
                     .into_iter()
@@ -616,6 +625,7 @@ impl SunPath {
 
     /// Commit only for a submitted encoder.
     pub fn submitted(&mut self) {
+        self.shape_noise.submitted();
         self.schedule.submitted();
     }
     pub(crate) fn work(&self, index: usize) -> u64 {
