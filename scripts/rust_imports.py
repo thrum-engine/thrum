@@ -181,7 +181,7 @@ class Crate:
         self.crate_names = {"crate"} | {n for owner, _, data in self.scopes if not owner for n in data["crate_names"]}
         self.named = {owner + (name,) for owner, _, data in self.scopes for name in data["definitions"]}
         self.imports, self.globs, self.aliases = defaultdict(list), defaultdict(list), defaultdict(list)
-        self.storage = defaultdict(list)
+        self.storage, self.stored_aliases = defaultdict(list), defaultdict(list)
         self.choices = {}
         for owner, _, data in self.scopes:
             for alias in data["crate_names"]:
@@ -191,7 +191,8 @@ class Crate:
                     self.globs[owner].append(text)
                 elif local != "_":
                     self.imports[owner + (local,)].append(text)
-            for name, types in data["aliases"]:
+            for name, types, stored in data["aliases"]:
+                self.stored_aliases[owner + (name,)].extend(stored)
                 self.aliases[owner + (name,)].extend(types)
             for name, types in data["fields"]:
                 self.storage[owner + (name,)].extend(types)
@@ -284,6 +285,25 @@ class Crate:
             if fields:
                 for ty in self.storage.get(target, ()):
                     yield from self.names(target[:-1], ty, seen + (target,), fields=True)
+
+    def carries_live(self, owner, text):
+        """Inspect the stored types once per item, including recursive records and aliases."""
+        pending = list(self.resolve(owner, text))
+        visited = set()
+        while pending:
+            target = pending.pop()
+            if not target or target in visited:
+                continue
+            visited.add(target)
+            # Candidate is also a common local domain name. Only a runtime candidate
+            # carries a world by identity. Other records still get their fields checked.
+            if target[-1] in LIVE and (target[-1] != "Candidate" or target[0] == "runtime"
+                                       or target not in self.named):
+                return True
+            for table in (self.stored_aliases, self.storage):
+                for ty in table.get(target, ()):
+                    pending.extend(self.resolve(target[:-1], ty))
+        return False
 
     def policy(self, owner, types):
         """One optional fieldless startup choice carries no payload. Check every cfg branch."""
@@ -391,7 +411,7 @@ class Crate:
                                if (target == "@turn" and "playtest" in owner)
                                or "BotTurn" in self.names(owner, target)]
                 for line in sorted({line for types in readers for ty, line in types.items()
-                                    if not LIVE.isdisjoint(self.names(owner, ty))}):
+                                    if self.carries_live(owner, ty)}):
                     yield "live-authority", path, line
             if self.rows is RENDER and owner:
                 for line, layer in data["layers"]:

@@ -10,7 +10,7 @@
 // compile this module for its tests alone.
 #![cfg_attr(
     not(target_arch = "wasm32"),
-    allow(
+    expect(
         unreachable_pub,
         reason = "public through thrum_app::web on wasm32 only"
     )

@@ -137,7 +137,7 @@ struct Module {
 
 impl Module {
     fn new(device: &PipelineDevice, source: String) -> Arc<Self> {
-        Arc::new(Self {
+        crate::share_device(Self {
             device: device.clone(),
             source,
             compiled: OnceLock::new(),

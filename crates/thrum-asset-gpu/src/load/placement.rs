@@ -124,7 +124,7 @@ impl Loader {
                     if gpu.mean_linear_rgb.is_none() {
                         gpu.mean_linear_rgb = mean_override;
                     }
-                    Arc::new(gpu)
+                    crate::share_device(gpu)
                 })
             }
         };
@@ -158,7 +158,7 @@ impl Loader {
                     Arc::clone(mesh)
                 } else {
                     let mesh = Arc::new(mesh.ok_or("lost mesh")?);
-                    let gpu = Arc::new(
+                    let gpu = crate::share_device(
                         self.stage_mesh(plan, &mesh)
                             .map_err(|error| error.to_string())?,
                     );

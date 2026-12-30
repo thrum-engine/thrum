@@ -241,7 +241,7 @@ impl ResidentSet {
             let mesh = &mut placed.mesh;
             if mesh.ray_mesh.is_some() {
                 *mesh = Arc::clone(raster_meshes.entry(Arc::as_ptr(mesh)).or_insert_with(|| {
-                    Arc::new(GpuMesh {
+                    crate::share_device(GpuMesh {
                         ray_mesh: None,
                         ..(**mesh).clone()
                     })
@@ -1157,12 +1157,12 @@ impl Loader {
         {
             let texture = match product {
                 Some(OpenedTexture::Font(_, _)) => {
-                    Arc::new(self.stage_texture(&mut plan, product.ok_or("lost font")?))
+                    crate::share_device(self.stage_texture(&mut plan, product.ok_or("lost font")?))
                 }
                 Some(product) => textures
                     .get(&hash)
                     .cloned()
-                    .unwrap_or_else(|| Arc::new(self.stage_texture(&mut plan, product))),
+                    .unwrap_or_else(|| crate::share_device(self.stage_texture(&mut plan, product))),
                 None if self.config.font_leases.contains(&request.name) => {
                     Arc::clone(confirmed.fonts.get(&hash).ok_or("lost leased font")?)
                 }
@@ -1267,7 +1267,7 @@ impl Loader {
                 let rig = catalog
                     .rig(source, &hashes)
                     .map_err(|error| error.to_string())?;
-                Arc::new(SkinResident::stage(&self.device, plan, &rig)?)
+                crate::share_device(SkinResident::stage(&self.device, plan, &rig)?)
             };
             let (products, look) = self.prepare_skin_look(
                 source,
@@ -1454,7 +1454,7 @@ impl Loader {
                 Ktx2::open(source.map(&hash)?)?
             });
             thrum_render::products::check_texture(&self.device, opened.texture(), false, false)?;
-            Arc::new(self.stage_texture(plan, opened))
+            crate::share_device(self.stage_texture(plan, opened))
         };
         let gpu = &texture.texture;
         if gpu.dimension() != wgpu::TextureDimension::D2

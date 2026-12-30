@@ -1611,7 +1611,7 @@ impl fmt::Debug for MaterialReload {
 
 impl MaterialReload {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(Mutex::new(State::default())))
+        Self(crate::share_device(Mutex::new(State::default())))
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {

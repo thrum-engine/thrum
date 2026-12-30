@@ -236,7 +236,12 @@ mod last_words {
         {
             caller
         }
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(target_os = "linux")]
+        {
+            // Linux pthread_t is an unsigned long. Never compare a truncated ID.
+            usize::try_from(caller).unwrap_or_default()
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             caller as usize
         }

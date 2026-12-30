@@ -1,6 +1,8 @@
 //! A game whose level is a file: what comes in, what a save changes, and what is refused.
 
-use thrum::{Link, RulesModule, TestGame, TestMatch, prelude::*};
+#[cfg(feature = "multiplayer")]
+use thrum::{Link, TestMatch};
+use thrum::{RulesModule, TestGame, prelude::*};
 use thrum_scenery::{
     By, Kind, Lamp, Level, LevelModel, Place, Scenery, Solids, Surface, Thing, Value, Wish,
 };
@@ -336,11 +338,13 @@ fn a_large_place_fits() -> Result {
     Ok(())
 }
 
+#[cfg(feature = "multiplayer")]
 fn hero() -> impl Spawn {
     (Transform3d::ORIGIN, Collider3d::sphere(1))
 }
 
 /// Whoever joins gets the level as it stands, with the guard where he has walked to.
+#[cfg(feature = "multiplayer")]
 fn a_guest_has_the_same_level() -> Result {
     told(first());
     let shared = || {
@@ -392,6 +396,7 @@ pub(crate) fn play() -> Result {
     prefab_fields_win_and_file_properties_follow()?;
     arrivals_still_obey_the_entity_limit();
     a_save_changes_what_changed()?;
+    #[cfg(feature = "multiplayer")]
     a_guest_has_the_same_level()?;
     a_large_place_fits()?;
     refusals();

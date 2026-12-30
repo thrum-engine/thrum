@@ -786,7 +786,7 @@ impl Listen {
             max_loss_rate = max_loss_rate.max(loss_rate);
             let cond = driver.conditions();
             let seat = Some(if self.windowed { index + 1 } else { index });
-            peers.push(crate::game::dev::PeerNetworkSnapshot {
+            peers.push(crate::game::session::network::PeerNetworkSnapshot {
                 seat,
                 link_id: *link_id,
                 rtt_ms,
@@ -904,7 +904,9 @@ impl Game {
         let mut running = RunningGame::listen(game, identity, address, false)?;
         let host = running.serving();
         if watch.serves_a_contract() {
-            host.report = Some(super::service::rule_set_hex(mode_identity(identity, false)));
+            host.report = Some(crate::game::multiplayer::service::rule_set_hex(
+                mode_identity(identity, false),
+            ));
         }
         host.trace = options
             .trace

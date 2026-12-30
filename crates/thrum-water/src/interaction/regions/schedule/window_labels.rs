@@ -1,8 +1,4 @@
 //! A channel cut by a spit beside a separate lake, and an unbounded sea.
-#![allow(
-    clippy::cast_possible_truncation,
-    reason = "bounded test path expressed in grid cells"
-)]
 use super::super::super::{CELL_METRES, FINE};
 use super::WetHollows;
 use super::{Arc, Request, Schedule, Window};
@@ -147,8 +143,13 @@ fn passage(rising: bool) {
         let x = 0.25 * f64::from(tick) - 75.0;
         let mut work = 0;
         for (level, m) in CELL_METRES.map(f64::from).into_iter().enumerate() {
-            let target = [(x / m).floor() as i32 - 160, -128];
-            let motion = [(0.25 / m).round() as i32, 0];
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "the test crosses 75 metres either side of zero on grids of at least 2 cm"
+            )]
+            let [cell, advance] = [(x / m).floor(), (0.25 / m).round()].map(|v| v as i32);
+            let target = [cell - 160, -128];
+            let motion = [advance, 0];
             let step = &mut steps[level];
             let reference = &mut early[level];
             let upload = step.select(&map, &hollows, level, target, motion);

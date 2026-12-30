@@ -317,7 +317,7 @@ fn a_scene_with_only_an_interface_works_in_a_3d_game() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn a_trace_tells_where_the_camera_and_each_model_were_seen() -> Result {
     let camera = Camera3d::following_my_character().offset(0.0, 3.0, 8.0);

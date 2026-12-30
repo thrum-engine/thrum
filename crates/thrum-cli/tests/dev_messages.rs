@@ -11,9 +11,9 @@ fn page_requests_match_the_dev_link_in_both_directions() {
         fs::read_to_string(root.join("crates/thrum-game/src/dev/wire.rs")).expect("read dev wire");
     // Where the structs that a request flattens into itself are declared.
     let seat = [
-        "thrum-game/src/dev.rs",
+        "thrum-game/src/ids/action.rs",
         "thrum-game/src/dev/wire.rs",
-        "thrum-game/src/game/dev/hands.rs",
+        "thrum-game/src/game/observation/hands.rs",
         "thrum-link/src/lib.rs",
     ]
     .map(|file| fs::read_to_string(root.join("crates").join(file)).expect("read a declaration"));
@@ -30,6 +30,13 @@ fn page_requests_match_the_dev_link_in_both_directions() {
         .to_owned();
     assert!(chapter.contains(&format!("| Request (v{version}) |")));
 
+    for name in ["SeatAction", "Hand"] {
+        let start = format!("struct {name} {{");
+        let planted = seat
+            .each_ref()
+            .map(|file| file.replacen(&start, &format!("{start} planted: u32,"), 1));
+        assert_ne!(documented, decoder(&source, &planted), "{name}");
+    }
     let extra_code = source.replacen("    Status,", "    Status,\n    Planted,", 1);
     assert_ne!(documented, decoder(&extra_code, &seat));
     let extra_row = chapter.replacen(

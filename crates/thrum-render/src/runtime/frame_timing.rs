@@ -1,8 +1,8 @@
 //! Frame-slot ownership and publication of delayed GPU timestamp batches.
 
+use super::reports::NumberedFrameAdmission;
 #[cfg(target_os = "macos")]
-use super::reports::{FrameSlotObservation, FrameSlotPoll};
-use super::reports::{NUMBERED_REPORT_LIMIT, NumberedFrameAdmission};
+use super::reports::{FrameSlotObservation, FrameSlotPoll, NUMBERED_REPORT_LIMIT};
 use super::{
     AdmissionEvent, FrameSample, FrameSlot, FrameWorld, RenderWorld, SceneSource,
     slot::ResolvedReport,

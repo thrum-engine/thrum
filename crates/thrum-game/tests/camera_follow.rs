@@ -367,7 +367,7 @@ fn a_replayed_recording_shows_the_camera_on_the_character_either_side_of_tick_20
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn a_trace_at_tick_200_reports_the_camera_on_the_character_before_and_after() -> Result {
     for follow in follows()? {

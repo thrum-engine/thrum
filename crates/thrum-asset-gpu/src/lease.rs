@@ -134,7 +134,7 @@ impl ProductLease {
                 .first()
                 .filter(|_| !sheets.is_empty())
                 .map(|first| {
-                    Arc::new(SpriteSheetPublication {
+                    crate::share_device(SpriteSheetPublication {
                         generation,
                         device_generation: first.device_generation,
                         sheets,
@@ -143,7 +143,7 @@ impl ProductLease {
                 });
             let offer = LeaseOffer {
                 sheets,
-                offered: Some(Arc::new(LentSet {
+                offered: Some(crate::share_device(LentSet {
                     generation,
                     products,
                 })),

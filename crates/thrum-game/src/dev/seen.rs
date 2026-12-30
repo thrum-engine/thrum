@@ -4,5 +4,5 @@ pub(crate) use crate::{
     observation::marks::{Asked, From, Left, Reach, Sketch},
 };
 
-#[cfg(thrum_play)]
+#[cfg(thrum_display)]
 pub(crate) use crate::observation::marks::MOST;

@@ -26,18 +26,6 @@
 
 // Whether a list of pipelines may be sent to another thread is asked through every type of a device.
 #![recursion_limit = "256"]
-// WebGPU handles are not Send on wasm32, where these Arcs never cross a thread: the browser
-// prepares on its one thread. The same code shares them with the native loader thread.
-// What only 3D scenes reach is left out of a 2D game's export, and is no fault here.
-#![cfg_attr(thrum_flat, allow(dead_code, unused_imports, unused_variables))]
-#![cfg_attr(
-    target_arch = "wasm32",
-    allow(
-        clippy::arc_with_non_send_sync,
-        reason = "WebGPU handles are not Send; the browser prepares on one thread"
-    )
-)]
-
 #[cfg(not(target_arch = "wasm32"))]
 use thrum_render::contribution::FeatureEffects as _;
 mod draw;
@@ -93,6 +81,12 @@ use thrum_render::pick::{PickPass, Thing};
 use thrum_render::solid::Solid;
 
 use ray_mesh::RayDemand;
+
+/// A native loader can pass a device product to the render thread.
+/// Browser handles stay on the one thread that owns the WebGPU device.
+fn share_device<T: wgpu::WasmNotSendSync>(value: T) -> Arc<T> {
+    Arc::new(value)
+}
 
 /// Name of the quality knob that scales every foliage detail range, in percent of the reference
 /// view height ([`CookedConfig::set_foliage_detail_scale`]).
@@ -1580,7 +1574,7 @@ impl CookedAssets {
                 )
             });
         // Only accepted preparations may start consuming loader or upload progress.
-        let mailbox = Arc::new(load::Mailbox::default());
+        let mailbox = share_device(load::Mailbox::default());
         let posting = Arc::clone(&mailbox);
         let (resident_tx, resident_rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1713,7 +1707,7 @@ impl CookedAssets {
             .and_then(|live| live.current.as_ref())
             .map(|(set, _)| {
                 let set = if retiring_rays {
-                    Arc::new(set.without_ray_meshes())
+                    share_device(set.without_ray_meshes())
                 } else {
                     Arc::clone(set)
                 };
@@ -2862,7 +2856,7 @@ impl FeatureEntry for CookedAssets {
         if tentative.swap
             && let Some(pending) = live.pending.take()
         {
-            let set = Arc::new(pending.set.set);
+            let set = share_device(pending.set.set);
             self.lease.commit_font(font_stamp(&set));
             live.resident_tx.send(Arc::clone(&set)).ok();
             if let Some(remote) = live.remote.as_mut() {

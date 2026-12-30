@@ -137,7 +137,7 @@ pub(super) fn open(surface: &SceneSurface<'_>, target: &Target) -> Box<dyn Stage
         vec![Some(SKIN), Some(ROW_STREAM)],
         vec![Some(SKIN), Some(ROW_STREAM)],
     );
-    Box::new(Arc::new(Opened {
+    Box::new(crate::share_device(Opened {
         device: wgpu::Device::clone(device),
         queue: surface.queue.clone(),
         rows: rows.into_raw(),

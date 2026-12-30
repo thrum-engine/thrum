@@ -3,7 +3,6 @@
 use crate::game::multiplayer::courier;
 use crate::game::multiplayer::{
     Lobby, MatchScreen, Multiplayer, Pausing, SessionState, closing, lobby, prediction_ticks,
-    service,
 };
 mod admission;
 mod prediction;

@@ -69,8 +69,10 @@ mod senses3d;
 mod settings_panel;
 mod shader_values;
 mod solo_pause;
+mod sound;
 #[cfg(feature = "sound")]
 mod sound3d;
+#[cfg(feature = "sound")]
 mod sound_mix;
 mod space;
 mod space3d;

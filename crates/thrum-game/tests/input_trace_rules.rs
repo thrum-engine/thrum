@@ -1,4 +1,4 @@
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 use serde_json::Value;
 use thrum::{RulesModule, prelude::*};
 #[derive(Actions)]
@@ -8,60 +8,60 @@ struct Walk {
 }
 #[derive(Resource, Default)]
 struct Total(u32);
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Phase)]
 enum PhaseId {
     A,
     B,
 }
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Resource, Default)]
 struct Pair(Option<(Entity, Entity)>);
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Event)]
 struct Signal(u32);
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Content)]
 struct Room {
     tiles: Tilemap,
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Actions)]
 struct Flare {
     #[bind(Key::F)]
     signal: Button,
 }
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Component)]
 struct Frozen;
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Component)]
 struct Fuse {
     ticks: u32,
 }
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[derive(Save)]
 struct Checkpoint(u32);
 mod rules {
     use super::*;
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn passive(_: &Walk, _: Inputs<'_, Flare>) {}
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     #[expect(clippy::needless_pass_by_value, reason = "rule parameter")]
     pub(super) fn check(_: &Walk, flare: Inputs<'_, Flare>, mut total: ResMut<'_, Total>) {
         if flare.of(Player::FIRST).signal.pressed {
             total.0 += 1;
         }
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     #[expect(clippy::needless_pass_by_value, reason = "rule parameter")]
     pub(super) fn twice(_: &Walk, all: Inputs<'_, Walk>) {
         let _walk = all.of(Player::FIRST);
     }
 
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn build(
         room: Content<'_, Room>,
         mut level: LevelMut2d<'_>,
@@ -81,7 +81,7 @@ mod rules {
     pub(super) fn player() -> impl Spawn {
         (Transform2d::at(0, 0), Shape2d::circle(1))
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn jump(tick: Tick, at: Single<'_, &mut Transform2d>) {
         let at = at.into_inner();
         if tick.number() == Tick::test(2).number() {
@@ -93,14 +93,14 @@ mod rules {
     pub(super) fn walk(at: &mut Transform2d, actions: &Walk) {
         at.position.x += *actions.x;
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn spawn(mut entities: Entities<'_>, mut pair: ResMut<'_, Pair>) {
         let a = entities.spawn((Transform2d::at(0, 0), Shape2d::circle(1)));
         let b = entities.spawn((Transform2d::at(3, 0),));
         pair.0 = Some((a, b));
     }
     #[expect(clippy::needless_pass_by_value, reason = "rule parameter")]
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn attach(
         mut entities: Entities<'_>,
         pair: Res<'_, Pair>,
@@ -112,39 +112,39 @@ mod rules {
         events.send(Signal(17));
     }
     #[expect(clippy::needless_pass_by_value, reason = "rule parameter")]
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn enable(mut entities: Entities<'_>, pair: Res<'_, Pair>) {
         let (_, b) = pair.0.expect("spawned pair");
         entities.enable(b);
     }
     #[expect(clippy::needless_pass_by_value, reason = "rule parameter")]
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn remove(mut entities: Entities<'_>, pair: Res<'_, Pair>) {
         let (_, b) = pair.0.expect("spawned pair");
         entities.despawn(b);
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn solid(mut level: LevelMut2d<'_>) {
         level.add_rect(Rect::new(vec2(1, 2), vec2(4, 3)), Layer::new("walls"));
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn change(mut phase: PhaseMut<'_, PhaseId>) {
         phase.go_to(PhaseId::B);
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn no() -> bool {
         false
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn fast() {}
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn slow() {}
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn late() {}
     pub(super) fn count(mut total: ResMut<'_, Total>) {
         total.0 += 1;
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     #[expect(clippy::needless_pass_by_value, reason = "rule parameter")]
     pub(super) fn thaw(
         at: Query<'_, (&mut Transform2d, &Fuse), With<Frozen>>,
@@ -152,26 +152,26 @@ mod rules {
     ) {
         assert!(at.iter().next().is_none() && heard.read().next().is_none());
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     #[expect(clippy::needless_pass_by_value, reason = "rule parameter")]
     pub(super) fn look(at: Query<'_, &Transform2d, Without<Frozen>>) {
         assert_eq!(at.iter().count(), 2);
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn first(tick: Tick) -> bool {
         tick.number() == Tick::test(1).number()
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn furnish(mut entities: Entities<'_>) {
         entities.spawn((Frozen, Fuse { ticks: 3 }));
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn seat(mut players: PlayersMut<'_>) {
         if players.count() == 1 {
             players.add_bot().expect("free seat");
         }
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn drive(players: Players<'_>, mut input: BotInputs<'_, Walk>, tick: Tick) {
         if tick.number() == Tick::test(2).number() {
             let bot = players.iter().last().expect("the bot");
@@ -183,19 +183,19 @@ mod rules {
             );
         }
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn ask(mut offers: Offers<'_, u32>, tick: Tick) {
         if tick.number() == Tick::test(2).number() {
             offers.open(Offer::to(Player::FIRST).choices([7, 8]));
         }
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn bank(mut saving: Saving<'_>, tick: Tick) {
         if tick.number() == Tick::test(2).number() {
             saving.request::<Checkpoint>(Slot::AUTO);
         }
     }
-    #[cfg(all(feature = "dev", feature = "ui"))]
+    #[cfg(all(feature = "dev", feature = "ui", thrum_display))]
     pub(super) fn checkpoint() -> Checkpoint {
         Checkpoint(1)
     }
@@ -219,7 +219,7 @@ fn description() -> Game {
         scene.rules(rules::count);
     })
 }
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn only_selected_tick_reports_each_write_and_action_reader() -> Result {
     let mut game = description().test()?;
@@ -273,7 +273,7 @@ fn only_selected_tick_reports_each_write_and_action_reader() -> Result {
     );
     Ok(())
 }
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn probe_matches_an_ordinary_step_and_legacy_input_is_identified() -> Result {
     for probe in [None, Some("key:D")] {
@@ -305,7 +305,7 @@ fn probe_matches_an_ordinary_step_and_legacy_input_is_identified() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 fn structural() -> Game {
     base().resource(Pair::default()).scene(|scene: &mut Scene| {
         scene.phases(PhaseId::A);
@@ -321,7 +321,7 @@ fn structural() -> Game {
     })
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn post_barrier_attribution_covers_structural_edits_level_events_and_phase_change() -> Result {
     let mut game = structural().test()?;
@@ -353,7 +353,7 @@ fn post_barrier_attribution_covers_structural_edits_level_events_and_phase_chang
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn every_skip_reason_stays_in_written_order() -> Result {
     fn schedule() -> Game {
@@ -394,7 +394,7 @@ fn every_skip_reason_stays_in_written_order() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn a_rule_that_changed_nothing_says_what_it_was_given() -> Result {
     fn world() -> Game {
@@ -456,7 +456,7 @@ fn a_rule_that_changed_nothing_says_what_it_was_given() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn a_trace_names_the_character_and_every_request_a_rule_made() -> Result {
     fn world() -> Game {
@@ -515,7 +515,7 @@ fn a_trace_names_the_character_and_every_request_a_rule_made() -> Result {
 #[global_allocator]
 static COUNT: thrum_test_support::CountingAllocator = thrum_test_support::CountingAllocator;
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn uninstrumented_prefix_adds_no_allocations_or_profile_work() -> Result {
     use thrum_test_support::allocations::count;
@@ -558,7 +558,7 @@ fn warmed_ticks_have_the_same_cost_with_and_without_dev() -> Result {
     );
     Ok(())
 }
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn presentation_uses_camera_grid_pivot_tiles_and_sound_and_rumble_requests() -> Result {
     fn board() -> thrum::TestSetup {
@@ -671,7 +671,7 @@ fn presentation_uses_camera_grid_pivot_tiles_and_sound_and_rumble_requests() -> 
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn the_camera_keeps_a_cut_until_the_first_submission_after_a_dropped_picture() -> Result {
     fn rig() -> Game {
@@ -718,7 +718,7 @@ fn the_camera_keeps_a_cut_until_the_first_submission_after_a_dropped_picture() -
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn the_prefix_and_unrelated_resources_are_never_copied_for_a_trace() -> Result {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -789,7 +789,7 @@ fn the_prefix_and_unrelated_resources_are_never_copied_for_a_trace() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn control_does_not_claim_unread_inputs_or_hide_a_separate_read() -> Result {
     fn observe(setup: fn(&mut Scene)) -> Result<Value> {
@@ -838,7 +838,7 @@ fn control_does_not_claim_unread_inputs_or_hide_a_separate_read() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn image_root_reconstructs_screen_and_admits_the_original_tick() -> Result {
     let mut game = description().test()?;

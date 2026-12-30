@@ -828,7 +828,7 @@ fn a_skid_mark_lies_on_the_bumps_it_passes() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn a_trace_lists_what_a_picture_drew() -> Result {
     fn draw(mut draw: Draw3d<'_>, frame: Frame<'_>) {

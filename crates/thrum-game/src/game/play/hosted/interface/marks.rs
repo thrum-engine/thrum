@@ -89,7 +89,7 @@ impl Over<'_> {
         self.row(plate.row(0, origin, size));
     }
 
-    fn mark(&mut self, mark: &Mark) {
+    fn mark<T>(&mut self, mark: &Mark<T>) {
         if mark.by == By::Notice {
             return self.notice(&mark.label, colour(By::Notice));
         }
@@ -133,11 +133,11 @@ impl Over<'_> {
 
 impl Display {
     /// Paint the marks over a paint list, or over a picture without one.
-    pub(in crate::game::play::hosted) fn mark(
+    pub(in crate::game::play::hosted) fn mark<T>(
         &mut self,
         paint: Option<PaintList>,
         extent: [u32; 2],
-        marks: &[Mark],
+        marks: &[Mark<T>],
         pointing: bool,
         solid: Option<&Shown>,
     ) -> Option<PaintList> {

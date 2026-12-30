@@ -44,7 +44,7 @@ mod water;
 
 use asset::{FromFile, Known};
 pub(crate) use flooded::Flooded;
-#[cfg(thrum_play)]
+#[cfg(thrum_display)]
 pub(crate) use grass::Grown;
 use invalid::{refused, refused_with};
 pub use plants::Plants;

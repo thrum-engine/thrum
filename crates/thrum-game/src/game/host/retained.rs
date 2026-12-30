@@ -1,7 +1,9 @@
 //! Retention is opt-in at the solo dev link. Commit production, the wire format
 //! and replay stay with Recording. A query pins immutable bytes while the game
 //! can continue committing, even across a segment boundary.
-use crate::game::recording::{FILE_LIMIT, Recording, live::Live};
+#[cfg(all(thrum_play, thrum_ui, any(target_os = "macos", target_arch = "wasm32")))]
+use crate::game::recording::Recording;
+use crate::game::recording::{FILE_LIMIT, live::Live};
 use crate::{Error, Result, TestGame};
 use serde_json::{Value, json};
 

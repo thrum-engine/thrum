@@ -225,10 +225,13 @@ impl Source {
         let mut game = self.game.borrow_mut();
         let pointing = &mut game.tools.link_mut().as_mut()?.pointing;
         let loading = self.assets.loading.as_ref();
-        let mut ask = pointing.next(loading.is_none_or(|loading| !loading.borrow_mut().waits()))?;
+        let ask = pointing.next(loading.is_none_or(|loading| !loading.borrow_mut().waits()))?;
         self.asked = self.names(&game);
-        ask.interface = self.asked.as_ref().and_then(Names::interface_rows);
-        Some(ask)
+        Some(PickAsk {
+            id: ask.id,
+            pixel: ask.pixel,
+            interface: self.asked.as_ref().and_then(Names::interface_rows),
+        })
     }
 
     /// Say what a pixel's things are to the game, and give the answer to whoever asked.
@@ -436,7 +439,7 @@ impl Source {
         names: &Names,
         picked: &Picked,
         answer: &Value,
-    ) -> Option<Mark> {
+    ) -> Option<Mark<Thing>> {
         // What hides nothing, such as a glow, is pointed through.
         let solid = |thing: &&PickedThing| thing.shows > 0.25;
         let index = picked
@@ -856,7 +859,7 @@ pub(in crate::game) fn label(told: &Value) -> String {
 
 impl TestGame {
     /// Give an answer to whoever asked.
-    fn pointed(&mut self, question: &Question, told: crate::Result<(Value, Option<Mark>)>) {
+    fn pointed(&mut self, question: &Question, told: crate::Result<(Value, Option<Mark<Thing>>)>) {
         let Some(link) = self.tools.link_mut() else {
             return;
         };

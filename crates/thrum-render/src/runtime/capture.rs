@@ -1,9 +1,11 @@
 //! The frame owner coordinates scene preparation and capture admission.
 //! Existing leases stay with their original capture grid until returned.
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::submitted_capture::Tap;
 use super::{
     CreationPhase, FrameTarget, FrameWorld, PreparedRenderer, RenderWorld, SceneSource,
-    submitted_capture::{Captures, SubmittedImage, Tap, capture_extent, default_source},
+    submitted_capture::{Captures, SubmittedImage, capture_extent, default_source},
 };
 use crate::runtime_host::targets;
 use crate::{
@@ -187,6 +189,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.captures.recycle(self.generation, image);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn switch_capture_extent(&mut self, capture: Option<Tap>) {
         self.captures.switch_extent(capture);
     }

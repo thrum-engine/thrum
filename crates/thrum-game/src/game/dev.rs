@@ -102,7 +102,7 @@ const MAX_PENDING_ACTIONS: usize = 1024;
 const MOST_TICKS: u32 = 120;
 
 #[cfg(feature = "multiplayer")]
-pub(super) use super::session::network::{Access, MatchNetworkState, PeerNetworkSnapshot};
+pub(super) use super::session::network::{Access, MatchNetworkState};
 
 enum Reply {
     Now(Value),

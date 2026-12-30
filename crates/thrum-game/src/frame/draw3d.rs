@@ -25,7 +25,7 @@ mod settling;
 pub(crate) mod trail;
 pub(crate) mod writer;
 
-#[cfg(thrum_play)]
+#[cfg(thrum_display)]
 #[cfg(not(thrum_flat))]
 pub(crate) use decal::MOST as MOST_DECALS;
 pub(crate) use decal::Shown as ShownDecal;

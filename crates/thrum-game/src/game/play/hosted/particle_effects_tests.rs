@@ -97,7 +97,7 @@ fn build_game_in<S: crate::SceneType>(
     scene: S,
     effects_dir: &std::path::Path,
 ) -> Outcome<crate::TestGame> {
-    let mut game = proof::describe(crate::Game::new("ParticlesProof")).test_in(scene)?;
+    let mut game = proof::game(None, "Burst8").test_in(scene)?;
     let loaded = crate::frame::particle::load_effects_from_dir(effects_dir)?;
     game.install_effects(loaded);
     Ok(game)
@@ -245,8 +245,7 @@ fn check_sheet_frame(
         "sheet_frame",
     )?;
     // looks/corners has 4 distinct quadrant colours (read from the fixture PNG).
-    let png_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/sprite_looks/looks/looks.png");
+    let png_path = effects_dir.join("looks/looks.png");
     let src = image::open(&png_path)?.into_rgba8();
     // Cell 0 (0..16, 0..16) is "corners", drawn at 2x scale centred at (320, 240) -> [304..336, 224..256].
     for ty in 0..16u32 {
@@ -372,6 +371,30 @@ fn check_lit(
     Ok(())
 }
 
+// Source validation resolves particle frames before the cooked catalog is installed.
+#[cfg(target_os = "macos")]
+fn particle_assets() -> Outcome<thrum_test_support::Scratch> {
+    let root = thrum_test_support::Scratch::new("particle-assets");
+    proof::write_effects(root.path())?;
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sprite_looks/looks");
+    let looks = root.join("looks");
+    std::fs::create_dir_all(&looks)?;
+    for file in ["looks.sheet.ron", "looks.png"] {
+        std::fs::copy(fixture.join(file), looks.join(file))?;
+    }
+    Ok(root)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn particle_assets_resolve_the_sheet_before_opening_a_device() -> Outcome {
+    let root = particle_assets()?;
+    let effects = crate::frame::particle::load_effects_from_dir(root.path())?;
+    assert!(effects.contains_key(&proof::SHEET_FRAME.id));
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn particle_effects_on_metal() -> Outcome {
@@ -379,9 +402,8 @@ fn particle_effects_on_metal() -> Outcome {
     descriptor.backends = wgpu::Backends::METAL;
     let instance = wgpu::Instance::new(descriptor);
     let device = pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
-    let scratch = std::env::temp_dir().join(format!("thrum-wp17-metal-{}", std::process::id()));
-    drop(std::fs::remove_dir_all(&scratch));
-    proof::write_effects(&scratch)?;
+    let assets = particle_assets()?;
+    let scratch = assets.path();
 
     let out = std::env::var_os("THRUM_PARTICLE_EFFECTS_OUTPUT").map_or_else(
         || std::env::temp_dir().join(format!("thrum-particle-effects-{}", std::process::id())),
@@ -393,13 +415,12 @@ fn particle_effects_on_metal() -> Outcome {
         "device={}\nWP17.2 Metal particle effects readings:\n",
         device.capabilities.adapter().name
     );
-    check_burst8(&scratch, &device, &out, &mut log)?;
-    check_sheet_frame(&scratch, &device, &out, &mut log)?;
-    check_glow_and_alpha(&scratch, &device, &out, &mut log)?;
-    check_layers(&scratch, &device, &out, &mut log)?;
-    check_lit(&scratch, &device, &out, &mut log)?;
+    check_burst8(scratch, &device, &out, &mut log)?;
+    check_sheet_frame(scratch, &device, &out, &mut log)?;
+    check_glow_and_alpha(scratch, &device, &out, &mut log)?;
+    check_layers(scratch, &device, &out, &mut log)?;
+    check_lit(scratch, &device, &out, &mut log)?;
     print!("{log}");
     std::fs::write(out.join("readings.txt"), &log)?;
-    drop(std::fs::remove_dir_all(&scratch));
     Ok(())
 }

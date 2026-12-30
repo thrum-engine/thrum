@@ -34,6 +34,9 @@ jobs:
           python3 scripts/test_web_closure.py
           node scripts/test_interface_input.mjs
       - name: Read the documents, the links and the crates' boundaries
+        # A checkout of a push already has origin/main at the new tip.
+        env:
+          THRUM_BOOK_BASE: ${{ github.event.before || github.event.pull_request.base.sha || 'origin/main' }}
         run: ./dev check-docs
       - name: Verify the isolated tool and engine dependency trees
         run: python3 scripts/repo_check.py --feature-trees

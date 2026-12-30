@@ -536,11 +536,8 @@ pub(crate) struct Connection {
     pub(crate) viewport: Option<[f32; 2]>,
     #[cfg(all(thrum_play, target_os = "macos"))]
     pub(crate) pixel: Option<PixelAsk>,
-    #[cfg(all(
-        thrum_play,
-        any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
-    ))]
-    pub(crate) pointing: super::pointing::Pointing,
+    #[cfg(thrum_display)]
+    pub(crate) pointing: super::pointing::Pointing<thrum_render::pick::Thing>,
     /// The tick of the last picture that was sent.
     #[cfg(all(
         thrum_play,

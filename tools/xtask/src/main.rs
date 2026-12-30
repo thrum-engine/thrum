@@ -537,7 +537,9 @@ fn dispatch() -> Result<u8, Box<dyn Error>> {
             python(&["scripts/repo_check.py"])?;
             // The website shows how far Thrum is from README.md and what comes next from the roadmap.
             python(&["scripts/test_site.py", "StoryTests"])?;
-            let change = selection::change(&root, selection::MAIN_BRANCH);
+            let event_base = env::var("THRUM_BOOK_BASE").ok();
+            let base = event_base.as_deref().unwrap_or(selection::MAIN_BRANCH);
+            let change = selection::change(&root, base);
             if let Some(why) = selection::steps::book_changed(&change) {
                 println!("SDK book: compiled against the SDK, because {why}");
                 python(&["scripts/test_sdk_guides.py", "--compile"])?;

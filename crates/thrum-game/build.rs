@@ -3,16 +3,23 @@
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(thrum_flat)");
     println!("cargo:rustc-check-cfg=cfg(thrum_play)");
+    println!("cargo:rustc-check-cfg=cfg(thrum_display)");
     println!("cargo:rustc-check-cfg=cfg(thrum_ui)");
     // The thin WebAssembly set shares the ordinary screen and UI without a 3D host.
     // The native `play` and `ui` features still include the complete indoor engine.
-    let flat = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
-        && !cfg!(feature = "spatial");
+    let web = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
+    let flat = web && !cfg!(feature = "spatial");
     if flat {
         println!("cargo:rustc-cfg=thrum_flat");
     }
     if cfg!(feature = "play") || flat && cfg!(feature = "canvas") {
         println!("cargo:rustc-cfg=thrum_play");
+        // Rules and screen controls work on headless targets too. Only the
+        // platforms with a presentation backend can consume a submitted frame.
+        let os = std::env::var("CARGO_CFG_TARGET_OS");
+        if web || matches!(os.as_deref(), Ok("macos" | "ios")) {
+            println!("cargo:rustc-cfg=thrum_display");
+        }
     }
     if cfg!(feature = "ui") || flat && cfg!(feature = "interface") {
         println!("cargo:rustc-cfg=thrum_ui");

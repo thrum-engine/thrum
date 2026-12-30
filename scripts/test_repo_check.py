@@ -11,6 +11,8 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
+import cargo_cases
+import cargo_profiles
 import ledger
 import repo_check
 import sim2d_profile
@@ -412,6 +414,27 @@ class RepositoryChecks(unittest.TestCase):
     def test_explicit_and_duplicate_heading_anchors(self):
         self.assertEqual(repo_check.anchors('# One\n# One\n<a id="manual"></a>\n'), {'one', 'one-1', 'manual'})
 
+    def test_compiler_boundaries_survive_workspace_policy_edits(self):
+        names = ("unsafe_code", "unreachable_pub", "private_interfaces", "private_bounds")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            cargo = root / "Cargo.toml"
+            def check(levels):
+                body = "".join(f"{key} = {value}\n" for key, value in levels.items())
+                cargo.write_text("[workspace.lints.rust]\n" + body)
+                return repo_check.check_workspace_lints(root)
+
+            self.assertEqual(len(check({})), len(names))
+            allowed = dict.fromkeys(names, '"deny"')
+            self.assertEqual(check(allowed), [])
+            for name in names:
+                for value in ('"forbid"', '{ level = "deny", priority = -1 }'):
+                    self.assertEqual(check(allowed | {name: value}), [])
+                for value in ('"warn"', '{ level = "allow" }'):
+                    errors = check(allowed | {name: value})
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn(name, errors[0])
+
     def test_dependency_policy_catches_renamed_target_build_edge(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -463,11 +486,13 @@ class RepositoryChecks(unittest.TestCase):
             (root / "patched").mkdir()
             for name in manifests:
                 (root / name).write_text("first")
-            meta = {"packages": [{"manifest_path": str(root / "Cargo.toml")}]}
+            meta = {"workspace_members": ["cli"], "packages": [
+                {"id": "cli", "name": "thrum-cli", "manifest_path": str(root / "Cargo.toml")}]}
 
             def check(expected, quick=True):
                 read = repo_check.dev_features.tree_reader(root, meta, manifests, quick=quick)
-                return repo_check.check_feature_trees(root, "stable", [("cli", "thrum-cli", None, expected)], read=read)
+                return repo_check.check_feature_trees(
+                    root, "stable", [("cli", "thrum-cli", None, expected)], metadata=meta, read=read)
 
             expected = {"thrum-cli"}
             cargo.return_value = subprocess.CompletedProcess([], 0, "thrum-cli v1.0.0", "")
@@ -489,8 +514,23 @@ class RepositoryChecks(unittest.TestCase):
             self.assertIn("broken", str(check(expected)))
             self.assertEqual(cargo.call_count, 7)
 
+    def test_profiles_include_workspace_members_regardless_of_package_name(self):
+        members = {"core": "thrum-core", "viewer": "town", "tool": "xtask", "external": "serde"}
+        meta = {"workspace_members": ["core", "viewer", "tool"], "packages": [
+            {"id": key, "name": value} for key, value in members.items()
+        ]}
+        tree = "\n".join(f"{p} v1.0.0" for p in members.values())
+        read = lambda *a, **k: subprocess.CompletedProcess([], 0, tree, "")
+        for features in ("", None):
+            with self.subTest(features=features):
+                profile = ("tiny", "thrum-core", features, {"thrum-core"})
+                self.assertEqual(repo_check.check_feature_trees(
+                    ".", "stable", [profile], metadata=meta, read=read), [
+                        "tiny: unexpected package town", "tiny: unexpected package xtask",
+                    ])
+
     def test_exact_engine_trees_catch_transitive_features_and_device_packages(self):
-        for profile in repo_check.FEATURE_TREES:
+        for profile in cargo_profiles.profiles(repo_check.ROOT):
             name, package, features, expected = profile
             full = set(expected)
             if "thrum-render" in full:
@@ -500,7 +540,8 @@ class RepositoryChecks(unittest.TestCase):
                 output = "\n".join(f"{p} v0.1.0" for p in packages)
                 with patch("repo_check.subprocess.run") as run:
                     run.return_value = subprocess.CompletedProcess([], 0, output, "")
-                    errors = repo_check.check_feature_trees(".", "stable", [profile])
+                    meta = {"workspace_members": [], "packages": []}
+                    errors = repo_check.check_feature_trees(".", "stable", [profile], metadata=meta)
                     flags = run.call_args.args[0]
                     self.assertIn(package, flags)
                     self.assertNotIn("--workspace", flags)
@@ -509,11 +550,11 @@ class RepositoryChecks(unittest.TestCase):
                         self.assertNotIn("--edges", flags)
                     else:
                         self.assertIn("--no-default-features", flags)
-                        if name in {"headless-tests", "multiplayer-tests"}:
+                        if name.endswith("-tests"):
                             self.assertNotIn("--edges", flags)
                         else:
                             self.assertIn("normal", flags)
-                        web = name in {"flat-shell", "flat"}
+                        web = name in {"flat-shell", "flat", "indoor", "weather", "water", "weather-water"}
                         self.assertIn("wasm32-unknown-unknown" if web else "all", flags)
                         if features:
                             self.assertIn(features, flags)
@@ -530,7 +571,7 @@ class RepositoryChecks(unittest.TestCase):
                     self.assertIn(f"device dependency {offender}", check(full | {offender}))
 
     def test_headless_tests_reject_a_device_pulled_only_by_a_dev_dependency(self):
-        profiles = {row[0]: row for row in repo_check.FEATURE_TREES}
+        profiles = {row[0]: row for row in cargo_profiles.profiles(repo_check.ROOT)}
         for name, features in (("headless", ""), ("multiplayer", "multiplayer")):
             runtime, tests = profiles[name], profiles[f"{name}-tests"]
             self.assertEqual(tests[1:3], ("thrum-game", features))
@@ -549,18 +590,19 @@ class RepositoryChecks(unittest.TestCase):
                 output = "\n".join(f"{p} v0.1.0" for p in tree)
                 return subprocess.CompletedProcess(command, 0, output, "")
 
-            errors = repo_check.check_feature_trees(".", "stable", [runtime, tests], read=resolve)
+            errors = repo_check.check_feature_trees(".", "stable", [runtime, tests], read=resolve, metadata={"workspace_members": [], "packages": []})
             self.assertEqual(errors, [f"{name}-tests: device dependency wgpu"])
 
     def test_independent_web_profiles_are_present_and_disjoint(self):
         profiles = {label: (set(features.split(",")), set(packages))
-                    for label, _, features, packages in repo_check.FEATURE_TREES if features}
+                    for label, _, features, packages in cargo_profiles.profiles(repo_check.ROOT) if features}
         flat, allowed = profiles["flat"]
         self.assertEqual(flat, {"multiplayer", "interface", "sound"})
         self.assertTrue({"thrum-ui", "thrum-render", "thrum-audio", "thrum-network"} <= allowed)
         self.assertTrue({"thrum-asset-gpu", "thrum-sim3d", "thrum-land", "thrum-animation", "thrum-water",
                          "thrum-clouds", "thrum-dynamics3d", "thrum-nav-overlay"}.isdisjoint(allowed))
         base, packages = profiles["indoor"]
+        self.assertEqual(base, {"multiplayer", "play", "ui", "sound", "pinned-metal"})
         self.assertTrue({"weather", "water", "outdoors"}.isdisjoint(base))
         self.assertTrue({"thrum-water", "thrum-clouds", "thrum-rain-model"}.isdisjoint(packages))
         for label, feature, only, absent in [
@@ -575,46 +617,101 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(profiles["weather-water"][group],
                              profiles["weather"][group] | profiles["water"][group])
 
-    def test_quick_selects_the_case_in_its_own_file_or_a_parent(self):
-        cases = repo_check.ISOLATED_TESTS
-        cli = tuple(row for row in cases if row[0] == "thrum-cli")
-        self.assertTrue({"cloth", "figures", "sound_catalog", "effect_files_cli"} <=
-                        {row[2].split("::")[0] for row in cli})
-        for row in cli:
-            module = row[2].split("::")[0]
-            path = f"crates/thrum-cli/tests/{module}.rs"
-            self.assertEqual(repo_check.isolated_for([path, path]), (row,))
-        self.assertEqual(repo_check.isolated_for(["crates/thrum-cli/tests/it.rs"]), cli)
-        def group(prefix):
-            return tuple(row for row in cases if row[2].startswith(prefix))
+    def test_the_shipping_contract_runs_against_the_cli_library(self):
+        row = cargo_cases.PAGE_FEATURE_TEST
+        for path in (*cargo_profiles.PAGE_INPUTS, "crates/thrum-cli/src/engine/tests.rs"):
+            self.assertEqual(cargo_cases.for_changes([path]), (row,), path)
+        with patch("cargo_cases.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, f"test {row.name} ... ok\n", "")
+            self.assertEqual(cargo_cases.run(".", [row]), [])
+            self.assertIn("--lib", run.call_args.args[0])
+            self.assertNotIn("--test", run.call_args.args[0])
 
-        self.assertEqual(repo_check.isolated_for(["crates/thrum-game/src/game/assets.rs"]),
+    def test_a_missing_or_duplicate_page_recipe_is_not_a_smaller_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = Path(directory) / cargo_profiles.PAGE_SPEC
+            spec.parent.mkdir(parents=True)
+            data = (repo_check.ROOT / cargo_profiles.PAGE_SPEC).read_text()
+            entries = data.splitlines(keepends=True)
+            for change in (data + entries[0], "".join(entries[1:]), data.replace("\t", " ", 1)):
+                spec.write_text(change)
+                with self.assertRaises(ValueError):
+                    cargo_profiles.profiles(directory)
+
+    def test_one_lake_and_late_join_use_distinct_features_in_the_integration_target(self):
+        for path in ("crates/thrum-game/tests/water3d.rs", "crates/thrum-game/tests/it.rs"):
+            cases = [row for row in cargo_cases.for_changes([path]) if row.name.startswith("water3d::")]
+            self.assertEqual([row.features for row in cases], ["default", "default,multiplayer"])
+            for row in cases:
+                with self.subTest(path=path, features=row.features), patch("cargo_cases.subprocess.run") as run:
+                    run.return_value = subprocess.CompletedProcess([], 0, f"test {row.name} ... ok\n", "")
+                    self.assertEqual(cargo_cases.run(".", [row]), [])
+                    args = run.call_args.args[0]
+                    self.assertIn("--no-default-features", args)
+                    self.assertEqual(args[args.index("--features") + 1], row.features)
+                    self.assertEqual(args[args.index("--test") + 1], "it")
+                    self.assertNotIn("--lib", args)
+
+    def test_the_sdk_fixture_is_compiled_with_and_without_multiplayer(self):
+        for file in ("test-fixtures/level_file.rs", "test-fixtures/main.rs", "tests/scenery3d.rs"):
+            cases = cargo_cases.for_changes(["crates/thrum-game/" + file])
+            self.assertEqual([(case.name, case.integration, case.features) for case in cases], [
+                (cargo_cases.LEVEL, "it", "default"), (cargo_cases.LEVEL, "it", "default,multiplayer"),
+            ], file)
+        selected = cargo_cases.for_changes(["crates/thrum-game/test-fixtures/other.rs"])
+        self.assertEqual([case.features for case in selected], ["default"])
+        self.assertEqual(cargo_cases.for_changes(["scripts/cargo_cases.py"]), cargo_cases.ISOLATED_TESTS)
+
+    def test_a_case_with_the_same_name_in_two_binaries_has_two_owners(self):
+        library = cargo_cases.Case("demo", "", "load::reads")
+        suite = cargo_cases.Case("demo", "", "load::reads", integration="it")
+        for path, expected in (("src/load.rs", library), ("tests/load.rs", suite)):
+            self.assertEqual(cargo_cases.for_changes(["crates/demo/" + path], [library, suite]), (expected,))
+        self.assertIn("--lib", library.command())
+        self.assertNotIn("--lib", suite.command())
+        args = suite.command()
+        self.assertEqual(args[args.index("--test") + 1], "it")
+
+    def test_quick_selects_the_case_in_its_own_file_or_a_parent(self):
+        cases = cargo_cases.ISOLATED_TESTS
+        cli = tuple(row for row in cases if row.package == "thrum-cli" and row.integration)
+        self.assertTrue({"cloth", "figures", "sound_catalog", "effect_files_cli"} <=
+                        {row.name.split("::")[0] for row in cli})
+        for row in cli:
+            module = row.name.split("::")[0]
+            path = f"crates/thrum-cli/tests/{module}.rs"
+            self.assertEqual(cargo_cases.for_changes([path, path]), (row,))
+        self.assertEqual(cargo_cases.for_changes(["crates/thrum-cli/tests/it.rs"]), cli)
+        def group(prefix):
+            return tuple(row for row in cases if row.name.startswith(prefix))
+
+        self.assertEqual(cargo_cases.for_changes(["crates/thrum-game/src/game/assets.rs"]),
                          group("game::assets::"))
         for tail in ["recording/sent.rs", "recording/sent/tests.rs", "recording/sent/mod.rs"]:
             path = "crates/thrum-game/src/game/" + tail
-            self.assertEqual(repo_check.isolated_for([path]), group("game::recording::sent::"))
+            self.assertEqual(cargo_cases.for_changes([path]), group("game::recording::sent::"))
         for tail in ["play/hosted.rs", "play/hosted/outdoors.rs"]:
             path = "crates/thrum-game/src/game/" + tail
-            self.assertEqual(repo_check.isolated_for([path]), group("game::play::hosted::outdoors::"))
-        self.assertEqual(repo_check.isolated_for(["tools/dev-features/Cargo.toml"]), cases)
-        self.assertEqual(repo_check.isolated_for(["crates/thrum-game/src/game/screen.rs"]), ())
+            self.assertEqual(cargo_cases.for_changes([path]), group("game::play::hosted::outdoors::"))
+        self.assertEqual(cargo_cases.for_changes(["tools/dev-features/Cargo.toml"]), cases)
+        self.assertEqual(cargo_cases.for_changes(["crates/thrum-game/src/game/screen.rs"]), ())
 
     def test_every_named_feature_case_has_a_source_that_triggers_it(self):
         root = Path(__file__).resolve().parents[1]
-        cases = repo_check.ISOLATED_TESTS
+        cases = cargo_cases.ISOLATED_TESTS
         found = set()
-        for package in {row[0] for row in cases}:
-            folder = root / "crates" / package / ("tests" if package == "thrum-cli" else "src")
+        for package, target in {(case.package, case.directory) for case in cases}:
+            folder = root / "crates" / package / target
             for source in folder.rglob("*.rs"):
                 path = source.relative_to(root).as_posix()
-                for row in repo_check.isolated_for([path]):
-                    if "fn " + row[2].split("::")[-1] + "(" in source.read_text():
+                for row in cargo_cases.for_changes([path]):
+                    if "fn " + row.name.split("::")[-1] + "(" in source.read_text():
                         found.add(row)
         self.assertEqual(found, set(cases))
 
     def test_only_stays_static_and_quick_propagates_an_isolated_failure(self):
         source = "crates/thrum-cli/tests/cloth.rs"
-        with patch("repo_check.only", return_value=[]), patch("repo_check.isolated_tests") as run:
+        with patch("repo_check.only", return_value=[]), patch("cargo_cases.run") as run:
             with patch.object(sys, "argv", ["repo_check.py", "--only", source]):
                 self.assertEqual(repo_check.main(), 0)
                 run.assert_not_called()
@@ -622,19 +719,19 @@ class RepositoryChecks(unittest.TestCase):
                 run.return_value = ["the required case was filtered out"]
                 with patch("sys.stderr"):
                     self.assertEqual(repo_check.main(), 1)
-                run.assert_called_once_with(repo_check.ROOT, repo_check.isolated_for([source]))
+                run.assert_called_once_with(repo_check.ROOT, cargo_cases.for_changes([source]))
 
     def test_isolated_feature_case_must_execute_exactly_once(self):
-        cases = [("a-package", "play", "tests::visible")]
+        cases = [cargo_cases.Case("a-package", "play", "tests::visible")]
         ok = "test tests::visible ... ok\n"
         for code, output, passes in [
             (0, ok, True), (0, ok * 2, False), (1, ok, False),
             (0, "running 0 tests\n", False), (0, "test tests::visible ... ignored\n", False),
             (0, "test other::tests::visible ... ok\n", False),
         ]:
-            with self.subTest(output=output), patch("repo_check.subprocess.run") as run:
+            with self.subTest(output=output), patch("cargo_cases.subprocess.run") as run:
                 run.return_value = subprocess.CompletedProcess([], code, output, "")
-                self.assertEqual(not repo_check.isolated_tests(".", cases), passes)
+                self.assertEqual(not cargo_cases.run(".", cases), passes)
                 args = run.call_args.args[0]
                 self.assertEqual(args[args.index("--package"):args.index("--")],
                                  ["--package", "a-package", "--lib", "--no-default-features",
@@ -829,7 +926,7 @@ class RepositoryChecks(unittest.TestCase):
             (root / entry).write_text("mod main;")
             known = ["Cargo.toml", entry]
             package = {"id": "p", "name": "p", "manifest_path": str(manifest),
-                       "targets": [{"src_path": str(root / entry), "kind": ["lib"]}]}
+                       "dependencies": [{"name": "core"}], "targets": [{"src_path": str(root / entry), "kind": ["lib"]}]}
             metadata = {"workspace_members": ["p"], "packages": [package]}
             with patch.object(repo_check, "workspace_metadata", return_value=(metadata, None)) as cargo:
                 def check(expected):
@@ -1159,6 +1256,75 @@ class RepositoryChecks(unittest.TestCase):
             policy["packages"]["v1-game"]["implicit_dependencies"]["generated-runtime"] = ""
             self.assertIn("invalid implicit dependency record: v1-game -> generated-runtime",
                           repo_check.check_unused_direct_dependencies(metadata, policy))
+
+    def test_dependency_use_is_a_package_path_even_after_a_rename_or_file_move(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target").mkdir()
+            folder = root / "crates/app"
+            source = folder / "src/lib.rs"
+            source.parent.mkdir(parents=True)
+            nested = folder / "aux/src/lib.rs"
+            nested.parent.mkdir(parents=True)
+            for item in (source, nested):
+                (item.parents[1] / "Cargo.toml").write_text("[package]\n")
+            nested.write_text("pub use kit::Start;\n")
+            package = {
+                "id": "app", "name": "app", "manifest_path": str(folder / "Cargo.toml"),
+                "dependencies": [{"name": "tools", "rename": "kit"}],
+                "targets": [{"src_path": str(source)}],
+            }
+            metadata = {"workspace_members": ["app"], "packages": [package]}
+            policy = {"packages": {"app": {}}}
+
+            def check(only=None):
+                return repo_check.check_unused_direct_dependencies(metadata, policy, root=root, only=only)
+
+            missing = ["unused direct dependency: app -> kit"]
+            for text in ("use kit as engine;", "pub use kit;", "extern crate kit as engine;",
+                         "pub use {kit as engine};", "pub use ::kit::Start;"):
+                source.write_text(text)
+                self.assertEqual(check(), [], text)
+            for text in ("// kit::Start", 'const WHY: &str = r#"kit::Start"#;',
+                         "/* nested /* old */ kit::Start */", "use crate::{kit::Start};",
+                         "use parent::kit::Start;"):
+                source.write_text(text)
+                self.assertEqual(check(), missing, text)
+            source.write_text("use kit::Start;")
+            self.assertEqual(check(), [])
+            source.unlink()
+            self.assertEqual(check(["crates/app/src/lib.rs"]), missing)
+            self.assertEqual(check(["crates/elsewhere/src/lib.rs"]), [])
+            policy["packages"]["app"]["implicit_dependencies"] = {"kit": "emitted by a derive"}
+            self.assertEqual(check(), [])
+            del policy["packages"]["app"]
+            self.assertIn("register the package", check()[0])
+
+    def test_dependency_hints_only_choose_which_current_file_to_read_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target").mkdir()
+            one = root / "src/one.rs"
+            one.parent.mkdir()
+            two = root / "src/two.rs"
+            metadata = {"workspace_members": ["app"], "packages": [{
+                "id": "app", "name": "app", "manifest_path": str(root / "Cargo.toml"),
+                "dependencies": [{"name": "engine"}],
+            }]}
+
+            def check():
+                return repo_check.check_unused_direct_dependencies(metadata, {"packages": {"app": {}}}, root=root)
+
+            one.write_text("  engine::play();\n")
+            self.assertEqual(check(), [])
+            stamp = one.stat()
+            one.write_text("//engine::play();\n")
+            os.utime(one, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(check(), ["unused direct dependency: app -> engine"])
+            two.write_text("use engine::play;\n")
+            self.assertEqual(check(), [])
+            (root / "target/cargo-sources.json").write_text("truncated")
+            self.assertEqual(check(), [])
 
     def test_external_dependency_requires_exact_version_and_review_record(self):
         with tempfile.TemporaryDirectory() as directory:

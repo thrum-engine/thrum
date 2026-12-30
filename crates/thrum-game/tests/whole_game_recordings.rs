@@ -296,7 +296,7 @@ fn game_replay(run: &Recording, name: &str) -> Result<TestGame> {
     replay_file(run, &format!("{name}.run"))
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 mod traces {
     use super::*;
     use serde_json::Value;

@@ -4,7 +4,7 @@
 #![recursion_limit = "256"]
 // What only 3D scenes reach is left out of a 2D game's export, and is no fault here.
 #![cfg_attr(
-    any(thrum_flat, not(thrum_play)),
+    any(thrum_flat, not(thrum_display)),
     expect(
         dead_code,
         reason = "headless and 2D sets omit the presentation code that consumes the remaining SDK declarations"

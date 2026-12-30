@@ -29,11 +29,11 @@ impl TestGame {
 
     /// Tell the person at the screen something.
     pub(super) fn tell_person(&mut self, text: String) -> Value {
-        #[cfg(thrum_play)]
+        #[cfg(thrum_display)]
         if let Some(link) = self.tools.link_mut() {
             link.pointing.say(text);
         }
-        #[cfg(not(thrum_play))]
+        #[cfg(not(thrum_display))]
         drop(text);
         json!({"said": self.session.services().hosted})
     }

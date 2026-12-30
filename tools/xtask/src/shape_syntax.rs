@@ -220,7 +220,7 @@ struct Module {
     paths: BTreeMap<String, usize>,
     types: BTreeMap<String, usize>,
     readers: BTreeMap<String, BTreeMap<String, usize>>,
-    aliases: Vec<(String, Vec<String>)>,
+    aliases: Vec<(String, Vec<String>, Vec<String>)>,
     choices: Vec<(String, bool)>,
     statics: Vec<(usize, String, bool, Vec<String>)>,
     fields: Vec<(String, Vec<String>)>,
@@ -236,8 +236,8 @@ struct Module {
 impl Module {
     fn stored<'a>(&mut self, id: &Ident, fields: impl Iterator<Item = &'a syn::Field>) {
         let types: Vec<_> = fields
-            .filter(|f| production(&f.attrs) && !matches!(f.ty, syn::Type::BareFn(_)))
-            .flat_map(|f| type_names(&f.ty))
+            .filter(|f| production(&f.attrs))
+            .flat_map(|f| stored_names(&f.ty))
             .collect();
         if !types.is_empty() {
             self.fields.push((name(id), types));
@@ -545,9 +545,33 @@ impl Scanner<'_> {
 }
 
 #[derive(Default)]
-struct TypeNames(Vec<String>);
+struct TypeNames {
+    names: Vec<String>,
+    stored: bool,
+}
 
 impl<'a> Visit<'a> for TypeNames {
+    // A callback requires the caller to supply its arguments. It can only hand
+    // the reader what it returns. Keep all input types for direct signature checks.
+    fn visit_parenthesized_generic_arguments(
+        &mut self,
+        args: &'a syn::ParenthesizedGenericArguments,
+    ) {
+        if self.stored {
+            self.visit_return_type(&args.output);
+        } else {
+            visit::visit_parenthesized_generic_arguments(self, args);
+        }
+    }
+
+    fn visit_type_bare_fn(&mut self, ty: &'a syn::TypeBareFn) {
+        if self.stored {
+            self.visit_return_type(&ty.output);
+        } else {
+            visit::visit_type_bare_fn(self, ty);
+        }
+    }
+
     fn visit_type_path(&mut self, ty: &'a syn::TypePath) {
         // A unit lock serializes access without holding registry data. Preserve this
         // distinction through a rename of the lock itself.
@@ -559,7 +583,7 @@ impl<'a> Visit<'a> for TypeNames {
         {
             text.push_str("<()>");
         }
-        self.0.push(text);
+        self.names.push(text);
         visit::visit_type_path(self, ty);
     }
 }
@@ -567,7 +591,16 @@ impl<'a> Visit<'a> for TypeNames {
 fn type_names(ty: &syn::Type) -> Vec<String> {
     let mut names = TypeNames::default();
     names.visit_type(ty);
-    names.0
+    names.names
+}
+
+fn stored_names(ty: &syn::Type) -> Vec<String> {
+    let mut names = TypeNames {
+        stored: true,
+        ..Default::default()
+    };
+    names.visit_type(ty);
+    names.names
 }
 
 fn schema(attrs: &[Attribute], vis: &Visibility) -> Option<String> {
@@ -777,9 +810,11 @@ impl<'a> Visit<'a> for Scanner<'a> {
     }
 
     fn visit_item_type(&mut self, item: &'a syn::ItemType) {
-        self.current
-            .aliases
-            .push((name(&item.ident), type_names(&item.ty)));
+        self.current.aliases.push((
+            name(&item.ident),
+            type_names(&item.ty),
+            stored_names(&item.ty),
+        ));
         visit::visit_item_type(self, item);
     }
 

@@ -232,7 +232,7 @@ impl ModelInstances {
         let all = (0..models.len()).collect();
         Self {
             models: models.into(),
-            shared: Arc::new(Shared {
+            shared: crate::share_device(Shared {
                 list: Mutex::default(),
                 stats: Mutex::default(),
                 kept: Mutex::new(all),

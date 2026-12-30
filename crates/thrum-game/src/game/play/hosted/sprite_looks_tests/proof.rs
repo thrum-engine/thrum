@@ -17,7 +17,6 @@
 //!   larger green sprite drawn under it and a smaller blue one drawn over it.
 //! - y = -3: two entities that move 8 units a tick. One is dressed with a turn, a mirror and an
 //!   alpha in every picture; a green dot is drawn at the other's shown pose in every picture.
-#![allow(dead_code, reason = "each build reads the parts it proves")]
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 

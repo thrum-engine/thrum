@@ -60,9 +60,9 @@ impl Engine {
         self.set_by("1.0.0", target, stage)
     }
 
-    fn set_by(&self, compiler: &str, target: &str, stage: Stage) -> Set {
+    fn fit(&self, compiler: &str, target: &str, stage: Stage) -> Fit {
         let cargo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bin/cargo");
-        let fit = Fit {
+        Fit {
             target: target.to_owned(),
             stage,
             abort: false,
@@ -73,11 +73,34 @@ impl Engine {
             home: self.0.0.join("home"),
             shows: false,
             here: false,
-        };
+        }
+    }
+
+    fn set_by(&self, compiler: &str, target: &str, stage: Stage) -> Set {
+        let fit = self.fit(compiler, target, stage);
         let checkout =
             Checkout::around(&self.0.0.join("thrum/crates/thrum-engine"), &fit.home).unwrap();
         checkout.set(&fit).unwrap()
     }
+}
+
+#[test]
+fn web_sets_match_the_checked_shipping_features() {
+    let engine = Engine::new("web-feature-contract");
+    let mut recipes = include_str!("../../tests/fixtures/page-features.tsv").lines();
+    for (name, stage) in [
+        ("flat", Stage::ShippingFlat),
+        ("indoor", Stage::ShippingIndoor),
+        ("weather", Stage::ShippingWeather),
+        ("water", Stage::ShippingWater),
+        ("weather-water", Stage::Shipping),
+    ] {
+        let (label, features) = recipes.next().unwrap().split_once('\t').unwrap();
+        assert_eq!(name, label);
+        let fit = engine.fit("1.0.0", super::PAGE, stage);
+        assert_eq!(fit.features(), features, "{name}");
+    }
+    assert_eq!(recipes.next(), None);
 }
 
 fn made(set: &Set) -> SystemTime {

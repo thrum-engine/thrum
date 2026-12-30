@@ -256,7 +256,7 @@ impl CookedRows {
         &self,
         slots: Vec<thrum_render::synthetic::SyntheticMeshChoice>,
     ) -> Arc<thrum_render::synthetic::SyntheticMeshes> {
-        Arc::new(thrum_render::synthetic::SyntheticMeshes {
+        crate::share_device(thrum_render::synthetic::SyntheticMeshes {
             meshes: self
                 .initial
                 .iter()

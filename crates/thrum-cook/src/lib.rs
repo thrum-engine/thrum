@@ -11,7 +11,7 @@
 
 #![cfg_attr(
     test,
-    allow(
+    expect(
         clippy::disallowed_methods,
         reason = "a failed test names its own line"
     )

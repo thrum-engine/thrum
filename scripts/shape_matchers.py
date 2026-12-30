@@ -355,7 +355,54 @@ def architecture_sites(root, paths, only, test_only=None, sources=None):
 
 BRACES = re.compile(r"[{}]")
 CONTAINS_FN = re.compile(r'\.\s*contains\s*\(\s*(?:r#*)?"\s*fn\s+')
-SUPPRESSION = re.compile(r"#\s*!?\s*\[\s*(?:cfg_attr\s*\([^]]*?,\s*)?(?P<kind>allow|expect)\s*\(")
+# Crate source and build scripts, including inline tests. SDK templates
+# and standalone harnesses have their own lint policies.
+LINT_SOURCE = re.compile(r"crates/[^/]+/(?:src/|build\.rs$)")
+ATTRIBUTE = re.compile(r"#\s*!?\s*\[\s*(?=(?:r#)?(?:cfg_attr|allow|expect)\b)")
+LINT_KIND = re.compile(r"\s*(?:r#)?(cfg_attr|allow|expect)\s*\(")
+REASON = re.compile(r'\s*(?:r#)?reason\s*=\s*(?:r#*)?"(.*)"#*\s*', re.S)
+PUNCTUATION = re.compile(r"[][(){},]")
+
+
+def attribute_parts(code, start):
+    """Argument spans after '('. Comments and strings have been blanked in code."""
+    depth = 0
+    for hit in PUNCTUATION.finditer(code, start):
+        char = hit[0]
+        if char in "([{":
+            depth += 1
+        elif depth and char in ")]}":
+            depth -= 1
+        elif not depth:
+            yield start, hit.start()
+            if char != ",":
+                return
+            start = hit.end()
+
+
+def lint_controls(code, comments, start):
+    """Every control in a cfg_attr is separate. A reason belongs to one expect."""
+    site = LINT_KIND.match(code, start)
+    if not site:
+        return
+    parts = attribute_parts(code, site.end())
+    if site[1] == "cfg_attr":
+        next(parts, None)  # predicate
+        for first, _ in parts:
+            yield from lint_controls(code, comments, first)
+        return
+    if site[1] == "expect":
+        for first, stop in parts:
+            reason = REASON.fullmatch(comments, first, stop)
+            if reason and reason[1].strip():
+                return
+    yield "lint-suppression", site.start(1)
+
+
+def lint_sites(code, comments):
+    if "allow" in code or "expect" in code:
+        for site in ATTRIBUTE.finditer(code):
+            yield from lint_controls(code, comments, site.end())
 
 
 def end_brace(code, start):
@@ -440,7 +487,7 @@ def below_test_module(root, relative):
 def owner_rules(relative, code, comments, test_only):
     if not rust_imports.RUNTIME.match(relative):
         return
-    if "Shader" not in code and "contains" not in code and "allow" not in code and "expect" not in code:
+    if "Shader" not in code and "contains" not in code:
         return
     skip, _, code = production(code)
     if skip:
@@ -464,10 +511,6 @@ def owner_rules(relative, code, comments, test_only):
                     continue
                 seen.add(at)
                 yield "shader-sniff", at
-    for hit in SUPPRESSION.finditer(code):
-        stop = code.find("]", hit.end())
-        if hit["kind"] == "allow" or not re.search(r'\breason\s*=\s*"[^"\s]', comments[hit.end():stop]):
-            yield "lint-suppression", hit.start()
 
 
 def has_tests(files):
@@ -585,6 +628,8 @@ def local_sites(relative, text, is_test):
     code = mask(text, strings=True)
     yield from history_names(comments)
     yield from owner_rules(relative, code, comments, is_test)
+    if LINT_SOURCE.match(relative):
+        yield from lint_sites(code, comments)
     for offset in shader_redeclarations(relative, comments, code, is_test):
         yield "shader-record", offset
     # Reading every signature is slow, and few files name the type at all.

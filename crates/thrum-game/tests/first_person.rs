@@ -2,7 +2,7 @@
 //! shot. All of it is this screen's, and the world never knows.
 use std::cell::Cell;
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 use thrum::RulesModule;
 use thrum::{TestGame, prelude::*};
 
@@ -20,7 +20,7 @@ pub(crate) struct Gun {
     owner: Player,
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 pub(crate) mod rules {
     use super::*;
 
@@ -320,7 +320,7 @@ fn going_back_in_time_leaves_no_kick() -> Result {
     Ok(())
 }
 
-#[cfg(all(feature = "dev", feature = "ui"))]
+#[cfg(all(feature = "dev", feature = "ui", thrum_display))]
 #[test]
 fn a_trace_says_what_is_held_and_the_box_it_has_on_the_screen() -> Result {
     let desk = || {

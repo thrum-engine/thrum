@@ -44,6 +44,30 @@ class Fixture(unittest.TestCase):
         self.write(shapes.BASELINE, json.dumps({"schema": 1, "rules": empty}))
         return [error for error in shapes.check_files(self.root, [path]) if f": {rule}: " in error]
 
+    def test_lint_controls_each_own_their_reason(self):
+        for root in ("thrum-game", "thrum-network"):
+            path = f"crates/{root}/src/lib.rs"
+            self.write(f"crates/{root}/Cargo.toml", f'[package]\nname = "{root}"\nversion = "1.0.0"\n')
+            for expected, attribute in [
+                (0, '#[expect(dead_code, reason = r#"only on [this] platform"#)]'),
+                (0, '#[cfg_attr(all(), expect(a, reason="x, )"), expect(b, reason="other"))]'),
+                (0, '#[doc = "allow(a)"] // #[allow(b)]'),
+                (0, '#[cfg_attr(test, some_macro(ready, allow(hidden)))]'),
+                (1, '#[r#allow(dead_code)]'),
+                (1, '#![r#expect(dead_code)]'),
+                (1, '#[expect(dead_code, reason="  ")]'),
+                (1, '#[cfg_attr(all(), expect(a), expect(b, reason="other"))]'),
+                (1, '#[cfg_attr(all(), expect(a, reason="only here"), allow(b))]'),
+                (1, '#[cfg_attr(all(), cfg_attr(test, expect(a, reason="only here")), expect(b))]'),
+                (2, '#[cfg_attr(all(), allow(a), allow(b))]'),
+            ]:
+                with self.subTest(root=root, attribute=attribute):
+                    self.write(path, attribute + "\nfn observe() {}\n")
+                    # The quick path reports a given line once. The inventory counts each attribute.
+                    self.assertEqual(bool(self.found("lint-suppression", path)), bool(expected))
+                    counts, _ = shapes.inventory(self.root, known=[path, f"crates/{root}/Cargo.toml"])
+                    self.assertEqual(counts["rules"]["lint-suppression"]["files"].get(path, 0), expected)
+
     def test_device_rows_name_tests_that_exist_in_builds_that_exist(self):
         self.write("crates/engine/tests/it.rs", """#[test]
 fn publication() { open_device(); }
@@ -823,6 +847,32 @@ test_role="fixtures"
         self.runtime_case("game", {"lib.rs": "mod presentation { impl crate::TestGame {} }"}, {"live-authority"})
         self.runtime_case("game", {"playtest.rs": "fn bot(_: impl FnMut(&mut TestGame)) {} "
                            "fn turn(_: impl FnMut(BotTurn<'_>)) {}"}, set())
+
+    def test_readers_can_receive_rules_but_cannot_recover_the_live_game(self):
+        for module in ("presentation", "playtest/turn"):
+            for stored, expected in [
+                    ("pub struct Part(pub TestGame); pub struct Loan(pub Part);", True),
+                    ("pub enum Loan { InUse(Box<Loan>), Live(TestGame) }", True),
+                    ("pub struct Loan(pub fn() -> TestGame);", True),
+                    ("type Get = dyn Fn() -> TestGame; pub struct Loan(pub Box<Get>);", True),
+                    ("type Rule = dyn Fn(&mut TestGame); pub struct Loan(pub Box<Rule>);", False),
+                    ("pub struct Loan(pub fn(&mut TestGame));", False),
+                    ("pub struct Candidate(pub u32); pub struct Loan(pub Candidate);", False),
+                    ("pub struct Loan { pub page: u32, #[cfg(test)] pub trial: TestGame }", False)]:
+                files = {"game.rs": "pub struct TestGame; " + stored,
+                         module + ".rs": "fn read(_: crate::game::Loan) {}"}
+                self.runtime_case("game", files, {"live-authority"} if expected else set(), "game.rs")
+
+    def test_reader_rechecks_a_provider_edit_even_when_the_signature_does_not_change(self):
+        base = "crates/thrum-game/src/"
+        (self.root / "target").mkdir()
+        reader = base + "presentation.rs"
+        provider = base + "game.rs"
+        self.write(reader, "fn read(_: crate::game::Loan) {}")
+        for field in ("Page", "TestGame", "Page"):
+            self.write(provider, f"pub struct TestGame; pub struct Page; pub struct Loan(pub {field});")
+            sites = shapes.inventory(self.root, [provider])[1]["live-authority"]
+            self.assertEqual({p for p, _ in sites}, {reader} if field == "TestGame" else set())
 
     def test_registry_aliases_and_immutable_or_lock_only_statics(self):
         for decl in ("static S: Mutex<Vec<u8>> = Mutex::new(Vec::new());",

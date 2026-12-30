@@ -1213,6 +1213,22 @@ mod tests {
                 "untracked.rs"
             ]
         );
+        // The workflow checks out the new tip. The old tip still covers
+        // earlier commits in the same push, even if its last edit was prose.
+        std::fs::create_dir(dir.join("book")).unwrap();
+        std::fs::write(dir.join("book/camera.md"), "camera").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "-m", "change the examples"]);
+        std::fs::write(dir.join("README.md"), "read").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "--quiet", "-m", "change the readme"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert_eq!(steps::book_changed(&change(&dir, MAIN_BRANCH)), None);
+        let why = steps::book_changed(&change(&dir, &base)).expect("earlier push input");
+        assert!(why.starts_with("book/camera.md"), "{why}");
+        assert_eq!(steps::book_changed(&change(&dir, "HEAD^")), None);
+        let first_push = "0".repeat(40);
+        assert!(steps::book_changed(&change(&dir, &first_push)).is_some());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!Path::new(&dir).exists());
     }

@@ -56,6 +56,7 @@ pub(super) struct SceneAssembly {
 
 /// A replacement has already checked the scene budget against the live
 /// renderer before deciding that it needs a fresh set of resources.
+#[cfg_attr(not(all(feature = "dev", target_os = "macos")), derive(Clone, Copy))]
 pub(super) enum Start {
     Launch,
     #[cfg(all(feature = "dev", target_os = "macos"))]

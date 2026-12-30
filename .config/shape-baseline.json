@@ -129,13 +129,6 @@
     "lint-suppression": {
       "version": 1,
       "files": {
-        "crates/thrum-app/src/web_profile_choice.rs": 1,
-        "crates/thrum-asset-gpu/src/lib.rs": 2,
-        "crates/thrum-game/src/game/play/hosted/draw_shapes_tests/proof.rs": 1,
-        "crates/thrum-game/src/game/play/hosted/lights_tests/proof.rs": 1,
-        "crates/thrum-game/src/game/play/hosted/particle_effects_tests/proof.rs": 1,
-        "crates/thrum-game/src/game/play/hosted/sprite_looks_tests/proof.rs": 1,
-        "crates/thrum-water/src/interaction/regions/schedule/window_labels.rs": 1
       }
     },
     "live-authority": {

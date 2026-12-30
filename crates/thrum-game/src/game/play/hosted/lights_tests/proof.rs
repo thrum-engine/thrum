@@ -11,7 +11,6 @@
 //!   draws a light with no entity two half ticks later.
 //! - `Plain` declares no lighting and its mover carries the same `Light2d`.
 //! - `Bare` declares no lighting and its mover carries no light.
-#![allow(dead_code, reason = "each build reads the parts it proves")]
 
 use thrum::prelude::*;
 

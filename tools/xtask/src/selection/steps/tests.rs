@@ -74,6 +74,9 @@ fn quick_runs_the_guard_fixtures_when_a_guard_or_its_dependencies_change() {
         ("rust_imports.py", "test_shape_rules.py"),
         ("shape_matchers.py", "test_shape_rules.py"),
         ("repo_check.py", "test_repo_check.py"),
+        ("cargo_profiles.py", "test_repo_check.py"),
+        ("cargo_cases.py", "test_repo_check.py"),
+        ("cargo_sources.py", "test_repo_check.py"),
         ("test_repo_check.py", "test_repo_check.py"),
     ];
     let changes = inputs.map(|(script, _)| format!("scripts/{script}"));
@@ -368,6 +371,8 @@ fn check_docs_compiles_the_book_only_for_a_change_to_what_its_examples_read() {
         "crates/thrum-derive/src/lib.rs",
         "crates/thrum-cli/templates/platformer/src/rules.rs",
         "scripts/test_sdk_guides.py",
+        "scripts/sdk_surface.py",
+        "crates/thrum-cli/support/rules-rustdoc.rs",
     ] {
         let why = book_changed(&differs(path)).expect(path);
         assert!(why.starts_with(path), "{why}");

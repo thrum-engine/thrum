@@ -2,10 +2,7 @@
 use super::{Playback, TickInputs};
 use crate::{
     Error,
-    game::{
-        assets::Assets,
-        observation::{Observation, ScreenEvent as Raw},
-    },
+    game::observation::{Observation, ScreenEvent as Raw},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -65,7 +62,7 @@ pub(in crate::game) struct Stopped {
 
 pub(in crate::game) enum Session {
     #[cfg(any(test, not(target_os = "ios")))]
-    Waiting(Box<(Option<Playback>, Assets)>),
+    Waiting(Box<(Option<Playback>, crate::game::assets::Assets)>),
     Before(Box<Ready>),
     /// The replay stands still after a tick. `None` when it could not get there.
     Frozen(Option<Box<Stopped>>),

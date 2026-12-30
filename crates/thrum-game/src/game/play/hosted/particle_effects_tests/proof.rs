@@ -1,5 +1,4 @@
 //! Shared scenes for the WP17.2 (Metal) and WP17.3 (Chrome WebGPU) particle proof game.
-#![allow(dead_code, reason = "each build reads the parts it proves")]
 
 use thrum::{NewGame, RulesModule, prelude::*};
 

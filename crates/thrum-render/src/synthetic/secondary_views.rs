@@ -7,11 +7,13 @@ use super::{
     secondary::{self, SecondaryPrepared, SecondarySet, Stage},
     shadow,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::features::views::SecondaryView;
 use crate::{
     error::RenderError,
     features::{
         entry::FeatureShadows,
-        views::{SecondaryView, SecondaryViewError, SecondaryViewRequest, SecondaryViewSlot},
+        views::{SecondaryViewError, SecondaryViewRequest, SecondaryViewSlot},
     },
     graph::CompiledPass,
 };

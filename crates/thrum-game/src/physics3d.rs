@@ -39,10 +39,10 @@ use thrum_dynamics3d::{
     Joined, LevelInput, Material, Settings, StepError, Turn, Vector3,
 };
 
-#[cfg(thrum_play)]
+#[cfg(thrum_display)]
 pub(crate) use self::cars::Rolling;
 pub use self::cars::{Axle, Car, Wheel};
-#[cfg(all(feature = "dev", thrum_play))]
+#[cfg(all(feature = "dev", thrum_display))]
 pub(crate) use self::joints::name as joint_name;
 pub use self::joints::{Ball3d, Broke3d, Hinge3d, Slide3d, Tether3d, Weld3d, drive::Joints};
 pub use self::ragdoll::{Limbs, Ragdoll};

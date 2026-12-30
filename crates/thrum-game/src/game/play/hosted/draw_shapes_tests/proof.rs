@@ -1,7 +1,6 @@
 //! RENDER-2D WP16's proof game, written against `thrum`'s public API alone. Both the Metal
 //! device test (`crates/thrum-game/src/game/play/hosted/draw_shapes_tests.rs`) and the Chrome
 //! WebGPU record build this same file.
-#![allow(dead_code, reason = "each build reads the parts it proves")]
 
 use thrum::prelude::*;
 

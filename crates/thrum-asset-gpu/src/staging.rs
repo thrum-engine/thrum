@@ -265,7 +265,7 @@ impl StagingRing {
             .max(COPY_UNIT)
             .next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT))
             .min(device.limits().max_buffer_size);
-        Self(Arc::new(Ring {
+        Self(crate::share_device(Ring {
             #[cfg(feature = "fault-probe")]
             fault,
             device: device.clone(),
@@ -762,7 +762,7 @@ impl StagingPlan {
         }
         let total = copies.iter().map(|copy| copy.size).sum();
         let chunks = chunk_ends.len();
-        let stream = Arc::new(Stream {
+        let stream = crate::share_device(Stream {
             ray_meshes,
             #[cfg(all(feature = "draw-probe", target_os = "macos"))]
             ray_probe: self.ray_probe,

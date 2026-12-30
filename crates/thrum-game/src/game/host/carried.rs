@@ -9,7 +9,7 @@ use crate::{
         },
         reload::ReloadHandoff,
     },
-    input::frame::carry::{Carry, Part},
+    input::frame::carry::Carry,
 };
 use serde_json::{Value, json};
 impl Game {
@@ -142,7 +142,7 @@ impl TestGame {
         let layout = self.definition.program().input.frame_layout();
         let carry = Carry::between(&layout, &layout)
             .ok_or_else(|| Error::invalid("recording", "its actions do not fit an input frame"))?;
-        let root = Some(Part::of(
+        let root = Some(crate::input::frame::carry::Part::of(
             &self.session.world().state().players.input,
             &self.session.world().state().players.roster,
         ));

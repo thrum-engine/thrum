@@ -2,8 +2,10 @@
 //! render histories or a depth attachment. Both kinds can be displayed,
 //! captured or retired by the same frame owner.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::capabilities::RayStructureSelection;
 use crate::{
-    capabilities::{DeviceContext, RayStructureSelection},
+    capabilities::DeviceContext,
     error::frame::FrameError,
     resources::{
         presentation::{PresentationBinding, SurfacePresenter},

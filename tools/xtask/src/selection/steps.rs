@@ -168,6 +168,7 @@ const BOOK_INPUTS: &[&str] = &[
     "tests/fixtures/sdk-guides/",
     "scripts/test_sdk_guides.py",
     "scripts/sdk_book.py",
+    "crates/thrum-cli/support/rules-rustdoc.rs",
     "scripts/sdk_surface.py",
 ];
 

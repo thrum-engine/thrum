@@ -6,7 +6,6 @@
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};
-use thrum_render::pick::{PickAsk, Thing};
 
 /// Pictures from one look under a still pointer to the next, since what is under it may move.
 const LOOK_AGAIN: u32 = 6;
@@ -33,9 +32,16 @@ pub(crate) enum Asker {
     Person { pressed: bool },
 }
 
+/// Only the picture host knows which interface rows to look through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pixel {
+    pub(crate) id: u64,
+    pub(crate) pixel: [u32; 2],
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Question {
-    pub(crate) ask: PickAsk,
+    pub(crate) ask: Pixel,
     pub(crate) by: Asker,
 }
 
@@ -48,9 +54,9 @@ pub(crate) struct Question {
     ),
     expect(dead_code, reason = "the UI alone paints the label beside the pointer")
 )]
-pub(crate) struct Mark {
+pub(crate) struct Mark<T> {
     /// Everything it is drawn as. Its frame goes round them all.
-    pub(crate) things: Vec<Thing>,
+    pub(crate) things: Vec<T>,
     /// The entity it follows, however it is drawn.
     pub(crate) entity: Option<crate::Entity>,
     pub(crate) label: String,
@@ -76,8 +82,8 @@ pub(crate) enum By {
     Notice,
 }
 
-#[derive(Default)]
-pub(crate) struct Pointing {
+/// The host supplies the identity of a marked thing. The queue only compares identities.
+pub(crate) struct Pointing<T> {
     /// The subscription for which the person's pointer picks things and does not play.
     on: Option<u64>,
     /// When the words of a tool came up.
@@ -97,10 +103,30 @@ pub(crate) struct Pointing {
     /// What the person points at, and what the person chose.
     over: Option<Value>,
     chosen: Option<Value>,
-    pub(crate) marks: Vec<Mark>,
+    pub(crate) marks: Vec<Mark<T>>,
 }
 
-impl Pointing {
+impl<T> Default for Pointing<T> {
+    fn default() -> Self {
+        Self {
+            on: None,
+            said: None,
+            pointer: None,
+            pressed: false,
+            waited: 0,
+            waiting: VecDeque::new(),
+            held: 0,
+            asked: None,
+            out: 0,
+            last: 0,
+            over: None,
+            chosen: None,
+            marks: Vec::new(),
+        }
+    }
+}
+
+impl<T: PartialEq> Pointing<T> {
     pub(crate) const fn on(&self) -> Option<u64> {
         self.on
     }
@@ -142,10 +168,9 @@ impl Pointing {
     fn question(&mut self, pixel: [u32; 2], by: Asker) -> Question {
         self.last += 1;
         Question {
-            ask: PickAsk {
+            ask: Pixel {
                 id: self.last,
                 pixel,
-                interface: None,
             },
             by,
         }
@@ -155,7 +180,7 @@ impl Pointing {
     ///
     /// A tool's waits for a picture that is `whole`, as a picture that it takes does: it cannot see
     /// that a model is still on its way. The person can.
-    pub(crate) fn next(&mut self, whole: bool) -> Option<PickAsk> {
+    pub(crate) fn next(&mut self, whole: bool) -> Option<Pixel> {
         self.waited = self.waited.saturating_add(1);
         self.out = self.out.saturating_add(1);
         if self.asked.is_some() && self.out < LOST {
@@ -191,14 +216,14 @@ impl Pointing {
     }
 
     /// Keep what the person's pointer found.
-    pub(crate) fn found(&mut self, pressed: bool, answer: Value, mark: Option<Mark>) {
+    pub(crate) fn found(&mut self, pressed: bool, answer: Value, mark: Option<Mark<T>>) {
         if self.on.is_none() {
             return;
         }
         let by = if pressed { By::Person } else { By::Hover };
         self.marks.retain(|old| old.by != by);
         // One frame is enough round what is chosen.
-        let known = |old: &Mark| {
+        let known = |old: &Mark<T>| {
             mark.as_ref()
                 .is_some_and(|new| old.by == By::Person && old.things == new.things)
         };
@@ -239,7 +264,7 @@ impl Pointing {
     }
 
     /// Have an agent's thing marked, or nothing.
-    pub(crate) fn show(&mut self, mark: Option<Mark>) {
+    pub(crate) fn show(&mut self, mark: Option<Mark<T>>) {
         self.marks.retain(|old| old.by != By::Agent);
         self.marks.extend(mark);
     }
@@ -263,9 +288,9 @@ impl Pointing {
 mod tests {
     use super::*;
 
-    fn found(name: &str) -> (Value, Option<Mark>) {
+    fn found(name: &str) -> (Value, Option<Mark<String>>) {
         let mark = Mark {
-            things: vec![Thing::System(name.into())],
+            things: vec![name.to_owned()],
             entity: None,
             label: name.to_owned(),
             by: By::Hover,
@@ -278,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_pointer_asks_only_while_it_picks_and_one_question_is_out_at_a_time() {
-        let mut pointing = Pointing::default();
+        let mut pointing = Pointing::<String>::default();
         assert!(pointing.next(true).is_none());
         pointing.turn(Some(1));
         pointing.moved([4, 5]);
@@ -310,7 +335,7 @@ mod tests {
 
     #[test]
     fn what_the_person_chose_stays_known_after_the_pointer_plays_again() {
-        let mut pointing = Pointing::default();
+        let mut pointing = Pointing::<String>::default();
         pointing.turn(Some(1));
         let (fox, mark) = found("fox");
         pointing.found(false, fox.clone(), mark.clone());

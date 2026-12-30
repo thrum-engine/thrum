@@ -1,0 +1,5 @@
+flat	multiplayer,interface,sound
+indoor	multiplayer,play,ui,sound,pinned-metal
+weather	multiplayer,play,ui,sound,pinned-metal,weather
+water	multiplayer,play,ui,sound,pinned-metal,water
+weather-water	multiplayer,play,ui,sound,pinned-metal,weather,water

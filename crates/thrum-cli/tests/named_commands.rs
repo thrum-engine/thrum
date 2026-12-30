@@ -33,7 +33,7 @@ fn game_maker_commands_use_the_installed_parser() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(line.contains("Run thrum check --cook"), "{line}");
-    let checked = fs::read_to_string(root.join("crates/thrum-game/src/game/checked.rs"))
+    let checked = fs::read_to_string(root.join("crates/thrum-game/src/game/host/checked.rs"))
         .expect("checked startup diagnostics");
     let remedy = checked
         .lines()
