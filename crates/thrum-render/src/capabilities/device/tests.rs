@@ -177,3 +177,34 @@ fn texture_compression_restrictions_apply_after_the_offer() {
         F::TEXTURE_COMPRESSION_BC_SLICED_3D | F::TEXTURE_COMPRESSION_ASTC_HDR | F::SHADER_F16
     ));
 }
+
+#[test]
+fn loss_closes_product_borrows_before_the_replacement_arrives() {
+    use crate::device::DevicePool;
+
+    let old = DevicePool::new(64);
+    let sibling = DevicePool::new(64);
+    let key = old.generation().clone();
+    let watch = super::DeviceWatch::for_generation(7, &key);
+    let independent = super::DeviceWatch::for_generation(7, sibling.generation());
+    let lease = old.publish(42_u32, 4);
+    let borrowed = lease.get(&key).expect("live");
+    let snapshot = old.recent::<u32>();
+    assert!(!watch.is_lost());
+
+    watch.clone().retire();
+    assert!(watch.is_lost());
+    assert!(!independent.is_lost());
+    assert_eq!(lease.get(&key), None);
+    assert_eq!(snapshot[0].get(old.generation()), None);
+    assert!(old.recent::<u32>().is_empty());
+    assert_eq!(old.publish(43_u32, 4).get(&key), None);
+    assert_eq!(old.retained_bytes(), 4);
+    assert_eq!(*borrowed, 42);
+
+    old.retire();
+    assert_eq!(old.retained_bytes(), 0);
+    assert_eq!(*borrowed, 42);
+    sibling.retire();
+    assert!(independent.is_lost());
+}

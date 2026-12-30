@@ -2,11 +2,10 @@
 
 use std::{
     io::Write as _,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock},
 };
+
+use crate::device::DeviceGeneration;
 
 use super::{
     context::{DeviceContext, FIRST_DEVICE_GENERATION},
@@ -224,7 +223,7 @@ impl DeviceRecipe<'_> {
             opened => opened?,
         };
         let (adapter, device, queue, capabilities) = opened;
-        let watch = DeviceWatch::register(&device, self.generation, wake);
+        let watch = DeviceWatch::register(&device, &capabilities, wake);
         Ok(OpenedDevice {
             adapter,
             device,
@@ -356,9 +355,8 @@ impl DeviceRecipe<'_> {
     }
 }
 
-#[derive(Default)]
 struct Faults {
-    retired: AtomicBool,
+    identity: DeviceGeneration,
     loss: OnceLock<String>,
     uncaptured: OnceLock<String>,
 }
@@ -372,19 +370,31 @@ pub struct DeviceWatch {
 }
 
 impl DeviceWatch {
+    fn for_generation(generation: u64, identity: &DeviceGeneration) -> Self {
+        Self {
+            generation,
+            faults: Arc::new(Faults {
+                identity: identity.clone(),
+                loss: OnceLock::new(),
+                uncaptured: OnceLock::new(),
+            }),
+        }
+    }
+
     fn register(
         device: &wgpu::Device,
-        generation: u64,
+        context: &DeviceContext,
         wake: impl Fn(u64) + Send + 'static,
     ) -> Self {
-        let faults = Arc::new(Faults::default());
-        let signal = Arc::clone(&faults);
+        let generation = context.generation();
+        let watch = Self::for_generation(generation, context.key());
+        let signal = watch.clone();
         device.set_device_lost_callback(move |reason, message| {
-            drop(signal.loss.set(format!("{reason:?}: {message}")));
-            signal.retired.store(true, Ordering::Release);
+            drop(signal.faults.loss.set(format!("{reason:?}: {message}")));
+            signal.retire();
             wake(generation);
         });
-        let errors = Arc::clone(&faults);
+        let errors = Arc::clone(&watch.faults);
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
             if errors.uncaptured.set(error.to_string()).is_ok() {
                 drop(writeln!(
@@ -393,19 +403,19 @@ impl DeviceWatch {
                 ));
             }
         }));
-        Self { generation, faults }
+        watch
     }
 
     /// Whether the generation can no longer accept GPU work.
     #[must_use]
     pub fn is_lost(&self) -> bool {
-        self.faults.retired.load(Ordering::Acquire)
+        self.faults.identity.is_retired()
     }
 
     /// Retire this generation on a delayed execution error, even when wgpu
     /// does not emit its device-lost callback.
     pub fn retire(&self) {
-        self.faults.retired.store(true, Ordering::Release);
+        self.faults.identity.close();
     }
 
     /// First loss callback message from this generation.

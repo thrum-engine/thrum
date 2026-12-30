@@ -171,6 +171,8 @@ STAGE_BUDGETS = (
          inputs=LIGHT_INPUTS),
     Case("thrum-render", "", LIGHT_TESTS + "layout_and_shaders_match_table",
          inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "a_texture_bound_traced_sky_can_retry_once_with_mapped_shadows",
+         inputs=LIGHT_INPUTS + (RENDER + "capabilities.rs", RENDER + "capabilities/hardware.rs")),
     Case("thrum-render", "", LIGHT_TESTS + "the_light_plan_owns_both_the_last_slot_and_the_last_sampler",
          inputs=LIGHT_INPUTS),
     Case("thrum-render", "", LIGHT_TESTS + "a_page_has_room_for_its_ground_whatever_the_weather",

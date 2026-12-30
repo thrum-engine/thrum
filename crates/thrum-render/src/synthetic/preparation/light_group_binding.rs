@@ -285,6 +285,75 @@ fn the_light_plan_owns_both_the_last_slot_and_the_last_sampler() {
     assert!(fit(&limits, features).is_err());
 }
 
+#[test]
+fn a_texture_bound_traced_sky_can_retry_once_with_mapped_shadows() {
+    use crate::{
+        atmosphere::overlay::ChartBindings,
+        binding::{self, StageBindings},
+        capabilities::{RayStructureSelection, ShadowSelection, SunShadowMethod},
+        shaders::CloudVariant,
+        synthetic::{CullMode, forward, secondary},
+    };
+    use wgpu::ShaderStages as Stages;
+
+    let limits = StageBindings::portable_limits();
+    let features = |selection| {
+        let shadows = ShadowSelection::resolve(SunShadowMethod::Traced, true, selection);
+        let traced = shadows.sun == SunShadowMethod::Traced;
+        super::LightFeatures {
+            atmosphere: true,
+            overlay: false,
+            cloud: CloudVariant::Sampled,
+            sun_path: true,
+            columns_only: false,
+            view_sheet: false,
+            wetness: true,
+            trace_lights: traced,
+            ambient_enabled: false,
+            soft_sun: traced,
+            lamp_shadows: shadows.lamps,
+            bounce: None,
+            probes: false,
+            reflections: false,
+        }
+    };
+    let initial = RayStructureSelection::Enabled;
+    let fallback = RayStructureSelection::PreparationFailed;
+    let view = forward::view_entries(false, CullMode::Direct, Some(Stages::FRAGMENT), true);
+    let material = binding::scene_material_entries();
+    let mut minimum = features(initial);
+    minimum.columns_only = true;
+    let (lights, _) = super::lighting::light_layout_entries(minimum, ChartBindings::Uniform);
+    let groups = [view.as_slice(), lights.as_slice(), material.as_slice()];
+    assert_eq!(
+        StageBindings::count(groups, Stages::FRAGMENT).sampled_textures,
+        17
+    );
+
+    let fit = |selection| super::fit_lights(&limits, true, true, features(selection));
+    let Err(error) = fit(initial) else {
+        panic!("the traced sky needs more than sixteen images");
+    };
+    assert!(matches!(
+        error,
+        super::RenderError::Abi(crate::abi::AbiError::DeviceLimits)
+    ));
+    assert!(super::retry_with_maps(initial, &error));
+    assert!(!super::retry_with_maps(fallback, &error));
+    assert!(!super::retry_with_maps(
+        initial,
+        &super::RenderError::InvalidLighting
+    ));
+
+    let plan = fit(fallback).expect("mapped shadows keep the sky and the whole Sun path");
+    assert!(!plan.features().columns_only);
+    let mirror = secondary::view_entries(false, CullMode::Direct, true, true);
+    for (camera, lights) in [(&view, plan.primary()), (&mirror, plan.secondary())] {
+        let groups = [camera.as_slice(), lights, material.as_slice()];
+        assert!(StageBindings::fit_every_stage(&groups, &limits));
+    }
+}
+
 /// A page gives up images in order. A native device can retain all of them.
 #[test]
 fn the_look_gives_way_where_a_device_reads_no_more_images() {

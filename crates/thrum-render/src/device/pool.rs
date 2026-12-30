@@ -20,7 +20,13 @@ pub struct DeviceGeneration {
 }
 
 impl DeviceGeneration {
-    pub(super) fn is_retired(&self) -> bool {
+    // A loss callback can close borrowing immediately, without taking a
+    // renderer lock or dropping GPU objects on the callback thread.
+    pub(crate) fn close(&self) {
+        self.retired.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_retired(&self) -> bool {
         self.retired.load(Ordering::Acquire)
     }
 }
@@ -199,7 +205,11 @@ impl DevicePool {
     /// returning, without holding the pool lock.
     #[must_use]
     pub fn recent<T: Any + wgpu::WasmNotSendSync>(&self) -> Vec<PoolLease<T>> {
-        self.cache()
+        let cache = self.cache();
+        if self.device.is_retired() {
+            return Vec::new();
+        }
+        cache
             .queue
             .iter()
             .rev()
@@ -225,7 +235,7 @@ impl DevicePool {
     /// Drop every cache reference in one operation and close this generation to late uploads.
     pub(crate) fn retire(&self) {
         let mut cache = self.cache();
-        self.device.retired.store(true, Ordering::Release);
+        self.device.close();
         cache.bytes = 0;
         let old = std::mem::take(&mut cache.queue);
         drop(cache);

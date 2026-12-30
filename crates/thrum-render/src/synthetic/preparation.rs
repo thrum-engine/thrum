@@ -108,6 +108,18 @@ impl PreparedSynthetic {
     }
 }
 
+// The standalone path can exhaust the image budget before making its first
+// pipeline. Mapped shadows replace the traced lamp and soft Sun textures.
+fn retry_with_maps(admission: RayStructureSelection, error: &RenderError) -> bool {
+    admission == RayStructureSelection::Enabled
+        && matches!(
+            error,
+            RenderError::RayPreparation
+                | RenderError::Gpu(_)
+                | RenderError::Abi(abi::AbiError::DeviceLimits)
+        )
+}
+
 impl PreparedSynthetic {
     pub(super) async fn prepare_with_meshes(
         capabilities: &DeviceContext,
@@ -133,9 +145,7 @@ impl PreparedSynthetic {
             ))
             .await
             {
-                Err(error @ (RenderError::RayPreparation | RenderError::Gpu(_)))
-                    if admission == RayStructureSelection::Enabled =>
-                {
+                Err(error) if retry_with_maps(admission, &error) => {
                     capabilities.rays_failed(&error);
                     admission = RayStructureSelection::PreparationFailed;
                 }
