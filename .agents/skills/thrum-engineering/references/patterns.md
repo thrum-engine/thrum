@@ -1,13 +1,13 @@
 # Patterns
 
-The shape the codebase has adopted for each recurring job, why, and the older shapes not to copy. `./dev check` holds the
-mechanical ones with counting rules (`scripts/shape_rules.py`): the sites that exist are in `.config/shape-baseline.json`,
-the count may only fall, and `python3 scripts/shape_rules.py tighten` records a lower one. A finding such as H11 is from
-the code review of 14 November 2026.
+
+Copy the current owner and its tests. The checks in `scripts/shape_rules.py` compare sites against
+`.config/shape-baseline.json` and the minimum in Git history. Use `python3 scripts/shape_rules.py tighten`
+after removing a site. Inspect any new path even if a different one disappeared.
 
 Contents: [Errors](#errors) · [Data shared with WGSL](#data-shared-with-wgsl) · [Shader source](#shader-source) ·
 [Naming GPU work](#naming-gpu-work) · [Device setup](#device-setup) · [Tests](#tests) · [Configuration](#configuration) ·
-[Crossing crate boundaries](#crossing-crate-boundaries) · [Renderer layering](#renderer-layering) ·
+[Crossing crate boundaries](#crossing-crate-boundaries) · [Runtime ownership](#runtime-ownership) · [Renderer layering](#renderer-layering) ·
 [Platform shells](#platform-shells) · [Scripts and benches](#scripts-and-benches) · [Names](#names)
 
 ## Errors
@@ -16,8 +16,7 @@ Rule: `string-errors` refuses `Result<_, String>` on public functions and on met
 
 Each public boundary has one error enum, as `crates/thrum-asset/src/error.rs` does. A variant names the decision the
 caller has to make (reject the input, retry, treat it as a fault), not where the error happened. `Display` writes a
-message a person can act on, and `source()` returns any wrapped error. A `String` can't be matched, so callers guess
-(H11).
+message a person can act on, and `source()` returns any wrapped error. A `String` can't be matched, so callers guess.
 
 Don't copy: `Result<_, String>`, an enum with no `Display` or `Error`, or `Box<dyn Error>` outside binaries and tools.
 Convert a boundary you are already changing.
@@ -33,7 +32,7 @@ Convert a boundary you are already changing.
 - A constant both sides use is generated into a prelude from the Rust value, as `Profile::shader` does in
   `crates/thrum-render/src/atmosphere/spectrum.rs`.
 
-A layout that drifts doesn't fail; it shades wrongly and says nothing (H07, H09, M06). Don't copy
+A layout that drifts doesn't fail; it shades wrongly and says nothing. Don't copy
 `put(data, offset, value.to_le_bytes())` or `[u8; N]` records packed at literal offsets.
 
 ## Shader source
@@ -49,7 +48,7 @@ last three, and `&&` beside `||`. Only Chrome refuses such a shader.
 
 A `.wgsl` file sits beside the module that owns it and is loaded with `include_str!`. A variant is a separate entry point
 or a generated constant. Don't copy variants made with `String::replace`, WGSL cut from another module's file at comment
-markers (M27), or tests that rebuild a production shader list by hand. A text edit fails at run time, on the device, the
+markers, or tests that rebuild a production shader list by hand. A text edit fails at run time, on the device, the
 first time somebody renames what it matched.
 
 ## Naming GPU work
@@ -57,19 +56,23 @@ first time somebody renames what it matched.
 A pass name is a `const PASS: &str` in the module that owns the pass, and the graph, the timing buckets and the benches
 use that constant. Pipelines, stages and resources inside a module have typed keys or named fields, as `GpuMesh` and
 `Pipelines` in `thrum-asset-gpu`. Don't copy role integers, hex tags, or a `Vec<wgpu::Buffer>` indexed by literals: when
-two tables drift, the graph drops a barrier the shader needs (H05, H08, H17).
+two tables drift, the graph drops a barrier the shader needs.
 
 ## Device setup
 
 Rule: `device-request` counts adapter and device requests outside the capabilities module and the test-support package.
 
 `DeviceRecipe` selects features and limits by profile and returns the device, queue, capabilities and fault watch.
-Pipelines are created through `PipelineDevice::render` and `compute` (`device/pipeline.rs`), which record each one.
+Use [PipelineDevice::render and compute](../../../../crates/thrum-render/src/device/pipeline.rs). Each goes through
+the [generation’s pipeline creation code](../../../../crates/thrum-render/src/device/creation.rs).
 
 ## Tests
 
 - Unit tests go in `#[cfg(test)] mod tests;`, with the body in `foo/tests.rs` once it passes a screen or two. `tests/`
   tests the public API. Support shared by several test files is a normal module, `tests/support/`.
+- When a recording fixture grows, move its whole module to a child file. Keep its module name and the
+  parent’s test gate. [Recorded commands](../../../../crates/thrum-game/src/game/recording/tests/command_identity.rs)
+  use the module path for rule identity. Run the same fully qualified test name before and after the move.
 - Production code carries no test-only function, field or branch. To inject a fault, pass a trait whose production
   implementation costs nothing.
 - Rules: `path-attribute` refuses `#[path]`. `whole-file-gpu-gate` refuses an OS condition that removes tests from a
@@ -77,31 +80,44 @@ Pipelines are created through `PipelineDevice::render` and `compute` (`device/pi
   shell's module. `test-readback` and `test-deadline` count hand-written readbacks and deadlines: use the kit below.
   `test-crate-edges` keeps the test-support crate a dev-dependency.
 
-<a id="the-smallest-world"></a>
+## The smallest world
 
-**The smallest world.** Use the smallest grid, store, or count of ticks and frames where the behaviour appears and every
+Use the smallest grid, store, or count of ticks and frames where the behaviour appears and every
 assertion could still fail. Build it once in the test. Rule: `limit-exempt` counts the tests that `.config/nextest.toml`
 excuses from the limit on one test; make a slow test fast instead.
 
-<a id="logic-without-a-device"></a>
+## Logic without a device
 
-**Logic without a device.** A selection, a layout, a state machine, a refusal or arithmetic shared with a shader is a CPU
-test, and is registered nowhere. A GPU test covers what only a device shows: a pipeline is accepted, submitted output
-equals what the CPU side states, a device's lifecycle holds. It draws to the kit's target for the fewest frames that show
-it:
+Test layout, arithmetic, scheduling and refusal on the CPU. Register a device test when only a GPU can
+answer the question. The [lamp filter test](../../../../crates/thrum-render/src/synthetic/tests/lamp_filter_gpu.rs)
+opens a portable device with the shared kit.
 
 ```rust
-let Some(gpu) = thrum_test_support::gpu("draws_the_quad", None) else { return };
-let (device, queue) = gpu.portable(None); // or `open(..)`, or the crate's own test device
-let target = thrum_test_support::target::new(&device, thrum_test_support::target::Depth::Without);
-// draw to target.colour.view; a test driving a host passes target::SIZE to it
-let texels = target.read(&device, &queue);
+// From crates/thrum-render/src/synthetic/tests/lamp_filter_gpu.rs
+let Some(gpu) = thrum_test_support::gpu("lamp filter bounds", None) else {
+    return;
+};
+let (device, queue) = gpu.portable(None);
 ```
 
-`gpu` is the one way in: it reports a skip, fails under `THRUM_REQUIRE_GPU=1`, and fails in a CPU run with the command that lists
-the test in [.config/device-tests.tsv](../../../../.config/device-tests.tsv). Pass `Some(wgpu::Backend::Metal)` when the test
-asserts Metal. Rule: `device-tests` refuses a line whose test is gone; `python3 scripts/device_tests.py tidy` sorts the
-file and drops lines that name CPU tests.
+The [target test](../../../../crates/thrum-test-support/src/target.rs) draws one picture and checks both
+halves. Check the untouched pixels as well as the ones you expect to change.
+
+```rust
+// From crates/thrum-test-support/src/target.rs
+let target = super::new(&device, Depth::Without);
+assert!(target.depth.is_none());
+assert_eq!(target.colour.texture.size(), EXTENT);
+assert_eq!(target.colour.texture.format(), FORMAT);
+draw(&device, &queue, &target);
+assert_halves("colour", &target.read(&device, &queue), RED, CLEAR);
+```
+
+In a different crate, import `thrum_test_support::target` and use `target::new`. The kit's `gpu` reports a skip,
+fails under `THRUM_REQUIRE_GPU=1` and stops a CPU run with the command that lists the test in
+[.config/device-tests.tsv](../../../../.config/device-tests.tsv). Pass `Some(wgpu::Backend::Metal)` for a Metal
+claim. The `device-tests` rule catches stale manifest entries. After moving a case, run
+`python3 scripts/device_tests.py tidy` and review the manifest.
 
 A helper that only Metal tests call carries `#[cfg(target_os = "macos")]` itself, with its imports, because
 `macos_gpu_test!` gates only the test's body. `./dev slow cross-target` finds one that doesn't.
@@ -113,40 +129,42 @@ A helper that only Metal tests call carries `#[cfg(target_os = "macos")]` itself
 - `wait::until(what, limit, || -> Option<T>)`, which fails at its deadline.
 - `Scratch::new(name)`, `ppm::write`, and `CountingAllocator` with `allocations::count`.
 
-<a id="simulated-time"></a>
+## Simulated time
 
-**Simulated time.** The clock takes time as an argument, so a test passes the times it wants: `TickClock::new(config,
+The clock takes time as an argument, so a test passes the times it wants: `TickClock::new(config,
 Duration::ZERO)`, `ClockedWorld::advance(now)`, or a fixed number of ticks. It never sleeps or reads `Instant::now()` to
 make time pass. For a resident world, start a `clock::ResidentClock` at the prepared time and acknowledge each due tick
 before drawing. To wait on a submission, use `progress::Pending::new(operation, identity).wait(...)`.
 
-<a id="an-existing-test-binary"></a>
+## An existing test binary
 
-**One test program a package.** Each test target links the whole package again after every edit, and is one more program
+Each test target links the whole package again after every edit, and is one more program
 for macOS to scan. Add the test to a module's unit tests, or as a module of the package's `it` target: a file in `tests/`
-and `mod <file>;` in `tests/it.rs`, with `#[cfg(feature = "…")]` above it if it needs a Cargo feature. Every case runs in
-a process of its own, so it may keep a device, set an environment variable or count process-wide without disturbing
-another; `it.rs` holds the package's one global allocator, `thrum_test_support::CountingAllocator`, where a test counts
-allocations. A target that truly cannot share the program, such as a wasm32 page, says why above its `[[test]]`:
+and `mod <file>;` in `tests/it.rs`, with `#[cfg(feature = "…")]` above it if it needs a Cargo feature. Nextest runs each case
+in its own process. An isolated package run can put several cases in one process. Keep prefab fixtures within
+[a library load scope](../../../../crates/thrum-game/src/library.rs) so that one game cannot declare names in
+the next. `it.rs` owns the package's counting allocator where a test counts allocations.
+
+A target that truly cannot share the program, such as a wasm32 page, says why above its `[[test]]`:
 `# Apart: <reason>`. Rule: `test-binary` refuses one that does not. A library or program with no unit test says
 `test = false`, and a library with no doc example `doctest = false`, or every check builds and starts an empty one; rule
 `test-flags`.
 
-<a id="a-doc-example"></a>
+## A doc example
 
-**A doc example.** Rustdoc compiles a library's examples as one program, so the SDK's two thousand take half a minute. One
+Rustdoc compiles a library's examples as one program, so the SDK's two thousand take half a minute. One
 that cannot join it, and still compiles alone, makes rustdoc compile every example alone, a quarter of an hour, and
 nothing says so. An example that names its own crate root, as `rules_module!(crate::rules)` does, opens with
 ` ```standalone_crate `. Rule: `doc-example`.
 
-<a id="a-long-test"></a>
+## A long test
 
-**A long test.** When only a full-size run shows the fault, mark it `#[ignore = "long: <why this length>"]`, name its
+When only a full-size run shows the fault, mark it `#[ignore = "long: <why this length>"]`, name its
 module in `.config/long-tests.txt`, and keep a small test of the behaviour itself. `./dev slow long-tests` runs it.
 
-<a id="starting-child-programs"></a>
+## Starting child programs
 
-**Starting child programs.** macOS scans every new executable file once, through one queue for the whole Mac, and under
+macOS scans every new executable file once, through one queue for the whole Mac, and under
 load a test waits many seconds for it. Never write or copy an executable for a test to run:
 
 - pass a written script to `/bin/sh` or `python3` as an argument;
@@ -158,8 +176,7 @@ load a test waits many seconds for it. Never write or copy an executable for a t
 Rule: `library-env` refuses `std::env::var`, `var_os` and `vars` in a library's non-test source.
 
 A host parses its settings once, at startup, into a typed struct and passes the values down. The variable's name is a
-public constant, as `CAPTURE_VARIABLE` in `thrum-app`. A setting read deep in a library can't be found, typed or tested
-(M08, M16).
+public constant, as `CAPTURE_VARIABLE` in `thrum-app`. A setting read deep in a library can't be found, typed or tested.
 
 ## Crossing crate boundaries
 
@@ -167,44 +184,154 @@ Rule: `package-reach` refuses an `include` or `#[path]` that leaves its package,
 an example. `game-names` refuses the showcase's names in the engine.
 
 An engine crate depends only on what `.config/architecture.toml` allows. A fixture two crates need lives in the crate
-that owns the data, behind its API, or in a registered dev-only crate (H02, M72, M73). Diagnostics for the engine belong
-to the engine, not to a game's public library (H20).
+that owns the data, behind its API, or in a registered dev-only crate. Diagnostics for the engine belong
+to the engine, not to a game's public library.
 
 ## Runtime ownership
 
-Give each new game or renderer module root a rank in `scripts/rust_imports.py`. Name each item a module re-exports
-(`module-reexport`). The `module-direction` and `module-cycle` guards follow grouped imports, re-exports, inline
-modules and child references across production builds. Use `#[cfg(test)]` for a test module. The filename grants
-no exemption. Run `python3 scripts/rust_imports.py game` or `python3 scripts/rust_imports.py render` to see both
-ends of each offending dependency. Each count must stay at or below its lowest recorded value globally and
-in each crate. When a file splits, review the sites that `python3 scripts/shape_rules.py tighten` reports
-under new paths.
+Before introducing a top-level module in the game or renderer, classify the module in
+[the layer map](../../../../scripts/rust_imports.py). Use named re-exports (`module-reexport`). Keep test fixtures behind
+`#[cfg(test)]` at their declaration. A filename ending in `_tests.rs` can still ship in a player.
+Run `python3 scripts/rust_imports.py game` or `python3 scripts/rust_imports.py render` for both ends of a
+dependency. The historical minimum applies separately to each crate and to the total. Review the paths that
+`python3 scripts/shape_rules.py tighten` reports after a move.
 
-Values go from definition to run to session to presentation to host. Device contracts support the graph,
-resource pools, lighting, features and host in that order. Name all fields in state
-codecs and capability declarations (`exhaustive-owner`).
-When a feature gains a hook, implement it on `FeatureTable` too. A default belongs to an individual feature. The table
-must forward even an optional hook to the right member. `feature-forwarding` checks both sides of that change.
+[RunSession](../../../../crates/thrum-game/src/game/session.rs) checks the tick's input and supplies the output
+buffers. [WorldRun](../../../../crates/thrum-game/src/run.rs) advances only admitted input. Follow that cut when
+adding a rule. The recording, save backend and future requests stay with the session.
+
+```rust
+// From crates/thrum-game/src/game/session.rs
+pub(super) fn step(
+    &mut self,
+    policy: crate::runtime::CommitPolicy,
+) -> crate::Result<thrum_core::sim::RuntimeEndpoint> {
+    let input = crate::run::input::AdmittedInput::check(&self.controls.inputs)?;
+    self.world
+        .attached_mut()
+        .advance(input, self.mode.has_viewer(), policy, &mut self.outputs)
+}
+```
+
+For a playtest bot, use [the turn adapter](../../../../crates/thrum-game/src/game/host/playtest/turn.rs). A [BotTurn](../../../../crates/thrum-game/src/game/queries.rs)
+reads the world and supplies controls. A trial that only counts events can run without a viewer. Add an
+event at scene entry and have the bot read its inbox. The [counter case](../../../../crates/thrum-game/src/game/host/playtest/worker.rs)
+should still count the event once. A recording that runs in a window also needs its published page.
+
+Exercise [the same tick on a worker](../../../../crates/thrum-game/src/game/play/hosted/rules.rs). Submit the
+next input while that tick is outstanding. Check that the first receipt settles once and that the second input
+reaches the next tick. With two simultaneous trips, an attempt to collect the other game's reply must leave
+both replies available to their senders.
+
+[Compilation](../../../../crates/thrum-game/src/game/host/compile.rs) produces a shared `Arc<GameDefinition>` and the
+launch inputs for one run. A new setting declared by the game belongs to that definition. An unconfirmed
+edit belongs to [MatchSettings](../../../../crates/thrum-game/src/game/session/settings.rs). It can wait for a
+previous edit of the same group, combine edits in one batch and settle the right caller. The world receives
+the admitted value. A viewer can disappear while the edit waits.
+
+Name what ends the wait. An acknowledgement settles one request. A lost connection cancels all remaining
+orders on that connection, including edits with no tool ticket. The player can keep the same seat and the
+same [world](../../../../crates/thrum-game/src/game/host/matches/world.rs) through both events. Keep this
+decision with the session so the screen and developer tools cannot disagree.
+
+When a run changes branch, keep the visible menu and discard requests made on the old clock.
+[The harness](../../../../crates/thrum-game/src/game/host/handle.rs) knows when a rewind succeeds.
+[Presentation](../../../../crates/thrum-game/src/presentation.rs) can tell every viewer, including a player
+who never owned the window. Keep what each viewer is allowed to do separate from what it just asked for.
+
+For the renderer, keep device contracts below the graph, resources, lighting, features and host. When adding a
+hook, exercise two members of `FeatureTable`. Verify the intended member receives the call with its own view.
+`feature-forwarding` can see a method declaration even if its body does nothing.
+
+`module-direction` and `module-cycle` inspect module paths. Also check which values the callee can mutate through
+its arguments. Name every field in state codecs and capability declarations (`exhaustive-owner`).
 
 For `engine-schema`, an engine data derive names its stable identity and its original module. For example,
 `#[thrum_schema("thrum::Vec2", "number")]` stays the same when the item moves. A game derive gets its module
-automatically. Never substitute the live column ID for `SAVED_ID` or discard the former-layout fallback.
-A presenter or bot takes the published data it needs (`live-authority`). Keep mutable state with its owner
+automatically. A [recording](../../../../crates/thrum-game/src/game/recording.rs) looks up a command by name
+before checking its schema. If an engine type moves, replay a command that used it as a generic argument
+with the old spelling. Check the [name mapping](../../../../crates/thrum-game/src/names.rs), including
+inline modules. A round trip using only the new writer can miss a broken reader.
+
+Never substitute the live column ID for `SAVED_ID` or discard the former-layout fallback.
+A presenter takes a published pair. A bot receives a read through `BotTurn` (`live-authority`). Keep mutable state with its owner
 (`runtime-registry`), select shader functions by typed configuration (`shader-sniff`) and give a narrow
 `#[expect]` its reason (`lint-suppression`).
 
+When a Tier 2A rule needs time, pass the admitted tick or a duration. For a lookup that affects rule order,
+use a stable key and ordered iteration. `simulation-import` follows a clock or hash collection through imports
+and re-exports. If you change a re-export, run `python3 scripts/repo_check.py --only PATH` on the provider
+and verify the rule produces the same digest with the same inputs.
+
 ## Renderer layering
 
-Rule: `layering` counts what the frame runtime and the presenter name in the scene renderer (`synthetic`), and what the
-graph and the pass timing name in the scene renderer and the atmosphere, outside tests. Reuse an interface the layer
-already owns.
+
+`layering` checks the presenter, runtime, graph and timing against the modules they use. A shared
+contract belongs below both the pass that supplies it and the pass that reads it. Name graph resources
+by their job. Declare byte ranges on buffers, including offsets for concurrent eyes.
+
+[DeviceContext](../../../../crates/thrum-render/src/capabilities/context.rs) owns a generation and
+arbitrates its shared limits. A Metal world reserves the whole set of timestamp slots in one attempt.
+
+```rust
+// From crates/thrum-render/src/capabilities/context.rs
+pub(crate) fn reserve_timestamp_sets<const N: usize>(
+    &self,
+) -> Option<[Option<crate::device::queries::QuerySlot>; N]> {
+    if self.adapter().backend == wgpu::Backend::Metal {
+        self.queries.claim::<N>().map(|sets| sets.map(Some))
+    } else {
+        Some(std::array::from_fn(|_| None))
+    }
+}
+```
+
+[RenderWorld](../../../../crates/thrum-render/src/runtime.rs) holds the shared scene. The active
+`RenderView` carries a particular camera's temporal state. In `commit_submitted_view` the host records
+the successful submission before advancing the active camera.
+
+```rust
+// From crates/thrum-render/src/runtime.rs
+self.note_picture(source);
+self.world.presented();
+self.active.last_submitted_frame_id = Some(frame_id);
+if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
+    scene.commit_frame();
+}
+```
+
+Try an A, B, A sequence and discard B before it submits. Change only the extent of A and then replace
+a feature with another that declares the same passes. An old extent cannot publish into a replacement
+world. A newly installed feature needs its own view for each camera. Use [the view history cases](../../../../crates/thrum-render/src/runtime/tests/device/view_history.rs).
+
+A `RenderFeature` supplies shared work and its associated `ViewState`. Register it at a named
+`FeaturePlace` in the flat table. Spell out `FeatureCapabilities` and keep water in a single role.
+Use [the stage budgets](../../../../scripts/cargo_cases.py) for the combined pass. Count all groups and
+array entries in each stage. The limits are 12 uniforms, 16 textures, 8 storage buffers and 16 samplers.
 
 ## Platform shells
 
-The Mac shell (`thrum-app/src/app`), the browser shell (`thrum-app/src/web`) and the iOS shell
-(`tests/v1-game-ios`) each step frames, recover a lost device, and pause, and their copies have drifted (H15, M02,
-M03). Make a fix to shared behaviour in every shell, look for a feature in the other shells first, and put policy that
-isn't about the platform beside `ClockState` in `thrum-core`.
+Use [HostApp](../../../../crates/thrum-app/src/host.rs) to declare the scene, hardware requests, tile
+preference and EDR support. `HostApp::recipe` applies the same requests on launch and recovery. The
+Mac, web and iOS adapters own platform events. The [iOS lease](../../../../crates/thrum-app/src/ios_lease.rs)
+protects a submission across a foreground change. Test a zero-sized surface, a background transition
+during preparation and recovery with a new generation.
+
+The [LiveHost](../../../../crates/thrum-game/src/game/play/hosted/live.rs) hands launch work to
+`prepare::Request`. A pad and a scene entry move once. The request keeps the host's own product cache.
+Starting a second run from the same definition must leave the first game's publication intact.
+
+```rust
+// From crates/thrum-game/src/game/play/hosted/live.rs
+frame.scene_entry = self.scene_entry.take();
+frame.pad = self.pad.take();
+
+Ok(prepare::Request {
+    #[cfg(not(thrum_flat))]
+    products: Arc::clone(&self.products),
+    assembly,
+    frame,
+```
 
 ## Scripts and benches
 
@@ -215,12 +342,13 @@ A script is named by what runs it: `./dev` or `tools/xtask`, a CI workflow, Rust
 or a document outside `docs/plans/`. `./dev check` runs every `scripts/test_*` by itself. A bench is named by a script, a
 command, a workflow or a document. When you remove a last caller, delete what it leaves behind.
 
-A Chrome without a window draws while the display sleeps, so its script leaves the display alone. A run that tests a
-window takes its lease from `scripts/background_launch.py`, which wakes the display if it has to.
+For unattended work use offscreen scenes and headless Chrome. Keep the display asleep. A test of the window
+itself needs the separate [window procedure](../../../../docs/CAPTURE.md#unattended-appkit-windows).
+When display wake is prohibited, use a headless control and record the missing window evidence.
 
 ## Names
 
 Rule: `history-names` counts old planning codes in paths, environment variables, Cargo targets and descriptions.
 
-Name a thing for what it does: `asset_reload`, not `g5_reload`. When you rename, rename the item, its file, its comments
-and every caller together. `synthetic` is the production scene renderer; its rename is planned work, not a piecemeal job.
+Choose a name such as `asset_reload`. Rename the item, its file, its comments and every caller together.
+Check persisted names against a recording made with the previous build.

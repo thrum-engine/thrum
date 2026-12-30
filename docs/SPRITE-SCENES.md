@@ -14,9 +14,8 @@ player.
 python3 scripts/render2d.py crowd-still --target mac-metal --output tmp/crowd-still   # one picture, no window
 ```
 
-To start a scene of your own, copy the folder, change `crowd_2d_view` to your package's name in `src/main.rs`,
-`src/native.rs` and `src/native/band.rs`, and register the package as
-[the starter's steps](../examples/starter/README.md#make-your-own-scene) show, with the example's dependency entries.
+The [harness](../tests/crowd-2d-view/src/lib.rs) shows how a low-level scene reports its host requirements and
+hands the renderer to the shell. Keep new fixtures in the test workspace.
 
 ## Prepare
 
@@ -24,10 +23,11 @@ To start a scene of your own, copy the folder, change `crowd_2d_view` to your pa
    [cooked sheet](SPRITE-SHEETS.md). Embedded sheets come first. A scene holds eight.
 2. Set `world_capacity` to the world's slot capacity, spawns included, and `row_capacity` to the most frame rows one picture
    will carry. Rows past either are dropped and counted.
-3. In `Game::prepare`, build a `FrameConfig` with the surface's extent and the surface itself, call `FrameHost::new_2d`, and
-   return `Prepared::inline(host)`.
-4. Return `true` from `Game::supports_edr` if tints or additive sprites should shine brighter than white on a display that
-   can.
+3. Return a `HostApp` from `Game::host_app`. Set `supports_edr` if bright tints or additive sprites can use
+   extended range on the display.
+4. In `Game::prepare`, put the render extent and optional surface in `FrameConfig`. Call
+   [`RenderWorld::new_2d`](../crates/thrum-render/src/runtime.rs) with the selected device context, queue, world,
+   source, sprites and requests. Return `Prepared::inline(host)` for a world that steps on the render thread.
 
 ## Give it the world, once a tick
 

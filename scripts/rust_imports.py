@@ -5,6 +5,7 @@ have a rank, including inline modules. Files and modules must both form directed
 """
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
+from copy import copy
 from contextvars import ContextVar
 from functools import lru_cache
 import gc
@@ -12,9 +13,34 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import tempfile
+
+
+TIER_2A = frozenset({"thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-dynamics3d",
+                     "thrum-land", "thrum-nav", "thrum-npc"})
+DEVICE_CRATES = frozenset({"web_time", "web_sys", "js_sys", "wgpu", "winit", "metal", "objc2",
+                           "libc", "windows", "thrum_render"})
+# The syntax tree describes imports from local crates. Only these standard-library
+# names need a definition for a simulation's glob imports (for example time::*).
+OUTSIDE_SIMULATION = {
+    ("std", "env"), ("std", "os"), ("std", "net"), ("std", "fs"), ("std", "process"),
+    ("std", "time", "Instant"), ("std", "time", "SystemTime"),
+    ("std", "collections", "HashMap"), ("std", "collections", "HashSet"),
+    ("std", "collections", "hash_map", "HashMap"), ("std", "collections", "hash_set", "HashSet"),
+}
+SIMULATION_GLOB_ITEMS = {p[:i] for p in OUTSIDE_SIMULATION for i in range(2, len(p) + 1)}
+SIMULATION_ROOTS = tuple(f"crates/{name}/src/" for name in TIER_2A)
+
+
+def simulation_path(parts):
+    if parts and parts[0] == "":
+        parts = parts[1:]
+    return bool(parts) and (parts[0] in DEVICE_CRATES or (
+        parts[0] == "std" and any(parts[:n] in OUTSIDE_SIMULATION for n in (2, 3, 4))
+    ))
 
 
 GAME = (
@@ -157,9 +183,32 @@ def production(parsed):
     # same name nor gain production status from that alternative.
     blocked.difference_update(inline)
     blocked.update(name for name, enabled in children.items() if not enabled)
+
+    def ordinary(owner, path):
+        return external.get(module(path)) is not False and not any(
+            owner[:i] in blocked for i in range(len(owner) + 1))
+
+    # A single physical file can implement a platform module and be compiled
+    # a second time under a different name for tests. Keep each live route.
+    alternatives = defaultdict(set)
     for owner, path, info in scopes:
-        if external.get(module(path)) is not False and not any(owner[:i] in blocked for i in range(len(owner) + 1)):
-            yield owner, path, info
+        for name, literal, live in info.get("path_modules", ()):
+            directory = "/".join(owner) if info["scope"] else posixpath.dirname(path)
+            destination = posixpath.normpath(posixpath.join(directory, literal))
+            targets = alternatives[destination]
+            if live and ordinary(owner, path):
+                targets.add(owner + (name,))
+    for owner, path, info in scopes:
+        if path not in alternatives:
+            if ordinary(owner, path):
+                yield owner, path, info
+            continue
+        physical = module(path)
+        targets = alternatives[path].copy()
+        if external.get(physical) and ordinary(owner, path):
+            targets.add(physical)
+        for target in sorted(targets):
+            yield target + tuple(info["scope"]), path, info
 
 
 class Crate:
@@ -171,8 +220,9 @@ class Crate:
     actually read from it. Exported globs are refused even if nothing reads them today.
     """
 
-    def __init__(self, prefix, parsed):
+    def __init__(self, prefix, parsed, *, lexical=False):
         self.prefix = prefix
+        self.simulation = prefix.startswith(SIMULATION_ROOTS)
         self.rows = ROOTS.get(prefix)
         self.rank = layers(self.rows) if self.rows else None
         self.modules_in = parsed
@@ -190,7 +240,8 @@ class Crate:
         for owner, _, data in self.scopes:
             for alias in data["crate_names"]:
                 self.imports[owner + (alias,)].append("crate")
-            for _, text, local, _ in data["imports"]:
+            bindings = (data.get("lexical") if lexical else None) or data
+            for _, text, local, _ in bindings["imports"]:
                 if local == "*":
                     self.globs[owner].append(text)
                 elif local != "_":
@@ -234,7 +285,7 @@ class Crate:
                 parts = parts[1:]
         else:
             base = owner
-            if owner and owner not in self.globs:
+            if owner and (owner not in self.globs or (self.simulation and head == "std")):
                 local = owner + parts[:1]
                 self.observe(owner, local)
                 if local not in self.named and local not in self.modules and local not in self.imports:
@@ -279,6 +330,10 @@ class Crate:
                     for src in self.resolve(base, glob, seen):
                         candidate = src + parts[:1]
                         self.observe(src, candidate)
+                        if self.simulation:
+                            external = candidate[1:] if candidate[0] == "" else candidate
+                            if external in SIMULATION_GLOB_ITEMS:
+                                found.add(src + parts)
                         if (src in self.globs or candidate in self.named
                                 or candidate in self.modules or candidate in self.imports):
                             found.update(self.lookup(src, parts, seen, through_glob=True))
@@ -394,7 +449,40 @@ class Crate:
     def graph(self):
         return check_graph(self.rows, self.bindings())
 
+    def in_block(self, owner, block):
+        """Overlay only this block's bindings. Sibling functions can use the same short name."""
+        inner = copy(self)
+        inner.resolved = {}
+        inner.imports = self.imports.copy()
+        inner.globs = self.globs.copy()
+        local = {owner + (name,) for name in block["definitions"]}
+        for key in local:
+            inner.imports.pop(key, None)
+        inner.named = self.named | local
+        aliases = defaultdict(list)
+        for _, text, name, _ in block["imports"]:
+            if name == "*":
+                inner.globs[owner] = [*inner.globs.get(owner, ()), text]
+            else:
+                aliases[owner + (name,)].append(text)
+        inner.imports.update(aliases)
+        return inner
+
+    def simulation_lines(self, owner, bindings):
+        # Resolve the original source of a name even if only its re-export changed.
+        uses = [(text, line) for line, text, _, _ in bindings["imports"]]
+        paths = bindings["paths"]
+        uses.extend(paths.items() if isinstance(paths, dict) else paths)
+        for text, line in uses:
+            if any(simulation_path(target) for target in self.resolve(owner, text)):
+                yield line
+        for child in bindings.get("nested", ()):
+            yield from self.in_block(owner, child).simulation_lines(owner, child)
+
     def owners(self, reused=()):
+        simulation = self
+        if self.simulation and any(data.get("lexical") for _, _, data in self.scopes):
+            simulation = Crate(self.prefix, self.modules_in, lexical=True)
         named = set()
         writes = self.captures()
         for owner, path, data in self.scopes:
@@ -403,6 +491,11 @@ class Crate:
                     named.update(name for _, name in data["schemas"])
                 continue
             self.reader = path
+            if self.simulation:
+                simulation.reader = path
+                bindings = data.get("lexical") or data
+                for line in sorted(set(simulation.simulation_lines(owner, bindings))):
+                    yield "simulation-import", path, line
             if self.rows is GAME:
                 for line, name in data["schemas"]:
                     if not name or name in named:
@@ -620,6 +713,7 @@ class Sources:
         self.root = root
         self.entries = {}
         self.links = {}
+        self.test_only = set()
         self.parsed = {}
         self.prefix = root.as_posix().rstrip("/") + "/"
 
@@ -884,6 +978,7 @@ def scan(root, paths, only, test_only=None, sources=None):
         for facts in targets:
             base = facts["prefix"]
             excluded = {base + file for file in facts["test_only"]}
+            sources.test_only.update(excluded)
             if test_only is not None:
                 test_only.update(excluded)
             live_edit = changed is None or any(p.startswith(base) and p in changed and p not in excluded for p in selected)

@@ -24,7 +24,9 @@ PROFILE_LINT_FLAGS = ["-F", "unsafe_code", *[
 TARGETS = ("native", "wasm32-unknown-unknown", "aarch64-apple-ios-sim")
 PROFILES = ("dev", "release")
 # The builds a source can choose between, written as `cfg` writes them.
-BUILD_CONDITION = re.compile(r'\btarget_\w+\s*=\s*"\w*"|\b(?:debug_assertions|overflow_checks|unix|windows)\b')
+CFG = re.compile(r"\bcfg(?:_attr)?\s*!?\s*[({\[]")
+BUILD_CONDITION = re.compile(r"\b(?:target_\w+|debug_assertions|overflow_checks|unix|windows)\b")
+DELIMITERS = re.compile(r"[(){}\[\]]")
 
 
 def packages(root=ROOT):
@@ -36,8 +38,7 @@ def profile_packages(registry):
             if entry.get("rule_package") or entry.get("profile_base")}
 
 
-TIER_2A = frozenset({"thrum-core", "thrum-sim2d", "thrum-sim3d", "thrum-dynamics3d",
-                     "thrum-land", "thrum-nav", "thrum-npc"})
+TIER_2A = rust_imports.TIER_2A
 KERNEL_PRIMITIVES = {
     # Number's portable binary32 primitives and clock admission's binary64 scale.
     *(f"f32::{name}" for name in ("abs", "ceil", "clamp", "floor", "from_bits", "is_finite",
@@ -85,48 +86,23 @@ def profile_text(package):
     return PROFILE.read_text()
 
 
-# Clippy resolves aliases in every real build. Also reject imports in inactive
-# cfg branches, grouped uses and fully qualified paths on the changed-file path.
-SIMULATION_PATH = re.compile(
-    r"\buse\s+(?P<tree>[^;]+);|"
-    r"\b(?:std|web_time|web_sys|js_sys|wgpu|winit|metal|objc2|libc|windows|thrum_render)"
-    r"(?:\s*::\s*(?:r#)?\w+)+"
-)
-DEVICE_CRATES = frozenset({"web_time", "web_sys", "js_sys", "wgpu", "winit", "metal", "objc2",
-                           "libc", "windows", "thrum_render"})
-
-
-def simulation_faults(source):
-    code = shape_matchers.without_test_modules(shape_matchers.mask(source, strings=True))
-    faults = set()
-    for hit in SIMULATION_PATH.finditer(code):
-        for parts, _ in rust_imports.tree(hit["tree"] or hit[0]):
-            if (parts[0] in DEVICE_CRATES
-                    or parts[:2] in {("std", item) for item in ("env", "os", "net", "fs", "process")}
-                    or parts[:3] in {("std", "time", "Instant"), ("std", "time", "SystemTime"),
-                                     ("std", "collections", "HashMap"), ("std", "collections", "HashSet")}):
-                faults.add("outside deterministic simulation: " + "::".join(parts))
-    return sorted(faults)
-
-
-def simulation_source_errors(root, paths):
-    errors = []
-    for path in paths:
-        parts = Path(path).parts
-        if (len(parts) < 4 or parts[0] != "crates" or parts[1] not in TIER_2A or parts[2] != "src"
-                or not parts[-1].endswith(".rs") or shape_matchers.test_file(path)):
-            continue
-        errors += [f"{path}: {error}" for error in simulation_faults((root / path).read_text())]
-    return errors
+def simulation_import_errors(root, paths):
+    """The standalone profile and the repository guard use the same Rust module decisions."""
+    return [f"{path}:{line}: outside deterministic simulation" for rule, path, line
+            in rust_imports.scan(root, paths, None) if rule == "simulation-import"]
 
 
 def package_configuration_errors(entry, allowed):
     manifest = ROOT / entry["manifest"]
     module = entry.get("rules_module", False)
-    return configuration_errors(
+    errors = configuration_errors(
         manifest.parent, tomllib.loads(manifest.read_text()),
         {ENGINE} if module else allowed, module,
         entry["profile_exemptions"] if entry.get("profile_base") else None)
+    if manifest.parent.name in TIER_2A:
+        paths = sorted(p.relative_to(ROOT).as_posix() for p in (manifest.parent / "src").rglob("*.rs"))
+        errors.extend(simulation_import_errors(ROOT, paths))
+    return errors
 
 
 SDK_RULE_PARAMETER_LINT = re.compile(
@@ -159,9 +135,6 @@ def configuration_errors(directory, manifest, allowed, sdk_module=False, exempti
             attribute += r"[^\]]*\b(?:disallowed_\w+|float_arithmetic)\b"
         if re.search(attribute, source):
             errors.append(f"suppressed lint: {path.name}")
-        if (package in TIER_2A and path.is_relative_to(directory / "src")
-                and not shape_matchers.test_file(path.relative_to(directory))):
-            errors.extend(f"{path.name}: {error}" for error in simulation_faults(source))
         if path.relative_to(directory).as_posix() == exemptions.get("environment_source"):
             declaration = exemptions["environment_declaration"]
             if source.splitlines().count(declaration) == 1:
@@ -241,13 +214,31 @@ def validated():
     return checked
 
 
+def build_conditions(source):
+    """Read the whole cfg expression, including a formatted cfg!, with literals masked for balancing."""
+    if "cfg" not in source:
+        return
+    code = shape_matchers.mask(source, strings=True)
+    comments = shape_matchers.mask(source)
+    for call in CFG.finditer(code):
+        depth, end = 1, len(code)
+        for bracket in DELIMITERS.finditer(code, call.end()):
+            depth += 1 if bracket[0] in "({[" else -1
+            if not depth:
+                end = bracket.start()
+                break
+        for term in BUILD_CONDITION.finditer(code, call.end(), end):
+            if term[0] == "target_arch" and re.match(r'\s*=\s*"wasm32"', comments[term.end():end]):
+                yield 'target_arch="wasm32"'
+            else:
+                yield term[0]
+
+
 def builds_that_differ(directory):
     """This Mac's build, and those the package's own source can tell from it: the lints read the same code in the rest."""
     asked = set()
     for path in directory.rglob("*.rs"):
-        for line in path.read_text().splitlines():
-            if re.search(r"\bcfg(?:_attr)?\b", line):
-                asked.update(re.sub(r"\s", "", condition) for condition in BUILD_CONDITION.findall(line))
+        asked.update(build_conditions(path.read_text()))
     if not asked:
         return [("native", "dev")]
     if asked == {'target_arch="wasm32"'}:

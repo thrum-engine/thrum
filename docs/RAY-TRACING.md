@@ -6,25 +6,25 @@ this way and what it cannot do yet.
 
 ## Who asks today
 
-- **Every scene on the sky kit and every 3D game made with the public SDK asks, without being told to.**
-  `Look::standard()` wants bounced light from the probe volume and a map traced round each lamp, so the host asks the device
-  for ray queries and prefers the Apple tile recipe where it gets them (`crates/thrum-render/src/look.rs`,
-  `crates/thrum-app/src/sky.rs`, `crates/thrum-game/src/game/play/hosted.rs`). It is a preference: a device without rays traces
-  the probes' rays in a shader, and draws the lamps' maps.
+- **The standard 3D look requests ray queries.** Bounced light uses a probe volume and each lamp can use a traced map.
+  The [SDK host](../crates/thrum-game/src/game/play/hosted/shell.rs) and the
+  [scene fixture](../tests/scene-kit/src/sky.rs) take device preferences from the look.
+  When the device lacks ray queries, a shader traces the probe rays and draw passes produce the lamp maps.
 - **Traced Sun and ambient occlusion are off until a scene asks.** The standard look uses shadow maps and screen-space
   occlusion.
 - **`Look::reference()` asks for nothing.** Exact comparisons and cost runs use it.
 
 ## Ask
 
-Rays need two things from the host before the device opens, and a request on the scene before it is prepared.
+For a custom `thrum_app::Game`, return a [`HostApp`](../crates/thrum-app/src/host.rs) from `Game::host_app`.
+The shell reads it before opening the device.
 
-1. Return `HardwareFeature::RayQuery` from `Game::hardware_requests`, with `required: false` for a preference. A required
-   feature the device lacks refuses the launch.
-2. Return the same feature from `Game::prefer_apple_tile_with`. Only the Apple tile recipe traces. An explicit
-   `THRUM_RECIPE=portable` or `THRUM_RECIPE=apple-tile` always wins over the preference.
-3. Set the request. On the sky kit both host calls follow the look, so this is the only step, and it reaches occlusion and
-   probes only. A host that fills its own `SyntheticScene` can set all of them:
+1. Add a request for `HardwareFeature::RayQuery` to `HostApp::hardware`. Use `required: false` for a preference.
+   A missing required feature prevents launch.
+2. Include that feature in `HostApp::prefer_apple_tile_with`. An explicit `THRUM_RECIPE=portable` or
+   `THRUM_RECIPE=apple-tile` overrides the preference.
+3. Set the request on the scene. The sky fixture derives the device requests from its look. A host that
+   fills its own `SyntheticScene` can set each field below.
 
 | Field of `SyntheticScene` | What it gives | Without rays |
 |---|---|---|
@@ -46,7 +46,7 @@ which the plain `environment_products()` lacks.
 
 ## See what you got
 
-On the sky kit, read the line printed to standard error when the scene is prepared, or call `SkyGame::observe_look`:
+The sky fixture prints the resolved look at preparation. Tests can also call `FixtureScene::observe_look`.
 
 ```text
 reconstruction MetalFX, occlusion screen-space, bounced light probes, reflections screen-space, bloom on; AppleTile recipe
@@ -54,7 +54,7 @@ reconstruction MetalFX, occlusion screen-space, bounced light probes, reflection
 
 A fallback names its reason there, such as `bounced light probes traced in a shader (no hardware rays: MissingRayQuery)`.
 
-On any host, `FrameHost` answers `ray_structure_selection()`, `ambient_occlusion_selection()`,
+On any host, [`RenderWorld`](../crates/thrum-render/src/runtime/account.rs) answers `ray_structure_selection()`, `ambient_occlusion_selection()`,
 `global_illumination_selection()` and `hit_radiance_selection()`. The reasons are in `RayStructureSelection`
 (`crates/thrum-render/src/capabilities.rs`):
 
@@ -68,7 +68,7 @@ Chrome has no ray queries. A shader traces the probes' rays there, and nothing e
 
 ## Turn the quality up or down
 
-`FrameHost::quality_knobs()` lists the controls a prepared scene has, and `set_quality_knob(name, value)` changes one
+[`RenderWorld::quality_knobs()`](../crates/thrum-render/src/runtime/quality.rs) lists the controls a prepared scene has, and `set_quality_knob(name, value)` changes one
 before the next frame.
 
 | Control | Range | Start | What it buys |

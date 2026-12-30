@@ -1,9 +1,10 @@
 # Write an engine scene
 
-An engine scene is written against the engine's own crates. Write one when you work on the engine and
-[the public SDK](../book/README.md) does not reach the feature yet, or to show a feature on its own. Make a game with the SDK.
-What an engine scene gives you, and the SDK's 3D does not yet, is the whole standard look, cooked glTF models, clouds,
-water and lamps.
+Use the [public SDK](../book/README.md) to make a game. The [starter](../examples/starter/README.md) builds a game
+from the same definition in tests and in play.
+
+An engine scene exercises a renderer or platform contract directly. The sky scenes in
+[`tests/scene-kit`](../tests/scene-kit/src/sky.rs) are frozen integration fixtures. Keep that dependency in tests.
 
 ## Start from the nearest one
 
@@ -17,16 +18,13 @@ water and lamps.
 | A match between machines, in windows | `tests/match-proof`, with [the session page](SESSION.md) |
 
 `./dev scene <folder>` builds the scene and the cooker, cooks the folder's `assets/`, watches them and opens the window.
-`--web` serves the same source to Chrome. A 3D scene needs no more than the sky kit, `thrum_app::sky`: controls, a camera,
-meshes and a look. The starter's README teaches it, with reloading, parameters, pictures without a window and the frame
-profiler.
-
-`tests/v1-game` is not a place to start. It is the engine's proving ground, and its content is frozen because checks
-compare against it.
+For an existing scene, `--web` serves the same source to Chrome. The fixture crate provides
+`thrum_scene_kit::sky::FixtureScene` for tests that require a camera, meshes and a particular look.
+`tests/v1-game` is a comparison fixture. Preserve its content so the existing checks remain comparable.
 
 ## Ask a running scene
 
-`thrum mcp` opens a kit scene the way it opens a game, off-screen and with no window, so an agent can turn a control, step
+`thrum mcp` opens a scene fixture the way it opens a game, off-screen and with no window, so an agent can turn a control, step
 the clock, look, and ask why. Build the tool with `./dev cargo build -p thrum-cli` and start `target/debug/thrum mcp` at the
 repository root. In a scene's own folder, `start` needs no `folder`.
 
@@ -72,15 +70,17 @@ busy Mac. Two limits:
 - Water, clouds, air and the lights cannot be left out on their own. Leaving another part out prepares the scene again,
   so foam and other effects that build up start over.
 
-## When the kit is not enough
+## Exercise the platform directly
 
-Implement `thrum_app::Game` yourself when you need your own world, renderer source or interface. `prepare` receives the
-open device and returns a prepared `FrameHost`. Two things are then yours that the kit does for you:
+In a low-level harness, implement [`thrum_app::Game`](../crates/thrum-app/src/game.rs). Its `host_app` declares
+the scene kind, hardware requests, recipe preferences and display capability before the platform opens a device.
+Use the selected `DeviceContext` and matching queue in `prepare`. The resulting `Prepared` contains a `RenderWorld`.
+Each camera has its own `RenderView` and history.
 
-- **Take the standard look.** Give `Look::standard()` to the scene with `Look::request`, to each view with `Look::dress`
-  and to the atmosphere with `Look::light`, and return its `hardware_requests` and `prefer_apple_tile_with` from your
-  `Game`. A bare `SyntheticScene` has no occlusion, bounced light, reflections or bloom, and nothing says so.
-- **Answer every hook your scene needs.** One you leave at its default does nothing.
+- For the standard 3D look, use `Look::request` for the scene, `Look::dress` for each view and `Look::light` for
+  the atmosphere. Copy the look's hardware requests and tile preferences into the same `HostApp`.
+- For sprites, follow the [2D example](SPRITE-SCENES.md). For world timing, follow the
+  [match fixture](../tests/match-proof/src/windowed.rs).
 
 ## Draw cooked assets
 

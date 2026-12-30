@@ -58,6 +58,58 @@ Where consumers must agree, one module is the authority, and the others approxim
 Derived quantities follow their source. Displacement and its shading normal need compatible derivatives, and a
 changing frequency needs an integrated phase. Detail is resolved, filtered or statistical, and never counted twice.
 
+## Check whether observation changes the result
+
+Submit a pausing menu at tick 6, step to 7, rewind to 2, then submit it again. A new game at 2 pauses
+on its next step. The restored game must do the same. Read the label after that step. Calling
+[`texts()`](../../../../crates/thrum-game/src/game/host/screen/harness.rs) before rewinding can submit
+another interface and acknowledge the old request. That extra picture can hide the bug.
+
+## Separate commit time from animation time
+
+Step once, pause for two ticks, resume and step once more. Hold the next rules result while drawing.
+The published page has committed tick 4. Animation has advanced two ticks. Compare epoch, timeline and
+commit tick at the [source](../../../../crates/thrum-game/src/game/play/hosted/clock.rs) and the
+[picture reader](../../../../crates/thrum-game/src/game/play/hosted/picture.rs). If they disagree, trace the
+first conversion between clocks. A retry or a looser page check would hide a stale publication.
+
+## Identify the source of the next tick
+
+Pause the first recorded tick. Step with the developer tool and compare the pause and digest with
+[normal playback](../../../../crates/thrum-game/src/game/recording.rs). If a check fails after the world
+commits, record that tick and ask for another step. A refused replay must stay stopped. A second tick of
+live input points to the transition that discarded the cursor. Also test a refusal before the commit.
+Only the failure after commit can have advanced the tick.
+
+## Follow a worker fault back to its rule
+
+Two games can fail in the same rule with the same text. Make their entities different and order the failures
+with a channel. Check the original panic payload, the entity each caller reports and what a later successful
+job observes on the reused thread. [The fault tests](../../../../crates/thrum-game/src/fault/tests.rs)
+show the case. Matching by text loses the identity of the invocation.
+
+## Trace a rewind through both viewers
+
+Give only the second camera a kick. Rewind before displaying another picture. Check the two depths,
+shake and the first press after replacing the event baseline. A prediction correction can keep an effect
+that is still playing. A change to a different branch discards the old effect and pending requests.
+
+[Presentation](../../../../crates/thrum-game/src/presentation.rs) computes the retained prefix once.
+Each callback gets the whole viewer slice, so readers in a second scene move with the branch.
+
+```rust
+// From crates/thrum-game/src/presentation.rs
+let lost = events.truncate(tick);
+let counts = events.counts_through(Some(tick));
+for callback in frames.iter().flatten() {
+    callback.rewind(&mut self.viewers, tick, &counts, lost);
+}
+```
+
+Check the retained prefix and a replaced baseline separately. Test the primary viewer alone as a control.
+Compare the same sequence without a diagnostic draw. Reading the interface can submit another picture and
+hide the gap between a request and its acknowledgement.
+
 ## Check the correction
 
 Write a test that exposes the broken relationship, against an analytic or independent reference where one exists.

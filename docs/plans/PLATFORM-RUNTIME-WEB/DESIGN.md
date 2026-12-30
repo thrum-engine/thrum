@@ -132,7 +132,7 @@ renderer; the film takes its place.
 
 If the scene's script exports `create_game_scene(canvas, store, files)`, the page calls it, and that scene fetches its
 own data and sizes its own canvas. Otherwise the page calls `open_scene(canvas, store)`, which every scene registered
-with `thrum_app::sky::run` has. Either returns a page object with the methods `export_page_methods!` writes.
+with the test fixture's `thrum_scene_kit::sky::run` has. Either returns a page object with the methods `export_page_methods!` writes.
 
 Scenes read launch parameters from the page's address. The page therefore lends them the description's parameters before
 the script loads, and gives the visitor's address back at the first picture or a failure.

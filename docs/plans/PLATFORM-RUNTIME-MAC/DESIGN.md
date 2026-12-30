@@ -22,9 +22,9 @@ the quality governor, output scale and frame rate as policy. This page owns the 
 | Query workers | Shares of large world queries | `thrum_core::sim` |
 | File watch | Reading watched files | `../file_watch.rs` |
 
-**Only a game that starts its own lane has one**, as `tests/v1-game` does. Every SDK game and every scene opened with
-`thrum_app::sky::run` steps its world on the render owner (`Prepared::inline`, `../inline_lifecycle.rs`). For those,
-anything that holds the render owner holds the game too, and a tick runs only when main sends a frame.
+**Only a game that starts its own lane has one.** The `tests/v1-game` fixture does. The SDK and
+`thrum_scene_kit::sky::run` use `Prepared::inline` (`../inline_lifecycle.rs`). For those games, a tick runs when
+the main thread sends a frame to the render owner. Blocking that owner delays the tick.
 
 Main and the render owner talk through one request slot and one reply slot, `thrum_render::frame::FrameWorker`. Main
 sends no second job while one is out, so there is no queue to grow and no stale frame to catch up on. A reply wakes main
@@ -100,8 +100,9 @@ A 3D game at full screen on a panel faster than 60 Hz takes its output scale fro
 slow](../APPLE-PRESENTATION/DESIGN.md#full-screen-runs-at-the-panels-own-rate). 2D is always native, because a sprite scene has one output pixel for each backing pixel.
 `Config::mac_output_scale` forces a scale.
 
-Extended brightness is on only when `Game::supports_edr` says so, which no SDK game does. `display.rs` samples
-the headroom on main and leaves it in one atomic.
+The [SDK host](../../../crates/thrum-game/src/game/play/hosted/shell.rs) sets `HostApp::supports_edr` to true.
+The selected surface and display headroom determine what the window can show. `display.rs` samples headroom
+on the main thread.
 
 ## Frame threads
 

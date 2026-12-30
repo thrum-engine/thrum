@@ -683,6 +683,63 @@ test_role="fixtures"
                     found = {rule for rule, hits in sites.items() if hits}
                     self.assertEqual(found, set(expected), sites)
 
+    def test_simulation_resolves_aliased_clocks_and_collections(self):
+        for body in (
+            "fn read(){ use std::time as clock; clock::Instant::now(); }",
+            "use std::{time as system}; fn read(){ system::Instant::now(); }",
+            "use std::time::*; fn read(){ SystemTime::now(); }",
+            "use std::collections::{self as map}; type Index = map::HashSet<u8>;",
+            "use std::collections::hash_map::*; type Index = HashMap<u8, u8>;",
+            "use std::collections as map; use map::HashSet;",
+            "use std::*; fn read(){ time::Instant::now(); }",
+        ):
+            self.runtime_case("nav", {"world.rs": "#[cfg(windows)] mod native {" + body + "}"}, {"simulation-import"})
+            self.runtime_case("audio", {"world.rs": body}, set())
+        for body in (
+            "fn read(){ use std::time::*; struct Instant; let _ = Instant; let _ = Duration::ZERO; }",
+            "mod safe { pub struct Instant; } fn read(){ use std::time as clock; let _=clock::Duration::ZERO; }"
+            " fn local(){ use self::safe as clock; let _=clock::Instant; }",
+            "use std::time::*; struct Instant; fn read(){ let _ = Instant; let _ = Duration::ZERO; }",
+            "use std::{collections as map}; type Index = map::BTreeMap<u8, u8>;",
+            "#[cfg(test)] mod tests { use std::time as clock; fn read(){ clock::Instant::now(); } }",
+        ):
+            self.runtime_case("core", {"world.rs": body}, set())
+
+    def test_simulation_rechecks_unchanged_consumers_of_reexports(self):
+        base = "crates/thrum-npc/src/"
+        (self.root / "target").mkdir()
+        provider, caller = base + "clock.rs", base + "run.rs"
+        self.write(base + "lib.rs", "mod clock; mod run;")
+        self.write(caller, "use crate::clock::source as clock; fn read(){ clock::SystemTime::now(); }")
+        local = "pub mod source { pub struct SystemTime; impl SystemTime { pub fn now(){} } }"
+        for source in (local, "pub use std::time as source;", local):
+            self.write(provider, source)
+            for only in ([provider], [caller], None):
+                sites = shapes.inventory(self.root, only)[1]
+                self.assertEqual(sites["simulation-import"], [] if source == local else [(caller, 1)])
+
+    def test_one_file_can_be_the_portable_fallback_and_a_test_module(self):
+        base = "crates/thrum-core/src/"
+        (self.root / "target").mkdir()
+        parent, body = base + "profile/lanes.rs", base + "profile/lanes/plain.rs"
+        self.write(base + "lib.rs", "mod profile;")
+        self.write(base + "profile.rs", "mod lanes;")
+        self.write(body, "thread_local! { static LOCAL: Cell<u8> = const { Cell::new(0) }; }")
+        for cfg, live in (("test", False), ("not(target_feature=\"simd128\")", True),
+                          ("all(test, windows)", False), ("any(test, windows)", True)):
+            self.write(parent, f'#[cfg_attr({cfg}, path="lanes/plain.rs")] mod register; #[cfg(test)] mod plain;')
+            for only in ([parent], [body], None):
+                sites = shapes.inventory(self.root, only)[1]
+                self.assertEqual(sites["runtime-registry"], [(body, 1)] if live else [], (cfg, only))
+
+    def test_a_literal_module_path_keeps_its_production_role_and_name(self):
+        body = "thread_local! { static LOCAL: Cell<u8> = const { Cell::new(0) }; }"
+        for cfg, expected in (("#[cfg(test)]", set()), ("#[cfg(windows)]", {"runtime-registry"})):
+            self.runtime_case("audio", {
+                "lib.rs": f'{cfg} #[path="alternate.rs"] mod implementation;',
+                "alternate.rs": body,
+            }, expected | {"path-attribute"}, "lib.rs")
+
     def test_cached_bindings_recheck_changed_bodies_providers_and_corrupt_entries(self):
         base = "crates/thrum-game/src/"
         (self.root / "target").mkdir()

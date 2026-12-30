@@ -1,62 +1,65 @@
 ---
 name: thrum-engineering
-description: "How Thrum's engine code is laid out and written: where each responsibility lives, the shapes the codebase has adopted for recurring jobs and why, and the rules every change keeps. Use when writing, changing or reviewing Rust, WGSL, tests or tools in this repository, or when designing a feature of the engine."
+description: "Maps Thrum engine changes to the code that owns them and the tests that prove them. Use when designing, implementing or reviewing engine features, Rust or WGSL, repository tools or tests in Thrum."
 ---
 
 # Thrum engineering
 
-Thrum is an AI-first, native-first Rust 2D and 3D game engine. Agents write and maintain nearly all of it — pushing
-harder on hardware-native performance and AI discoverability than a human team could maintain alone — so it stays
-workable only if an agent landing cold in any file can guess where things are and how they work. This skill gives you
-that map, the shapes the codebase has adopted for recurring jobs, and the engine facts you could not work out alone.
-[AGENTS.md](../../../AGENTS.md) covers how work runs and [the roadmap](../../../docs/plans/ROADMAP.md) what to work on.
+[AGENTS.md](../../../AGENTS.md) covers how work runs. [The roadmap](../../../docs/plans/ROADMAP.md) sets priorities.
 
-## Extend the shape that exists
+## Find the decision before adding a layer
 
-Most of the code's problems come from one habit: each change copied the nearest working example, so the same
-job is now done three to five ways. GPU data is packed by hand in every GPU crate. Errors come in five shapes. Device
-setup is written once per host. Each copy then drifted from the others. One drift means the sea can never prepare
-on iPhone: the iOS shell asks for fewer storage buffers than the sea needs.
+Follow one input through the code that decides its meaning to the caller that observes it. Put the decision and its
+refusal path in the same module. Pass the result to the next caller as a value. Give it a way to change the state
+only if it owns that change.
 
-So, before you write code that does a recurring job (the table below lists them), find how the codebase does it
-now, starting from the reference file. Extend that. When you find two shapes for one job, use the adopted one. Don't add
-a third. If the adopted shape really doesn't fit, say why in the code's own comment and in the commit; a quiet new
-variant becomes the next agent's template.
+| If the decision depends on | Start here |
+|---|---|
+| Compiling a game | [Game::compile](../../../crates/thrum-game/src/game/host/compile.rs) builds a shared [GameDefinition](../../../crates/thrum-game/src/game/definition.rs). Resolve identifiers against that build's catalogs. |
+| Admitting a tick | [RunSession](../../../crates/thrum-game/src/game/session.rs) owns pending input, recording and settlement. [WorldRun](../../../crates/thrum-game/src/run.rs) advances admitted input in written rule order. |
+| Drawing a picture | [Presentation](../../../crates/thrum-game/src/presentation.rs) samples each viewer while the rules own the world. [LiveHost](../../../crates/thrum-game/src/game/play/hosted/live.rs) connects the platform to the game. |
+| Keeping GPU resources | [DeviceContext](../../../crates/thrum-render/src/capabilities/context.rs) owns one device generation. [RenderWorld](../../../crates/thrum-render/src/runtime.rs) shares scene work. [RenderView](../../../crates/thrum-render/src/runtime.rs) retains one camera's history. |
 
-Clean up older shapes inside the code your task already touches. A repo-wide migration is its own piece of work, not a
-side effect of a fix.
+Use the [host entry points](../../../crates/thrum-game/src/game/host.rs) to find the caller.
+Try to make two consumers disagree on the same input. Change the owner and both callers
+together. [Runtime ownership](references/patterns.md#runtime-ownership) shows the worker handoff.
+[Review](references/review.md#check-the-boundary-the-change-claims) gives inputs that distinguish two implementations.
+
 
 ## Where things are
 
-[Where things live](../../../docs/plans/ARCHITECTURE.md) maps each job to its crates and its design. The parts most work
-touches:
+Follow the crates in [the architecture map](../../../docs/plans/ARCHITECTURE.md).
+[Cargo policy](../../../.config/architecture.toml) separates normal, test and build dependencies.
+Check the edge in the consuming crate, including renamed and platform-specific dependencies. Keep source,
+fixtures and generated includes in the owning crate. Expose data another crate needs through a checked API.
 
-| Path | What lives there |
+| Change | Find the owner |
 |---|---|
-| `crates/thrum-game`, `thrum-derive` | The public Game SDK and its macros. A game depends on this and on no other engine crate |
-| `crates/thrum-cli` | The `thrum` command: new, run, reload, check, shot, export, docs and the agent link `thrum mcp` |
-| `crates/thrum-core` | Simulation: world, schedule, clock, publication pages, snapshot ring, world lanes. No rendering or I/O |
-| `crates/thrum-sim2d`, `thrum-sim3d`, `thrum-dynamics2d`, `thrum-dynamics3d` | Portable collision, movement and rigid bodies |
-| `crates/thrum-render` | GPU runtime (`DeviceContext`, frame graph, `RenderWorld`, presentation, timing, capabilities), the scene renderer, atmosphere and GPU visibility |
-| `crates/thrum-asset`, `thrum-asset-gpu`, `thrum-cook` | Cooked formats and loading; their GPU residency and draws; the authoring-only cooker, never a runtime dependency |
-| `crates/thrum-app` | Platform shells: the native macOS window and render thread, the browser WebGPU shell, the sky kit |
-| `tests/v1-game` | The engine's proving ground, with frozen content its checks compare against. Not the V1 game, which has a repository of its own |
-| `examples/starter`, `stones`, `lighthouse` | Small scenes on the sky kit |
-| `tools/xtask`, `dev`, `scripts/` | `./dev` commands (xtask) and the Python check and capture tools they call |
-| `docs/plans/<MODULE>/DESIGN.md` | Why a module is built as it is. These win over older documents in `docs/design/` |
-| `tmp/<task>/` | Ignored scratch work. Bulk output follows `docs/ASSET-LIFECYCLE.md` |
+| A data identity, save migration or derive | [The data contract](../../../crates/thrum-game/src/data.rs), `thrum-derive` and [the SDK identities](../../../crates/thrum-game/src/ids.rs). Test an existing recording. |
+| A rule, dirty column or rewind | [Simulation](../../../crates/thrum-core/src/sim) owns storage, publication and history. The [simulation checks](../../../scripts/sim2d_profile.py) also cover 2D and 3D physics, land, navigation and NPCs. |
+| An asset, GPU product or shader | Keep the format in `thrum-asset`, sheet and effect parsing in `thrum-schema`, authoring in `thrum-cook`, residency in `thrum-asset-gpu` and CPU shader inspection in `thrum-shader-check`. The renderer's `synthetic` module draws production scenes. |
+| A new window or browser behaviour | Start with [HostApp](../../../crates/thrum-app/src/host.rs) and the [submission lease](../../../crates/thrum-app/src/ios_lease.rs). Keep platform policy out of rules. |
+| A game-facing change | Keep `Game::run` and `Game::test` in the same `thrum-game` crate. Exercise the public SDK in `examples/starter`, `examples/stones` or `examples/lighthouse`. `tests/v1-game` holds frozen fixtures. |
+| A CLI change | Follow the command in `thrum-cli` through the [precompiled sets](../../../crates/thrum-engine/engine.rs) and [profile checks](../../../scripts/cargo_profiles.py). The CLI and headless simulation must build without a renderer. |
 
-One name misleads: `thrum-render`'s `synthetic` module is the production scene renderer.
+## Guard the change
 
-Engine crates never depend on a game, an example or a tool. That includes compile-time reach: a `#[path]`,
-`include_str!` or `include_bytes!` that points outside the crate's own folder is a hidden dependency that neither
-Cargo nor `architecture.toml` sees. The same goes for one engine crate reading another's private files.
+1. Reproduce the failure on the current checkout. Write the smallest case that would still fail with the
+   old owner. Use an extra world, a second eye, a withheld reply or a discarded frame to expose stale state.
+2. Keep the game dependency order from identity and definitions through simulation, session, presentation
+   and host. In the renderer, capabilities and graph contracts precede resources, lighting, features and
+   the runtime. Check [the actual module map](../../../scripts/rust_imports.py) for each import.
+3. Run `./dev quick`. It checks unchanged neighbours and the affected isolated feature cases. After removing
+   findings run `python3 scripts/shape_rules.py tighten` and review the paths. Keep module cycles, reverse
+   imports, runtime registries and live-world reads by presenters at zero.
+4. Use [the proof guide](references/building.md) for the full check, the relevant offscreen cases and the
+   independent profile. Test a new refusal beside a case that must still work. Change the contract and the
+   [maturity entry](../../../docs/design/maturity.json) when their claims change.
 
 ## The adopted shapes
 
-Each row names the shape to extend and a file to copy from. [Patterns](references/patterns.md) gives the reason for
-each, the older shapes you will meet and should not copy, and what to do where no shared helper exists yet. Read
-the matching section before you write code that does one of these jobs.
+
+[Patterns](references/patterns.md) pairs each job with a reference and its guard. Start at the matching entry.
 
 | Job | Adopted shape | Reference |
 |---|---|---|
@@ -65,10 +68,10 @@ the matching section before you write code that does one of these jobs.
 | Constants shared with WGSL | Generated into a WGSL prelude from the Rust value | `Profile::shader` in `crates/thrum-render/src/atmosphere/spectrum.rs` |
 | Skipping dear work for some pixels | The test that skips it first reads every slope (`dpdx`, `dpdy`) the work needs. Metal moves slopes that only the skipped work reads into the branch, and the edges of shapes are then shaded at random | `faces_sun` in `crates/thrum-render/src/synthetic.wgsl` |
 | A pixel's choice among cases | A `switch` whose cases fill one variable that the function returns after it. In Chrome on a Mac a case that returns slows the whole program, at pixels that never reach it too: a lamplit room's surfaces took 8.4 ms and not 4.5 | `laid_look` in `crates/thrum-render/src/synthetic/laid/laid.wgsl` |
-| Pipelines | Created through `PipelineDevice::render` / `compute`, which records each creation | `crates/thrum-render/src/device/pipeline.rs` |
+| Pipelines | Use the current generation’s `PipelineDevice` to create render and compute pipelines | [Pipeline entry points](../../../crates/thrum-render/src/device/pipeline.rs) |
 | Pass names | A named `const PASS: &str` in the owning module, used by the graph, timing and benches | `crates/thrum-render/src/visibility.rs` |
 | Device request | `DeviceRecipe` selects the profile, applies restrictions, and returns the device, capability record and fault watch | `crates/thrum-render/src/capabilities/device.rs` |
-| Modules | `foo.rs` plus a `foo/` folder; no `mod.rs` (lint-enforced) | any crate |
+| Modules | Keep the interface in `foo.rs` and declare its private children in `foo/`. Group code that changes for the same reason. | [A module and its children](../../../crates/thrum-game/src/game/play/hosted.rs) |
 
 **Writing a test.** [Patterns' Tests](references/patterns.md#tests) has the layout and GPU test admission.
 - Prove a behaviour on [the smallest world](references/patterns.md#the-smallest-world) that shows it, and test
@@ -76,7 +79,7 @@ the matching section before you write code that does one of these jobs.
 - `./dev quick` runs a new CPU test with nothing to register. It opens no GPU, and neither does `./dev check`: run
   `./dev gpu-tests --changed` before you push a rendering change, and `./dev gpu-tests --short` after a change to a
   shared render or GPU crate.
-- A case that fails under load and passes alone is too slow or waits on the clock: make it smaller.
+- When a case fails only with others, repeat it after the same predecessor. Look for leaked state before changing a timeout.
 - [Step simulated time](references/patterns.md#simulated-time), never wait on the clock.
 - A test file is a module of the package's [one test program](references/patterns.md#an-existing-test-binary).
 - A full-size or long run is [a long test](references/patterns.md#a-long-test). Add one only when nothing smaller shows the fault.
@@ -91,9 +94,7 @@ the matching section before you write code that does one of these jobs.
 
 ## Engine rules
 
-**One owner for each kind of state.** Before you add a producer, look for the existing owner: the one sky and
-atmosphere, the frame contract, the capability registry, cooked products, the maturity ledger. A shared invariant
-belongs in `docs/design/CONTRACTS.md`. Change a contract together with its producers and consumers, in one landing.
+**Shared invariants** belong in [Contracts](../../../docs/design/CONTRACTS.md). Change each contract with its producers and consumers.
 
 **Engine crates hold no game schema.** A crate under `crates/` never names a game's controls, scenes or types. A
 game reaches the engine through public APIs, and the engine reaches a game only through traits the game implements.

@@ -29,10 +29,10 @@ does. A game pours a lake with one line of the SDK.
    the mapped path, and `with_live_waves` accepts a live forcing publication for controlled
    wind changes. The example's [channel builder](../tests/water/src/channel.rs) assembles
    a sea, lake and outlet and prepares them as one contribution.
-4. Where needed, enable foam with `Water::enable_foam` and lend a cooked pattern with
-   `Water::lend_foam_pattern`. Keep the returned input, mailboxes and report before moving
-   `Water` into the frame host. With the sky kit, attach it with `SkyGame::with_contribution`.
-   Forward `Water::sun_path_provider()` through `SkyGame::with_sun_path` if caustics are enabled.
+4. Enable foam with `WaterFeature::enable_foam` and lend a cooked pattern with `WaterFeature::lend_foam_pattern`.
+   Keep the input, mailboxes and report before transferring the feature. In the
+   [dock fixture](../tests/water/src/floating/dock.rs), the scene gets `water.sun_path_provider()` through
+   `FixtureScene::with_sun_path` before `with_contribution` takes the water. Use that order when caustics are enabled.
 
 Open water always draws a surface. A profile can omit waves, or opt into the body query,
 interaction waves, foam, mapped surf and optics. The profile is resolved during preparation,
@@ -180,7 +180,7 @@ individual refusal behavior, read the public `Profile`, `QueryLimits` and intera
 type documentation. Run `cargo doc -p thrum-water --no-deps` from the engine checkout to
 open the API reference locally.
 
-The host lists prepared controls and their invalidations through `FrameHost::quality_knobs`.
+The host lists prepared controls and their invalidations through [`RenderWorld::quality_knobs`](../crates/thrum-render/src/runtime/quality.rs).
 A staged control commits at the next frame boundary. The governor can reduce cache reach or
 cadence, foam extent or cadence, reflection and gather work, mirror count and extent, and
 caustic and shaft budgets. It can also reduce the outer sea mesh density, increase the

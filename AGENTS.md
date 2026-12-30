@@ -4,8 +4,7 @@ Thrum is an AI-first, native-first Rust 2D and 3D game engine, built in public.
 
 ## Pick up here
 
-A new session has these pages and nothing else, and they are kept so that it needs nothing else. Read the first two whole
-before you choose what to do:
+Read the vision and the roadmap before choosing work. Follow the links for the area you change.
 
 1. **[The vision](docs/plans/VISION.md)** holds the goal. Only the owner changes it, and every decision is held against it.
 2. **[The roadmap](docs/plans/ROADMAP.md)** holds the state: [where it stands](docs/plans/ROADMAP.md#where-it-stands),
@@ -50,6 +49,23 @@ is left, and a fault you leave goes to *Known faults*.
 - **When you delegate,** name the model and effort, the outcome, the files that agent owns and the proof. Check the combined
   result yourself.
 
+## Trace a change
+
+[The engineering skill](.agents/skills/thrum-engineering/SKILL.md) links to the Rust declarations.
+Find the decision before adding a layer. Trace an input to its owner and try to make two consumers
+disagree. Add a case that checks the expected value as well as their agreement.
+
+- Compile declarations once into an `Arc<GameDefinition>`. Give each run its own `WorldRun` and
+  `RunSession`. The session admits input, owns the recording and decides when an output is final.
+- Let `Presentation` read a published world and advance each viewer. A bot reads through `BotTurn`.
+  Code that draws a picture must still work while the rules worker holds the world.
+- `LiveHost` connects the game to `thrum-app`. `DeviceContext` owns the device generation, `RenderWorld`
+  shares scene resources and `RenderView` keeps camera history. A failed submission cannot advance it.
+- Protect the dependency order in [the architecture map](docs/plans/ARCHITECTURE.md#dependency-order).
+  Keep owner fields private in their own modules. Classify new modules in [the import check](scripts/rust_imports.py).
+  Use `python3 scripts/shape_rules.py tighten` to record a reduction. Keep production, test and build
+  edges separate in [the crate policy](.config/architecture.toml).
+
 ## Engine rules
 
 - [CONTRACTS](docs/design/CONTRACTS.md) owns the rules shared between crates. Change one with its producers and consumers
@@ -60,7 +76,8 @@ is left, and a fault you leave goes to *Known faults*.
   ([the hardware-native decision](docs/design/decisions/HARDWARE-NATIVE-ENGINE.md)).
 - Work out what is expensive or repeated often before choosing a representation
   ([the performance policy](docs/design/AI-PERFORMANCE.md#performance-investment-from-the-first-design)).
-- Register crates and the crates they may use in `.config/architecture.toml`. Keep public boundaries narrow.
+- For a Cargo or build-set change run the [profile checks](CONTRIBUTING.md#check-a-boundary).
+  Verify each isolated test ran by its full name. A workspace build can turn on the feature under test.
 - The engine builds, tests and ships on its own, and engine crates hold no game types. `tests/v1-game` is the engine's
   proving ground. The V1 game itself is in a repository of its own that is not public, and
   `scripts/game_gate.py` checks it where it is to be had.

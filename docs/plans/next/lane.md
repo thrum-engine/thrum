@@ -263,7 +263,7 @@ engine scenes keep `TickClock`; matches keep the session's clock. It is plain ar
 [`lane-pace.py`](lane-pace.py) runs these rules, and its cases become the unit tests.
 
 `FrameWorld` gains `fn aim(&mut self, next: NextPicture) {}` with an empty default, so its other implementers do not change.
-`FrameHost::advance` and `admit_world` call it just before `world.advance`. `NextPicture` has `lead`, which is the host's
+[`RenderWorld::advance`](../../../crates/thrum-render/src/runtime.rs) and `admit_world` call it just before `world.advance`. `NextPicture` has `lead`, which is the host's
 `presentation_lead`, and `work`, which is the last picture's `render_cpu`.
 
 | Value | How it is made |

@@ -59,6 +59,40 @@ Run an unjudged tier again when the Mac is quieter.
   [sdk_recording.py](scripts/sdk_recording.py).
 - **Shadows against a finite Sun:** `python3 scripts/atmosphere_finite_disk.py`.
 
+## Check a boundary
+
+Find the decision before adding a layer. Follow one input from declaration to the point where it is
+accepted or refused. Make its owner decide once. Pass a prepared value or a read to each consumer.
+Try to make two consumers disagree. For a setting, change a second field while the first reply is in
+flight. Check the values on the host, guest and replay. Matching digests alone can preserve a lost edit.
+
+[The contributor guide](.agents/skills/thrum-engineering/SKILL.md) leads to each owner.
+[The examples](.agents/skills/thrum-engineering/references/patterns.md#runtime-ownership) show which
+borrows cross the boundary. Keep game code in the one public SDK crate. Follow its internal dependency
+order and the renderer's [module map](scripts/rust_imports.py). A module with a parent that changed
+participates in the check even if its own file did not change.
+
+| When you change | Run | Check |
+|---|---|---|
+| A normal, build or test dependency, target or precompiled set | `python3 scripts/repo_check.py --feature-trees` | Exact package closures including the actual web feature sets |
+| A conditional API, its fixture or its Cargo target | `python3 scripts/repo_check.py --isolated-tests` | Each [named case](scripts/cargo_cases.py) ran once with its own features |
+| Shader composition, bindings or graph accesses | `python3 scripts/repo_check.py --stage-budgets` | Four limits per stage, shader costs and hazards on overlapping ranges |
+| Publication, storage, saves, trials or lake stages | `python3 scripts/repo_check.py --work-budgets` | Work counters and compatibility witnesses on the same inputs |
+| The guards themselves | `python3 scripts/test_repo_check.py`, `python3 scripts/test_shape_rules.py`, `python3 scripts/test_shape_ratchet.py` | A changed reader, a changed provider, a legal control and the historical minimum |
+
+`./dev quick` selects the changed paths. To isolate a structural failure, use
+`python3 scripts/repo_check.py --only path/to/file.rs` and
+`python3 scripts/shape_rules.py check --only path/to/file.rs`. Omit `--only` and the path to check the
+whole checkout. Run `python3 scripts/shape_rules.py tighten` after removing a violation and review the
+diff. Do not edit the recorded counts. The [workflow](.github/workflows/check.yml) runs the full guard
+fixtures and package checks.
+
+For one absent-feature check use [the exact package command](.agents/skills/thrum-engineering/references/building.md#prove-an-optional-feature-can-be-absent).
+The ordinary Cargo wrapper also builds `dev-features`. Pass `--no-default-features` to isolate the
+package, then name only the features you need. A filtered run with zero matches gives no evidence.
+Run `./dev check-all` to cover the CPU matrix. After changing an SDK signature, regenerate the book
+with `python3 scripts/sdk_book.py write`, run `./dev check-docs` and execute `./dev slow book`.
+
 ## A game on this checkout
 
 A game outside the repository uses the engine as it is in your checkout, uncommitted edits too, with one line in its

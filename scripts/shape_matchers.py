@@ -21,6 +21,7 @@ RULES = {
     "feature-forwarding": (1, "runtime-ownership", "implement every feature protocol method on FeatureTable, including defaults"),
     "exhaustive-owner": (1, "runtime-ownership", "name every field of a codec, host or capability record"),
     "live-authority": (1, "runtime-ownership", "pass a published value or BotTurn to this reader"),
+    "simulation-import": (1, "runtime-ownership", "pass measured inputs to rules and use ordered collections"),
     "runtime-registry": (1, "runtime-ownership", "keep mutable state with the run, viewer or device that owns it"),
     "flat-shader": (1, "shader-source", "compile sprite and presentation programs through FlatShader"),
     "shader-sniff": (1, "runtime-ownership", "select shader modules from the scene's typed configuration"),

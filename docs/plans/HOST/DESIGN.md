@@ -1,4 +1,4 @@
-# Hosting a game: the device, the shells and the sky kit
+# Hosting a game across devices and platform shells
 
 This module is everything between a game and the platform it runs on. It opens the graphics device, runs one game type in a
 Mac window, on a web page or off-screen, and gives a new scene its controls, its reload and its profiler. A game maker meets
@@ -7,7 +7,7 @@ it as "the same scene opens everywhere, says what went wrong and can be tuned wh
 Paths are inside `crates/thrum-app/src/` unless they start with `crates/`. The window's own rules are in
 [PLATFORM-RUNTIME-MAC](../PLATFORM-RUNTIME-MAC/DESIGN.md), the page's in [PLATFORM-RUNTIME-WEB](../PLATFORM-RUNTIME-WEB/DESIGN.md)
 and the phone's in [PLATFORM-RUNTIME-IOS](../PLATFORM-RUNTIME-IOS/DESIGN.md). [Engine scenes](../../ENGINE-SCENES.md)
-teaches the kit.
+explains how the test fixtures use these contracts.
 
 ## The shape
 
@@ -19,35 +19,39 @@ teaches the kit.
 | `WorldLifecyclePolicy` | Pause, overload and resume | `crates/thrum-core/src/sim/world_lifecycle.rs` |
 | `surface_action` | What a surface result means: draw, skip or reconfigure | `surface.rs` |
 | `FrameRequest`, `FrameReply` | One frame asked of a render owner, and its answer | `frame.rs` |
-| `SkyGame` | A `Game` made from a camera, a look and a list of contributions | `sky.rs`, `sky/` |
+| `HostApp` | Declares scene kind, hardware requests, tile preferences and extended range for every open | [`host.rs`](../../../crates/thrum-app/src/host.rs) |
+| `FixtureScene` | Exercises a camera, look and contributions in integration tests | [`tests/scene-kit`](../../../tests/scene-kit/src/sky.rs) |
 | `Controls` | Typed settings with a panel on the Mac and on the page | `crates/thrum-controls/` |
 | The profiler | Rows of frame costs, in the same panel | `profile.rs`, `profile/` |
 
-The iPhone shell shares the device recipe, the lifecycle policy, the surface rule and the frame types. It has a contract of
-its own, `MobileGame` (`ios/game.rs`), because UIKit owns its loop.
+Both `Game::host_app` and `MobileGame::host_app` return the same `HostApp` description. UIKit drives the phone
+loop through [`MobileGame`](../../../crates/thrum-app/src/ios/game.rs). The
+[SDK adapter](../../../crates/thrum-game/src/game/play/ios.rs) implements that contract.
 
 ### How a frame passes through a `Game`
 
-1. `prepare` builds the scene and the world once, on the first device. After a lost device the game's `replay` gives the
-   whole state of the picture again, so a game must keep what it has asked for.
+1. The shell reads `host_app`, opens a device and gives it to `prepare`. The resulting `Prepared` holds a
+   `RenderWorld`. After a loss, `replay` supplies the current picture settings for the replacement device.
 2. The host takes the game's edits (`take_edits`, `frame_edits`) on the main thread and hands them to the render owner,
    which calls `apply`.
 3. The world steps, the frame is drawn, and `readback` collects what the game wants to see of it.
 4. `observe` gives that back to the game on the main thread. An answer older than the latest edit is dropped, so it cannot
    undo the edit. `observe_frame` gives the game the finished timings.
 
-`prepare` may return a world that the render owner steps itself (`Prepared::inline`). Every SDK game and every `SkyGame` does.
+`Prepared::inline` lets the render owner step the world. The SDK and the sky fixture use this path.
 `tests/v1-game` runs its world on a thread of its own.
 
 ### Who owns each kind of state
 
 | State | Owner |
 |---|---|
-| Device, first loss and first error | `DeviceWatch`, one for each device |
+| Device limits, features and timestamp capacity | `DeviceContext` for one device generation |
+| First device loss and first error | `DeviceWatch`, one for each device |
+| Shared scene and camera histories | `RenderWorld` owns the shared scene. Each `RenderView` keeps its own history. |
 | Whether time is running | `WorldLifecyclePolicy`, called by each shell |
 | The value of a control | `Controls`. The panel, the page and the game read it and keep no copy |
-| Timings | the frame host in `thrum-render`. The profiler only shows them |
-| The look, and what became of it | `Look` in `thrum-render`, and `FrameHost::resolved_look` |
+| Timings | `RenderWorld` in `thrum-render`. The profiler displays them |
+| The look, and what became of it | `Look` in `thrum-render`, and [`RenderWorld::resolved_look`](../../../crates/thrum-render/src/runtime/account.rs) |
 
 ## Decisions that bind
 
@@ -61,8 +65,8 @@ request anywhere else.
   default limits.** A page uses `Page`, which is `Portable` with as many images and buffers for a shader stage as the browser
   offers. A light step that has only WebGPU's 16 gives up the bounce of near surfaces first and then its reflections
   (`fit_lights`). A game may add compressed textures. If the browser refuses them, the device is opened once more without them.
-- **Ray queries and mesh shaders are in neither profile.** A game names them in `Game::hardware_requests`, and only the Mac
-  window and headless Mac devices ask for them. An effect that needs one falls back if nobody asked.
+- **Ray queries and mesh shaders are in neither profile.** A game includes them in `HostApp::hardware`.
+  The Mac window and the offscreen Mac runner request them when opening the device. An optional effect can fall back.
 - **A `DeviceRestriction` may lower a profile and never raise it.** That is how a test proves an effect refuses a small device.
   A shell uses one only for a deliberate fault or to open a replacement device with fewer features.
 - **A GPU error is recorded and the game lives.** wgpu's own default is to abort. `DeviceWatch` keeps the first loss and the
@@ -84,8 +88,9 @@ machine records a different tick for the same picture.
 A scene's source is the same file on the Mac, in Chrome and off-screen. A separate web starter lost, because every scene
 would then be written twice. `examples/starter` has no code for one target.
 
-**A wrapper round another `Game` must forward every method.** Many have defaults, so a forgotten one compiles and does
-nothing. Forgetting `hardware_requests` or `prefer_apple_tile_with` silently turns ray effects off.
+**A wrapper around another `Game` forwards `host_app` as a whole.** The trait requires that method. When adding a
+platform hook with a default, test that the wrapper forwards it too. Compare the selected recipe in a window and in
+an offscreen run with the same device capabilities.
 
 `Offscreen<G>` draws into a texture. It shows what the game draws and proves nothing about windows, display timing or
 colour on a panel.
@@ -117,14 +122,14 @@ and in a different direction each time. What still moves between readings of the
 three times that is `uncertain`, and one under 2 percent is nothing. Parts that would change what the scene is, such as the
 water or the Sun, are not left out.
 
-### The sky kit starts from the standard look
+### How a fixture chooses a look
 
-`SkyGame::new(controls, camera, update)` begins with `Look::standard()`, and `with_look` replaces it. The kit prints what each
-request became once at the start, with the reason for each fallback. Read that line first when a picture is missing something.
-Directions: +Y is up, north is −Z, east is +X, and distances are in metres.
+`FixtureScene::new(controls, camera, update)` starts with `Look::standard()`. Use `with_look` to replace it.
+The fixture prints each selection and any fallback reason at preparation. Read that line when an effect is missing.
+Positive Y is up, north is negative Z, east is positive X and distances are in metres.
 
-Choose a device for a headless picture with `SkyGame::headless_device`. It states the same preferences as the window, so both
-get the same recipe.
+`FixtureScene::headless_device` uses the same preferences as the window. `HostApp::recipe` describes the request,
+and `HostApp::resolve` applies preferences to the device that opened.
 
 ### Controls have one model
 
@@ -144,7 +149,7 @@ It shows the timings the frame host already collects. A second timer would disag
 - **Timestamps are read back in a later submission,** after the frame has finished (`resolve_if_ready` in
   `crates/thrum-render/src/timing.rs`). Reading them in the frame's own submission would save one, but Metal then returned
   stale or zero times (M3 Max, November 2026).
-- **Off costs nothing.** `FrameHost::set_timing_requested(false)` stops the GPU timestamps. Hiding the rows alone would go on
+- **Off costs nothing.** [`RenderWorld::set_timing_requested(false)`](../../../crates/thrum-render/src/runtime/frame_timing.rs) stops the GPU timestamps. Hiding the rows alone would go on
   paying for them. A run that writes a report keeps timing on.
 - **A missing number shows its reason, never zero.** The causes are no timestamp support, timing off, a faulted batch, or no
   recent frame. Chrome rounds to 0.1 ms, so a cheaper pass reads "< 0.1 ms".
@@ -160,9 +165,9 @@ It shows the timings the frame host already collects. A second timer would disag
   tile recipe is already running. Only a look with rays, or one that is governed, asks for that recipe
   (`Look::prefer_apple_tile_with` in `crates/thrum-render/src/look.rs`), and only on a Mac that has them. The standard look
   has rays, for its light probes, and so does a governed one. Any other Mac scene gets the portable recipe. The line printed at
-  the start names the recipe and not the lost request. The preference is applied in two places, `app/device.rs` for the
-  window and `sky/capture.rs` for headless pictures, so change both or a capture stops matching the window.
+  the start names the recipe. Check `DeviceContext::preferred_recipe_declined` to explain a fallback and compare the
+  [window](../../../crates/thrum-app/src/app/device.rs) and [fixture](../../../tests/scene-kit/src/sky/capture.rs) paths.
 - `Game` holds several methods that only the Mac window calls, such as `window_device_fault`.
 - A still scene is drawn at the display's full rate. Nothing idles the host.
 - The shells print faults and keep nothing for the next start, so a crash leaves no report.
-- `MobileGame` is separate from `Game`, and nothing adapts one to the other, so a `SkyGame` does not open on a phone.
+- A low-level scene that implements only `Game` still needs a `MobileGame` adapter for UIKit.

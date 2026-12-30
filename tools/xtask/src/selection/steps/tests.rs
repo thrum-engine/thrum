@@ -77,6 +77,7 @@ fn quick_runs_the_guard_fixtures_when_a_guard_or_its_dependencies_change() {
         ("cargo_profiles.py", "test_repo_check.py"),
         ("cargo_cases.py", "test_repo_check.py"),
         ("cargo_sources.py", "test_repo_check.py"),
+        ("runtime_owners.py", "test_repo_check.py"),
         ("test_repo_check.py", "test_repo_check.py"),
     ];
     let changes = inputs.map(|(script, _)| format!("scripts/{script}"));

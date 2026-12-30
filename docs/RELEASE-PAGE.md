@@ -44,15 +44,15 @@ the page warns the visitor first: a preset's first use can hold the page still f
 
 ## A scene that fetches its own data
 
-A scene registered with `thrum_app::sky::run` needs only the description. One with data of its own exports
-`create_game_scene(canvas, store, files)`, where `store` and `files` are addresses. It must:
+A fixture registered with `thrum_scene_kit::sky::run` needs only the description. A custom scene can export
+`create_game_scene(canvas, store, files)`, where `store` and `files` are addresses.
 
-- read its store with `thrum_app::web::read_exported_store`, and give the result to `thrum_app::sky::use_store` if it builds
-  a `SkyGame` with cooked meshes;
-- set the canvas's pixel size itself if the page's choice is wrong for it;
-- return a page object with the calls `export_page_methods!` writes. If its content arrives after it is prepared, answer
-  `Game::content_drawn`, or the poster lifts on an empty scene;
-- not throw when a later file fails to arrive.
+- Read the store with `thrum_app::web::read_exported_store`. The
+  [browser fixture](../tests/scene-kit/src/sky/browser.rs) passes the result to `use_store` for cooked meshes.
+- Set the canvas's pixel size if the page's choice is wrong for the scene.
+- Return a page object with the calls `export_page_methods!` writes. If content arrives after preparation,
+  answer `Game::content_drawn` so the poster stays up until the scene is visible.
+- Handle later file failures without throwing.
 
 ## Check it
 

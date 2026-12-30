@@ -2,23 +2,74 @@
 
 What proves a feature here, how capture works, and which claims need which evidence.
 
+## Prove an optional feature can be absent
+
+A workspace build can enable an optional dependency through another package. Run
+`python3 scripts/repo_check.py --feature-trees` for the dependency graph and
+`python3 scripts/repo_check.py --isolated-tests` for the named cases. The
+[case list](../../../../scripts/cargo_cases.py) pairs each test with its binary, feature set and inputs.
+The [launcher](../../../../dev) adds `dev-features/lines` to a normal package run. For example,
+`--features multiplayer` alone also enables the development link. To test a retail multiplayer build, pass
+`--no-default-features --features default,multiplayer`. For a minimal build, omit `default` too.
+
+For one case, use its listed target and exact path. This command checks a recording without optional features.
+
+```sh
+./dev cargo test --offline --locked --package thrum-game --lib --no-default-features \
+  game::recording::sent::tests::a_packed_recording_names_the_missing_feature -- --exact
+```
+
+Read the fully qualified case name and its result. Require one pass. Zero cases leave the behaviour untested.
+
+For a solo game with its defaults, run a test in the integration binary. This also builds the SDK fixture
+program. Compiling just the library misses guest-only imports in either target.
+
+```sh
+./dev cargo test --offline --locked --package thrum-game --test it --no-default-features --features default \
+  water3d::raising_one_lake_moves_its_shore_without_a_level_build -- --exact
+```
+
+For a web feature, compare the [page sets](../../../../crates/thrum-cli/tests/fixtures/page-features.tsv)
+with [the CLI recipes](../../../../crates/thrum-engine/engine.rs) and check the matching wasm target.
+The indoor page includes `pinned-metal`. Enabling weather through that feature would ship clouds indoors.
+
+For a worked Rust example, copy a short section from the owner or its test. Start the block with `// From`
+and the repository path. If setup and the assertion live apart, show [two short excerpts](patterns.md#logic-without-a-device).
+`./dev check-docs` compares each excerpt with its source. Use prose for the steps between them.
+
+
+## Check the shipped build
+
+The [build sets](../../../../crates/thrum-engine/engine.rs) describe what a customer receives.
+`tools/dev-features` keeps local builds warm. Run `./dev cargo tree -p thrum-cli --all-targets --no-default-features`
+and `./dev cargo tree -p thrum-game --all-targets --no-default-features` when tracing an unexpected GPU edge.
+Check development and build dependencies too. The full tree check uses exact workspace membership.
+
+Capture the name-bearing WebAssembly module directly after `wasm-ld` and before name stripping.
+Run [the linked-symbol check](../../../../scripts/web_closure.py) on that file. For example, use
+`python3 scripts/web_closure.py weather marble.wasm` for the weather-only game. The flat Skylark
+and indoor Night profiles use `flat` and `indoor`. Inspect the change to both the uncompressed and gzip sizes.
+Measure a cold page independently with [the first visit script](../../../../site/first_visit.mjs).
+Use its `--weigh` mode with the built `weigh_shader` example in a separate run. Inspect every entry
+requested before play. The instrumentation itself costs time.
+
+Run `python3 scripts/repo_check.py --stage-budgets` on graph, binding or shader changes and
+`python3 scripts/repo_check.py --work-budgets` for simulation, saves, trials and uploads. Each group
+requires the named case to pass once. When a guard changes, run the three fixture suites in
+[the check workflow](../../../../.github/workflows/check.yml) and try both a refusal and a legal change.
+
 ## A feature is proven in a scene
 
-A feature is proven when a scene uses it the way a game will: through the public interface a game has, with shipped
-content and settings, beside the neighbours that normally run (sky, clouds, water, shadows), and under the scene's own
-controls. Use an SDK game or template where the SDK reaches the feature, and `tests/v1-game` or a kit scene where it
-does not yet. It is then captured running and watched in motion. A solver test, a geometry inspector or an offline high-sample render is a diagnostic: useful for
-finding a cause, but it proves nothing about the product.
+Use a public SDK example with real assets and the features that share the pass. Exercise launch,
+steady play, a refused change and recovery at the same camera. Compare the next submission with a
+fresh game at the same input. A solver or shader probe explains a discrepancy. Record the visible
+result in the running scene as well. If the feature still needs the engine fixture, say which public
+path the evidence leaves open.
 
-- **The first visual checkpoint shows the interaction itself.** If the feature is a wake behind a boat, it shows a boat
-  making a wake, not a plot of the wave field.
-- **If no scene can host the feature yet, making one is part of the work.** Add it through public APIs, with simple
-  labelled stand-ins for neighbours that don't exist.
-- **Drive behaviour with its real inputs.** A wake follows the boat's speed; a cloud's shade follows the cloud. A
-  constant tuned by eye is fine when it holds across the feature's range and the commit says what changed.
-- **Faults hide at the joins** between representations, bands and levels of detail, so look there.
-- **Rebuild before reusing evidence.** When a source or recipe changes, rebuild the affected products and recheck the
-  loaded result before carrying evidence forward.
+Run `./dev quick` while editing. Run `./dev check-docs` for the book and local links, and
+`./dev slow book` to execute the examples. Use `./dev check-all` for the CPU matrix, and
+`./dev gpu-tests --changed` plus `./dev pictures` for changed rendering. Run the entire
+`./dev gpu-tests` suite when a shared binding, profile or lifetime changes.
 
 ## Capture
 
@@ -55,5 +106,5 @@ passing quietly.
 
 ## Leaving the machine
 
-Run `cargo clean` in your worktree when work stops, because builders stall when the disk falls below about 16 GiB.
-Remove the worktree once its commit is on `origin/main`.
+Keep captures and useful evidence under the [storage rules](../../../../docs/ASSET-LIFECYCLE.md).
+For a finished worktree follow [the branch instructions](../../../../CONTRIBUTING.md#join-a-branch).

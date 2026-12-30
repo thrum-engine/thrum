@@ -4,13 +4,56 @@ Thrum is one Cargo workspace. Find the job in the first column, open the crates 
 third when you need the reasons. [The roadmap](ROADMAP.md) says what is being worked on, [CONTRACTS](../design/CONTRACTS.md)
 owns the rules shared between crates, and `.config/architecture.toml` says which crate may use which.
 
+## Dependency order
+
+The [crate policy](../../.config/architecture.toml) lists the dependencies each crate can use in
+production, during a build and in tests. A build script has its own dependency budget. A test fixture
+cannot introduce a shipping dependency.
+
+| Tier | Responsibility | Start here |
+|---|---|---|
+| 1 | CPU contracts and validation | `thrum-schema` for sheets and effects, `thrum-shader-check` for Naga, `thrum-asset`, `thrum-scenery`, `thrum-link` and `thrum-build-id` |
+| 2A | Deterministic simulation | `thrum-core`, `thrum-sim2d`, `thrum-sim3d`, `thrum-dynamics3d`, `thrum-land`, `thrum-nav` and `thrum-npc` share [one profile](../../scripts/sim2d_profile.py) |
+| 2B | CPU pose and environment evaluation | `thrum-animation` and its [rig catalog](../../crates/thrum-animation/src/catalog.rs), `thrum-deformables` and the rain, cloud, water and sea models |
+| 3 | Hardware and platform services | `thrum-app`, `thrum-render`, GPU assets, terrain, weather and water, audio, interface and network services |
+| 4 | The public SDK and composition | `thrum-game` keeps the public constructors, rules and host entry points in one crate. The headless build omits the GPU, window and audio stacks. |
+| 5 | The game dependency | [The thrum shim](../../crates/thrum-engine/src/lib.rs) selects the precompiled SDK for the game's panic strategy. [The build recipes](../../crates/thrum-engine/engine.rs) describe its sets. |
+
+The authoring tools sit beside this stack. `thrum-cli` can validate a shader without a device and
+`thrum-review` reads a recording from bytes. `thrum-cook` produces assets outside the player.
+The [profile checks](../../scripts/cargo_profiles.py) compare the actual Cargo trees with those sets.
+`weather` and `water` are independent. Base 3D includes the cloud sea for `Sky::over_clouds`.
+An indoor build needs neither optional feature. The flat web build omits 3D. Check the
+[linked module](../../scripts/web_closure.py) too.
+
+## A tick and a picture
+
+Follow the [module order](../../scripts/rust_imports.py) from identifiers and definitions through the
+run, session, presentation and host. The host can coordinate two owners without one borrowing the other's
+internals. The source of a decision stays in the module with the private fields.
+
+| Lifetime | Owner | What crosses the boundary |
+|---|---|---|
+| A compiled game | [GameDefinition](../../crates/thrum-game/src/game/definition.rs) | [Game::compile](../../crates/thrum-game/src/game/host/compile.rs) returns shared declarations and separate launch inputs. Each seed starts with fresh state. |
+| One simulation | [WorldRun](../../crates/thrum-game/src/run.rs) | Admitted input advances written rules. History, reversible writes and derived caches stay with the world. |
+| One way of playing | [RunSession](../../crates/thrum-game/src/game/session.rs) | Solo, replay, trial, match host and match guest share one admission path. A worker borrows the world for one trip. A guest waits for confirmation. |
+| The displayed branch | [Presentation](../../crates/thrum-game/src/presentation.rs) | A [frame driver](../../crates/thrum-game/src/presentation/driver.rs) reads publications, advances each local viewer and returns requests. A headless trial can count events without a screen. |
+| A running host | [LiveHost](../../crates/thrum-game/src/game/play/hosted/live.rs) | Window events, loading and device work become requests for the owner. The [platform contract](../../crates/thrum-app/src/host.rs) also drives recovery. |
+
+In `thrum-render` the order runs from ABI and capabilities to graph, resources, lighting and atmosphere,
+features and the runtime host. [DeviceContext](../../crates/thrum-render/src/capabilities/context.rs)
+owns the generation. [RenderWorld](../../crates/thrum-render/src/runtime.rs) shares scene data. Its
+`RenderView` retains one camera's history and flight targets. Reuse resources only within the right
+generation and lifetime. Keep an unsubmitted picture out of temporal history.
+
 ## Making games
 
 | Job | Crates | Design |
 |---|---|---|
 | The public Game SDK: scenes, rules, input, levels, looks, sound, saves, online play | `thrum-game`, `thrum-derive`; a game names `crates/thrum-engine` | [GAME-SDK](GAME-SDK/DESIGN.md), [the book](../../book/README.md) |
 | The `thrum` tool: new, run, check, shot, view, takes, export, `thrum mcp`, the review page | `crates/thrum-cli` | [GAME-SDK](GAME-SDK/DESIGN.md), [PLAY-REVIEW](PLAY-REVIEW/DESIGN.md) |
-| Opening a device, hosting a game, and the sky kit, controls and profiler the engine's own scenes use | `thrum-app`, `thrum-controls` | [HOST](HOST/DESIGN.md) |
+| Device selection, host lifecycle, controls and profiler | `thrum-app`, `thrum-controls` | [HOST](HOST/DESIGN.md) |
+| Frozen sky and cooked-model fixtures | `tests/scene-kit` | [Engine scenes](../ENGINE-SCENES.md) |
 | The Mac window, the browser page and the iPhone shell | `thrum-app`, `crates/thrum-app/web` | [PLATFORM-RUNTIME-MAC](PLATFORM-RUNTIME-MAC/DESIGN.md), [-WEB](PLATFORM-RUNTIME-WEB/DESIGN.md), [-IOS](PLATFORM-RUNTIME-IOS/DESIGN.md) |
 | What `thrum mcp` asks a running game or engine scene, and how it answers | `thrum-link`, `thrum-app` (`dev-link`), `crates/thrum-cli` | [HOST](HOST/DESIGN.md#the-tools-reach-a-scene-through-one-link), [GAME-SDK](GAME-SDK/DESIGN.md#the-dev-link) |
 | Interface and text | `thrum-ui` | [GAME-UI](GAME-UI/DESIGN.md) |

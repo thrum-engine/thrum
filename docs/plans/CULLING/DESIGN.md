@@ -125,8 +125,8 @@ to be a written output.
 Written as it stands, the mask would turn off hidden-surface removal on Apple GPUs, and every layer behind a surface would
 be shaded. In a bare test on an M3 Max (22 December 2026), 16 opaque layers cost 0.45 ms plain and 6.81 ms with the mask.
 A fragment entry that reads barycentric coordinates and feeds them to its output kept the edges for 0.44 ms. So where the
-device offers barycentric coordinates, `DeviceSite::create_module` takes the mask out of the parsed shader and puts that
-read in (`shaders/covered_edges.rs`). It happens there because WGSL would need the extra input in every opaque entry and
+device offers barycentric coordinates, the [Metal shader compiler](../../../crates/thrum-render/src/device/compile.rs)
+calls `covered_edges::without_masks` to replace the mask with that read. It happens there because WGSL would need the extra input in every opaque entry and
 in every shader a game writes. Other backends keep the mask, and so does a cooked Metal library, which was compiled from
 the WGSL as it stands.
 

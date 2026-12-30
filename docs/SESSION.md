@@ -72,14 +72,14 @@ The predicted character needs a `PredictedController`: an owned snapshot of ever
 and a step that the host's rule calls too. One changing value left out of the snapshot shows up as constant small
 corrections. `Client::advance_with_prediction_events` reports each one, so that you can smooth it.
 
-To put a match behind an ordinary `FrameHost`, implement `thrum_core::sim::WorldDriver` and wrap it in a `DrivenWorld`, as
-`tests/match-proof/src/windowed.rs` does:
+The [match fixture](../tests/match-proof/src/windowed.rs) implements `thrum_core::sim::WorldDriver`. A `DrivenWorld`
+adapts that driver to the `RenderWorld` clock.
 
 - In `advance(now, cap)`, call `Client::advance_with_step_budget`, or `Host::advance` up to the current tick plus the cap.
   Return the ticks really stepped, and a clock sample made from the playout position. A restored image starts a new world
   epoch and is not a step.
 - After each picture reaches the screen, call `client.playout` once with that picture's display time, from
-  `FrameHost::last_submitted_clock()`. Without it the picture jumps when a stall ends.
+  `RenderWorld::last_submitted_clock()`. Without it the picture jumps when a stall ends.
 
 ## Test it
 

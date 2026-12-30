@@ -20,7 +20,8 @@ are two kinds of row, both written as a `SpriteRow`:
   interpolated there between two ticks.
 - A **frame row** belongs to one picture. It is given again for each picture, at its final place.
 
-**`FrameHost::new_2d` runs it** (`thrum-render/src/runtime.rs`). A 2D host has its own small frame graph
+[`RenderWorld::new_2d`](../../../crates/thrum-render/src/runtime.rs) prepares the sprite scene.
+The 2D renderer has its own small frame graph
 (`sprite/graph.rs`). It refuses by name any 3D request: temporal sampling, culling, reconstruction, the camera chain,
 and contributions that draw or add views (`runtime.rs`, `runtime/sprites.rs`). A contribution may only upload, compute or
 simulate before the sprite pass.

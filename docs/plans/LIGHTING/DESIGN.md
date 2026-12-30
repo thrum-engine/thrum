@@ -18,8 +18,8 @@ terms are in [the glossary](../GLOSSARY.md). Paths are inside `crates/thrum-rend
 the display curve, the air and the colour of the land. It is plain data with no GPU state.
 
 **A selection is the answer** (`capabilities.rs`). Preparing a scene turns each request into what the device and scene
-can give, with the reason for each fallback. `FrameHost::resolved_look` returns them all, and a `SkyGame` prints them in
-one line at launch.
+can give, with the reason for each fallback. [`RenderWorld::resolved_look`](../../../crates/thrum-render/src/runtime/account.rs)
+returns the selections. The sky fixture prints them at launch.
 
 **The light step uses it** (`synthetic.wgsl`, `synthetic/forward/`). This is the forward pass that shades opaque
 surfaces. `synthetic/scene_source.rs` composes its shader from text, and a feature the scene did not select adds none.
@@ -61,7 +61,7 @@ Nothing a game's rules read comes from any of these.
 
 ### One value for the look
 
-`Look::standard()` is what a new `SkyGame` scene gets: reconstruction, screen-space occlusion within 2 m, probes, screen
+The sky fixture starts with `Look::standard()`. This selects reconstruction, screen-space occlusion within 2 m, probes, screen
 reflections, gentle bloom, the standard display curve, ordinary haze and earth below the horizon. Each request by itself
 defaults to off, so without a look a maker would have to find every one before a scene stopped looking flat.
 

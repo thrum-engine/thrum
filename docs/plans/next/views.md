@@ -211,7 +211,7 @@ So two people have 60 pictures a second on a television, and on a 1440 display t
 - **The window,** once: the governor, timing, each view's rectangle, the present, the capture, interface, speakers.
 
 `PreparedSynthetic` becomes `SceneGpu` and a list of `ViewGpu`, and `FrameGraph` a scene graph that runs once and a view
-graph that runs for each view and takes the scene's results from outside. `FrameHost::prepare_extracted` calls
+graph that runs for each view and takes the scene's results from outside. [`RenderWorld::prepare_extracted`](../../../crates/thrum-render/src/runtime/panes.rs) calls
 `update_scene`, then `update_view` for each. `SceneSource::frame` answers with a list, of one for a game with one view.
 `SceneContribution` gains `encode_view` and `views()`, 1 unless it says. Cooked models and terrain come first, then
 water, then clouds. A scene with an effect that serves one view shows a shared picture and says so once by name.
@@ -336,7 +336,7 @@ through, scaled between the two exposures.
   must give the take's rule set. An older take shows its kept pictures. The first side is a new turn and never called a
   replay. It gets the take's start by the hand-over that a saved rule uses, and its inputs by action name.
 - **For a person, one window:** the Mac host loads two game libraries (`game/play/mac/host_dylib.rs`), gives each a
-  `FrameHost` and presents both. One clock ticks both, and a panic in one is caught at the tick.
+  `RenderWorld` and presents both. One clock ticks both, and a panic in one is caught at the tick.
 
 ### Online
 

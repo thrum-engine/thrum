@@ -31,6 +31,7 @@ import ledger as maturity_ledger
 import ported
 import rust_compiler
 import rust_imports
+import runtime_owners
 import shape_rules
 from shape_matchers import mask, text_of
 import sim2d_profile
@@ -92,7 +93,10 @@ def check_links(root, files, known=None):
     for path in files:
         if path.is_relative_to(root / "vendor"):
             continue  # the page of somebody's release, whose links lead into their own repository
-        for match in LINK.finditer(prose(path.read_text(encoding="utf-8"))):
+        source = path.read_text(encoding="utf-8")
+        if path.is_relative_to(root / "docs") or path in (root / "AGENTS.md", root / "CONTRIBUTING.md"):
+            errors.extend(retired_examples(path.relative_to(root), source))
+        for match in LINK.finditer(prose(source)):
             value = match[1].strip()
             if value.startswith("<"):
                 value = value[1:value.index(">")]
@@ -416,21 +420,81 @@ def check_platform_sources(root):
 
 
 RETIRED_ENGINE_TYPES = re.compile(r"\b(?:SkyGame|SceneContributions|DeviceSite|FrameHost)\b")
+RETIRED_HOST_APIS = re.compile(
+    r"\b(?:thrum_app::sky|crates/thrum-app/src/sky\.rs|Game::(?:hardware_requests|prefer_apple_tile_with|supports_edr))\b"
+)
+
+
+def retired_examples(path, source):
+    """Check the complete Markdown source. Fenced examples and link labels are guidance too."""
+    for pattern, kind in ((RETIRED_ENGINE_TYPES, "engine type"), (RETIRED_HOST_APIS, "host API")):
+        for match in pattern.finditer(source):
+            line = source.count("\n", 0, match.start()) + 1
+            yield f"{path}:{line}: example uses retired {kind} {match[0]}"
+
+
+
 ENGINE_EXAMPLE = re.compile(r"\b(?:crates|tools|scripts|examples)/[\w/.-]+\.(?:rs|wgsl|py|toml)\b")
+
+
+def rust_excerpts(lines):
+    """Only labelled source quotations are promises. A Markdown example may show a nested fence."""
+    start = 0
+    while start < len(lines):
+        opening = re.fullmatch(r"(`{3,}|~{3,})(.*)", lines[start].strip())
+        start += 1
+        if not opening:
+            continue
+        marker, info = opening.groups()
+        stop = start
+        while stop < len(lines):
+            text = lines[stop].strip()
+            if text.startswith(marker) and not text.strip(marker[0]):
+                break
+            stop += 1
+        if re.match(r"(?:rust|rs)(?=[,\s]|$)", info.strip()):
+            while start < stop and not lines[start].strip():
+                start += 1
+            if start < stop and lines[start].lstrip().startswith("// From "):
+                yield start, stop
+        start = stop + 1
+
+
+def check_excerpt(root, page, lines, start, stop):
+    """Match complete lines. Indentation can change when copying a nested block."""
+    source = lines[start].strip().removeprefix("// From ").strip()
+    where = f"{page.relative_to(root)}:{start + 1}"
+    if not ENGINE_EXAMPLE.fullmatch(source) or not source.endswith(".rs") or ".." in Path(source).parts:
+        return [f"{where}: expected a repository Rust path after // From"]
+    if stop == len(lines):
+        return [f"{where}: close the Rust excerpt from {source}"]
+    excerpt = [line.strip() for line in lines[start + 1:stop]]
+    if not any(excerpt):
+        return [f"{where}: empty Rust excerpt from {source}"]
+    target = root / source
+    if not target.is_file():
+        return []  # The ordinary example path check reports the missing file.
+    original = [line.strip() for line in target.read_text(encoding="utf-8").splitlines()]
+    if any(original[i:i + len(excerpt)] == excerpt for i, line in enumerate(original) if line == excerpt[0]):
+        return []
+    return [f"{where}: Rust excerpt differs from {source}. Copy the current lines or update the example."]
 
 
 def check_contributor_examples(root):
     """Check current guidance even when a code move leaves all Markdown unchanged.
 
     Normal links miss backticked filenames and the examples inside code fences.
-    Restrict the retired names to this skill so historical documents can quote them.
+    Keep historical evidence outside the current skill and Markdown guide checks.
     """
     folder = root / ".agents/skills/thrum-engineering"
     errors = []
     for path in sorted(folder.rglob("*.md")):
-        for line, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            for name in RETIRED_ENGINE_TYPES.findall(text):
-                errors.append(f"{path.relative_to(root)}:{line}: example uses retired engine type {name}")
+        source = path.read_text(encoding="utf-8")
+        errors.extend(retired_examples(path.relative_to(root), source))
+        lines = source.splitlines()
+        for start, stop in rust_excerpts(lines):
+            errors += check_excerpt(root, path, lines, start, stop)
+        for line, text in enumerate(lines, 1):
             for name in ENGINE_EXAMPLE.findall(text):
                 if not (root / name).is_file():
                     errors.append(f"{path.relative_to(root)}:{line}: missing example source {name}")
@@ -506,7 +570,7 @@ def rust_files(root):
     return sorted(path for base in RUST_ROOTS for path in rust_under(root / base))
 
 
-def check_rust_layout(root, files):
+def check_rust_layout(root, files, test_only=None):
     """Keep test code out of production items, explain skipped tests and bound file growth.
 
     Returns blocking errors and advisory notes.
@@ -515,7 +579,10 @@ def check_rust_layout(root, files):
     for path in files:
         relative = path.relative_to(root).as_posix()
         lines = text_of(path).splitlines()
-        production = not is_test_file(relative)
+        if test_only is not None and rust_imports.RUNTIME.match(relative):
+            production = relative not in test_only
+        else:
+            production = not is_test_file(relative)
         note_at, limit = FILE_LINES["production" if production else "test"]
         size = code_lines(lines)
         if size > limit:
@@ -1175,15 +1242,15 @@ def only(paths):
     errors = check_links(ROOT, markdown, known)[0] if markdown else []
     sources = rust_imports.Sources(ROOT)
     errors += shape_rules.check_files(ROOT, paths, known, sources)
-    errors += sim2d_profile.simulation_source_errors(ROOT, files)
     errors += check_skills(ROOT)
+    errors += runtime_owners.check(ROOT)
     errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
     if any(path.startswith("scripts/") and path.endswith(".py") for path in paths):
         errors += check_script_imports(ROOT, tracked_scripts(known))
     errors += ported.check(ROOT, known)
     rust = [ROOT / path for path in files if path.endswith(".rs") and path.startswith(RUST_ROOTS)]
-    errors += check_rust_layout(ROOT, rust)[0]
+    errors += check_rust_layout(ROOT, rust, sources.test_only)[0]
     if maturity_ledger.LEDGER in files:
         errors += maturity_ledger.check(ROOT)
     recheck_all = any(path in PAGE_INPUTS or path.endswith(("Cargo.toml", "Cargo.lock", "architecture.toml"))
@@ -1246,11 +1313,12 @@ def main():
     sources = rust_imports.Sources(ROOT)
     errors += shape_rules.check(ROOT, known=known, sources=sources)
     errors += check_skills(ROOT)
+    errors += runtime_owners.check(ROOT)
     errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, known)
     errors += check_script_imports(ROOT, tracked_scripts(known))
     errors += check_engine_names(ROOT)
-    layout_errors, notes = check_rust_layout(ROOT, rust_files(ROOT))
+    layout_errors, notes = check_rust_layout(ROOT, rust_files(ROOT), sources.test_only)
     errors += layout_errors
     for note in notes:
         print(f"note: {note}", file=sys.stderr)

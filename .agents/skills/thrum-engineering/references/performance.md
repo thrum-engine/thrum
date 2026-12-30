@@ -26,20 +26,36 @@ capability row that carries its status.
 
 ## Per-frame code
 
-These costs recur in the code today. Each one came from upload or rebuild policy, not from local code:
 
-- **Re-uploading what didn't change.** `thrum-sea` zeroes and re-uploads a 6.3 MB spectrum every frame (H16).
-  Upload only what changed, and write the static part once.
-- **Throwing away prepared data.** The GPU loader rebuilds meshlet indices on the CPU instead of uploading the cooked
-  section (H18).
-- **Rebuilding on any input change.** Every sun-direction change rebuilds the sky, diffuse light and all seven
-  reflection mips (M31). Amortise the rebuild over frames, or make it incremental.
-- **Readbacks to make progress.** Hosts force a full pixel readback just to advance uploads (M01).
-- **Rendering when nothing changes.** Still scenes render at the full display rate forever (M58).
+Measure resolution separately from iteration. Resolve a column once for the pass and skip absent
+columns before walking rows. After a spike, vary only the highest allocated slot. Check the number of
+nonempty words scanned and merged, then retire the high handle and confirm the next spawn order after
+restore. Use the same input with a held publication and after the reader lets go.
 
-Reuse buffers and arenas, store iterated data as columns, and validate once. The standard `HashMap` uses SipHash.
-For an internal map on a hot path, a fast non-cryptographic hasher is the better choice; register it like any
-dependency.
+| Work to bound | Distinguishing input | Observe |
+|---|---|---|
+| A local patch | Change one stand in a bare landscape, then activate grass | Rows visited, upload ranges and bytes, and the final picture |
+| A publication | Keep component count fixed and change one high slot while skipping pictures | `columns_resolved`, `live_words_scanned_after_spike` and `dirty_union_words_cleared` |
+| A changed lake | Move one stage in an unchanged survey and cross the saddle | `lake_stage_upload_bytes` stays zero. Check the moving shore as well. |
+| A headless trial | Compare one seed and a thousand from the same definition | `retained_trial_event_bytes` stays zero without a reader. Check counters with a reader. |
+| A view | Draw an unchanged second eye, drop a frame, then replace the device | Catalog loads, object creations, bytes transferred and each view's history |
+| A WebGPU entry | Toggle weather, water and the two together | Weigh the assembled entry point with Naga. Count the bindings of every stage independently. |
+
+Run [the work cases](../../../../scripts/cargo_cases.py) with
+`python3 scripts/repo_check.py --work-budgets`. A fast path must retain the full path's ordering,
+error behaviour and rollback. Record work counters with the visible observation or digest that establishes
+equivalence.
+
+### Measure the resource that changed
+
+Separate CPU packing and submission from device timestamps and fences. Record calls and bytes independently.
+A scatter may write more bytes but spend less host time. A shared texture can save memory while flights
+overlap. Inspect the flight intervals before attributing a speedup to overlap. Repeated frames at the same
+source tick, a scene switch, a fresh device and a dropped encoder exercise different ownership decisions.
+
+For `SurfaceShader`, inspect a curved receiver, puddles near the slope threshold and the most reflective
+material in motion. Count threshold crossings separately from the angular error of the normal. Preserve
+the Group 1 boundary between material output and the one fullscreen lighting pass.
 
 ## Measure honestly
 
@@ -52,6 +68,17 @@ dependency.
   execution blocked doesn't say why it blocked.
 - **Rerun after integrating.** An isolated kernel explains attribution, but only the assembled workload shows the
   effect. Keep adverse results, and compact records of rejected experiments.
+
+## Check what a reused result belongs to
+
+For work shared across pictures, change one input at a time. Draw the same publication twice with different
+screen time, then the same tick on a different timeline. Per-picture input must advance on the first change.
+Pose history must follow the new timeline on the second. For multiple eyes, vary only the view and distinguish
+[shared scene work from per-view history](../../../../crates/thrum-render/src/runtime.rs) in the counters.
+
+When reusing a published value, hold one old reader while two newer values retire. Check what every reader
+sees and count the writes. For `Arc`, only a successful `get_mut` proves that neither a strong reader nor a
+weak observer can see a write to that allocation.
 
 ## Remove work before weakening fidelity
 

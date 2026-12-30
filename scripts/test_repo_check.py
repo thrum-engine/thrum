@@ -69,14 +69,63 @@ class RuleProfile(unittest.TestCase):
         self.assertNotIn("std::sync::Mutex", forbidden)
 
     def test_simulation_refuses_os_and_device_imports_even_behind_cfg(self):
-        for source in ("use wgpu as graphics;", "use std::{mem, os::unix::fs};",
-                       "use metal::Device;", "use web_time::Instant as Mark;",
-                       "use std::fs;", "use winit::window::Window;", "use std::net::{IpAddr};",
-                       "use web_sys as browser;", "use std::time::{Duration, SystemTime};",
-                       "use std::collections::{BTreeMap, HashMap as Unordered};"):
-            self.assertTrue(sim2d_profile.simulation_faults("#[cfg(windows)]\n" + source), source)
-        self.assertFalse(sim2d_profile.simulation_faults(
-            'use std::time::Duration; // wgpu::Device\nconst NAME: &str = "std::fs";'))
+        imports = ("use wgpu as graphics;", "use std::{mem, os::unix::fs};",
+                   "use metal::Device;", "use web_time::Instant as Mark;",
+                   "use std::fs;", "use winit::window::Window;", "use std::net::{IpAddr};",
+                   "use web_sys as browser;", "use std::time::{Duration, SystemTime};",
+                   "use std::collections::{BTreeMap, HashMap as Unordered};",
+                   "fn now(){ let _ = std::time::Instant::now(); }")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            path = "crates/thrum-nav/src/lib.rs"
+            (root / path).parent.mkdir(parents=True)
+            (root / path).write_text("".join(
+                f"#[cfg(windows)] mod probe{n} {{ {source} }}\n" for n, source in enumerate(imports)
+            ) + 'use std::time::Duration; // wgpu::Device\nconst NAME: &str = "std::fs";')
+            errors = sim2d_profile.simulation_import_errors(root, [path])
+            self.assertEqual(errors, [f"{path}:{n}: outside deterministic simulation"
+                                      for n in range(1, len(imports) + 1)])
+
+    def test_declaring_module_controls_import_and_layout_rules_on_an_unchanged_file(self):
+        import rust_imports
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "target").mkdir()
+            parent = "crates/thrum-core/src/lib.rs"
+            (root / parent).parent.mkdir(parents=True)
+            for name in ("probe", "probe_tests"):
+                body = f"crates/thrum-core/src/{name}.rs"
+                (root / body).write_text("fn now(){ let _ = std::time::Instant::now(); }\n"
+                                         "#[cfg(test)]\nfn helper(){}")
+                for cfg in ("test", "windows", "test"):
+                    (root / parent).write_text(f"#[cfg({cfg})] mod {name};")
+                    for only in ([parent], [body], None):
+                        sources = rust_imports.Sources(root)
+                        sites = list(rust_imports.scan(root, [parent, body], only, sources=sources))
+                        expected = [("simulation-import", body, 1)] if cfg == "windows" else []
+                        self.assertEqual(sites, expected, (name, cfg, only))
+                        errors, _ = repo_check.check_rust_layout(root, [root / body], sources.test_only)
+                        self.assertEqual(bool(errors), cfg == "windows", (name, cfg, only))
+
+    def test_formatting_does_not_skip_a_simulation_build(self):
+        native = [("native", "dev")]
+        browser = native + [("wasm32-unknown-unknown", "dev")]
+        every = [(target, profile) for target in sim2d_profile.TARGETS for profile in sim2d_profile.PROFILES]
+        cases = [
+            ('#[cfg(\n target_arch = "wasm32"\n)] fn web() {}', browser),
+            ('if cfg! { target_arch /* ) */ = "wasm32" } {}', browser),
+            ('#[cfg_attr(\n debug_assertions, inline\n)] fn run() {}', every),
+            ('#[cfg(all(\n target_arch = "wasm32",\n not(debug_assertions)\n))] fn run() {}', every),
+            ('#[cfg(\n target_feature = "sse4.2"\n)] fn run() {}', every),
+            ('#[cfg(\n target_os = "ios"\n)] fn run() {}', every),
+            ('#[cfg(feature = "windows")] const NAME: &str = "cfg!(debug_assertions)";', native),
+            ('// #[cfg(target_os = "ios")]\n#[cfg(test)] mod tests {}', native),
+        ]
+        with tempfile.TemporaryDirectory() as work:
+            for source, expected in cases:
+                with self.subTest(source=source):
+                    (Path(work) / "lib.rs").write_text(source)
+                    self.assertEqual(sim2d_profile.builds_that_differ(Path(work)), expected)
 
     def test_each_package_is_linted_once_for_each_build_its_source_can_tell_apart(self):
         sources = {
@@ -304,6 +353,91 @@ class PublishedManifests(unittest.TestCase):
 
 
 class RepositoryChecks(unittest.TestCase):
+    def test_owner_links_survive_only_while_they_lead_to_private_declarations(self):
+        import runtime_owners as owners
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            guide = root / owners.GUIDE
+            guide.parent.mkdir(parents=True)
+            source = root / "run.rs"
+            old = root / "game.rs"
+            old.write_text("pub use run::WorldRun;")
+            routes = {"WorldRun": "run.rs"}
+            guide.write_text("[WorldRun](../../../run.rs)")
+            body = ('struct WorldRun<T> {\n#[doc = "pub x"] /* pub */\npub(self) local: T,\n'
+                    'callback: fn(T) -> bool,\n}\nstruct Other { pub value: bool }')
+            source.write_text(body)
+            self.assertEqual(owners.check(root, routes), [])
+            for wide in ["pub", "pub(crate)", "pub /*temporary*/ (super)", "pub(in crate::game)"]:
+                source.write_text(body.replace("pub(self)", wide))
+                errors = owners.check(root, routes)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("run.rs:3: keep WorldRun fields private", errors[0])
+            source.write_text(body)
+            guide.write_text("[WorldRun](../../../game.rs)")
+            self.assertIn("link WorldRun", owners.check(root, routes)[0])
+            guide.write_text("Ask the owner.")
+            self.assertIn("link WorldRun", owners.check(root, routes)[0])
+            guide.write_text("[WorldRun](../../../run.rs)")
+            source.write_text('// struct WorldRun {}\n#[cfg(test)] mod tests { struct WorldRun {} }')
+            self.assertIn("missing the WorldRun", owners.check(root, routes)[0])
+            source.unlink()
+            self.assertIn("missing the WorldRun", owners.check(root, routes)[0])
+
+    def test_compiler_route_resolves_the_method_on_game(self):
+        import runtime_owners as owners
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            guide = root / owners.GUIDE
+            guide.parent.mkdir(parents=True)
+            guide.write_text("[Game::compile](../../../compile.rs)")
+            source = root / "compile.rs"
+            routes = {"Game::compile": "compile.rs"}
+            source.write_text('impl Game { /* fn compile() {} */ }\nimpl Other { fn compile() {} }')
+            self.assertIn("missing Game::compile", owners.check(root, routes)[0])
+            source.write_text("impl Game { pub(in crate::game) fn compile(&self) {} }")
+            self.assertEqual(owners.check(root, routes), [])
+
+    def test_worked_rust_excerpt_tracks_code_changes_without_counting_indentation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / ".agents/skills/thrum-engineering/references"
+            folder.mkdir(parents=True)
+            page = folder / "rust-code.md"
+            source = root / "crates/render/src/view.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text("fn draw() {\n    let id = view.id();\n    show(id);\n}\n")
+            example = "```rust\n// From crates/render/src/view.rs\nlet id = view.id();\nshow(id);\n```\n"
+            page.write_text(example + "```rust\nillustration();\n```\n")
+            self.assertEqual(repo_check.check_contributor_examples(root), [])
+            source.write_text("let id = view.id();\nchanged();\nshow(id);\n")
+            self.assertIn("Rust excerpt differs", " ".join(repo_check.check_contributor_examples(root)))
+            page.write_text(example.replace("crates/render/src/view.rs", "crates/../file.rs"))
+            self.assertIn("expected a repository Rust path", " ".join(repo_check.check_contributor_examples(root)))
+            page.write_text(example.rsplit("```", 1)[0])
+            self.assertIn("close the Rust excerpt", " ".join(repo_check.check_contributor_examples(root)))
+
+    def test_rust_excerpt_keeps_its_source_when_the_fence_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / ".agents/skills/thrum-engineering/references"
+            folder.mkdir(parents=True)
+            page = folder / "patterns.md"
+            source = root / "crates/render/src/view.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text("let id = view.id();\n")
+            for marker, language in (("```", "rust,no_run"), ("~~~~", "rs"), ("````", "rust")):
+                with self.subTest(marker=marker, language=language):
+                    block = f"{marker}{language}\n\n// From crates/render/src/view.rs\nlet id = view.id();\n{marker}\n"
+                    page.write_text(block)
+                    self.assertEqual(repo_check.check_contributor_examples(root), [])
+                    page.write_text(block.replace("view.id()", "view.index()"))
+                    self.assertIn("Rust excerpt differs", " ".join(repo_check.check_contributor_examples(root)))
+            page.write_text("````markdown\n```rust\n// From crates/render/src/view.rs\nexample();\n```\n````\n")
+            self.assertEqual(repo_check.check_contributor_examples(root), [])
+
     def test_markdown_walk_keeps_local_docs_but_excludes_nested_git_roots(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -324,6 +458,25 @@ class RepositoryChecks(unittest.TestCase):
             errors, count = repo_check.check_links(root.resolve(), files)
             self.assertEqual(count, 1)
             self.assertEqual(len(errors), 1)
+
+    def test_current_engine_pages_reject_retired_names_even_in_code_and_link_labels(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            page = root / "docs" / "views.md"
+            page.parent.mkdir()
+            page.write_text("# Views\n[FrameHost](#views)\n```rust\nlet _: DeviceSite;\n```\n"
+                            "SkyGame with SceneContributions.\nUse thrum_app::sky::run or Game::supports_edr.")
+            history = root / "history.md"
+            history.write_text("FrameHost")
+            for files in ([page], [history, page]):
+                errors, count = repo_check.check_links(root, files)
+                self.assertEqual(count, 1)
+                self.assertEqual(len(errors), 6, errors)
+                for line, name in [(2, "FrameHost"), (4, "DeviceSite"), (6, "SkyGame"),
+                                   (6, "SceneContributions"), (7, "thrum_app::sky"), (7, "Game::supports_edr")]:
+                    self.assertTrue(any(f"docs/views.md:{line}:" in error and name in error for error in errors))
+            page.write_text("RenderWorld and RenderView use DeviceContext. See tests/scene-kit for FixtureScene.")
+            self.assertEqual(repo_check.check_links(root, [history, page]), ([], 0))
 
     def test_links_reject_missing_file_anchor_and_escape(self):
         with tempfile.TemporaryDirectory() as directory:

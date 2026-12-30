@@ -43,7 +43,7 @@ rays a 3D game made with the SDK runs `AppleTile` with MetalFX, and `status` in 
 |---|---|
 | Recipe and device facts | `DeviceCapabilities`, captured once for each device generation |
 | Pass order, target lifetimes, storage modes | the compiled graph |
-| Queue, submission order, completion, retirement | `FrameHost`, the only submitter |
+| Queue, submission order, completion, retirement | `RenderWorld`, the submission owner |
 | Native objects and their history | the provider, inside its generation |
 | Whether that history may be reused | `NativeState` |
 
@@ -70,7 +70,7 @@ must be one unbroken run at the end holding exactly the passes that depend on th
 
 wgpu refuses to mix its own commands and raw ones in one encoder, in either order, even when the raw part does nothing.
 `thrum-render/tests/native_segment/` pins this. So the frame is split. The current wgpu encoder is finished, a separate
-wgpu-owned encoder is used only for raw commands, and a fresh one carries on. `FrameHost` submits all of them, once and in
+wgpu-owned encoder is used only for raw commands, and a fresh one carries on. `RenderWorld` submits all of them, once and in
 order. There is no second queue.
 
 A provider implements `NativeProvider` and `PreparedProvider`. A view has one at most, chosen in `synthetic/preparation.rs`.

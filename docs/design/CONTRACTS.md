@@ -11,29 +11,24 @@ the fix. The words after each dash in the headings are old module codes, kept be
 
 ## The shape
 
-One tick, in the order it happens:
+[Game::compile](../../crates/thrum-game/src/game/host/compile.rs) consumes the builder once. The result
+separates reusable `Arc<GameDefinition>` declarations from a launch. A new seed, peer or editor preview
+gets fresh mutable state. A name resolves against the compiled catalog, even after the loader returns.
+The [owner map](../plans/ARCHITECTURE.md#a-tick-and-a-picture) links the private declarations.
 
-1. The shell (`thrum-app`) turns platform events into named actions. A match (`thrum-network`) turns each player's
-   actions into the one set the host admitted.
-2. `GameRuntime` (`thrum-core/src/sim/runtime.rs`) prepares, validates and commits one tick. The game's systems run
-   inside it and call collision, bodies and navigation from there.
-3. The commit publishes a page into `SnapshotRing`. The renderer leases two adjacent pages and never sees the live
-   world.
-4. `thrum-render` picks an interpolation fraction, the game's frame functions run on that pair, and one frame graph is
-   recorded and submitted. Water, clouds, cooked models and effects add steps to it as contributions.
-5. Histories and exposure advance only when that frame was submitted.
+| Owner | Decision | Hand-off |
+|---|---|---|
+| `GameDefinition` | Which declarations, actions, actors, assets, rules and frame callbacks exist | Immutable recipes shared by runs |
+| `RunSession` | Which input may advance, what a recording means, which outputs are final | Checked input to one world, receipts to the originating callers |
+| `WorldRun` | Whether the complete ordered tick commits | An endpoint, its outputs and a publication when a page is available |
+| `Presentation` | How the published pair looks and sounds to each viewer | Display data, viewer requests and listener values |
+| `LiveHost` | When to prepare, drive and replace the active host | Prepared scene work, platform events and submission acknowledgement |
 
-| State | Its one owner |
-|---|---|
-| Entities, components, tick number, world digest | `thrum-core` |
-| Body poses, contacts, sensor overlaps | the game's world, written by its physics step (`thrum-dynamics3d`, `thrum-sim2d`) |
-| Skeleton poses | `thrum-animation` |
-| Cooked files and `HEAD` | `thrum-cook` writes, `thrum-asset` reads |
-| Uploaded products and their leases | `thrum-asset-gpu` |
-| Device, queue, frame submission, view histories, exposure | `thrum-render` |
-| Windows, surfaces, device replacement | `thrum-app` |
-| Seats, admitted inputs, repairs | `thrum-network` |
-| Save slots and recordings | `thrum` |
+`thrum-core` owns the column store, history and publication leases. The physics step writes bodies and
+contacts in the game world. Animation evaluates poses on the CPU. The cooker publishes a product set,
+`thrum-asset` reads it and `thrum-asset-gpu` holds uploaded leases. The hardware and camera lifetimes
+are separate under C06 and C07. The platform owns windows, surfaces and replacement of a lost device.
+The network admits ordered input to the match, while the session owns save and replay decisions.
 
 ## C01 Identity, units and coordinate frames — F3 with W1
 
@@ -74,10 +69,11 @@ One tick, in the order it happens:
   and eight queued. Past that it is `Overloaded`: it refuses the due ticks, counts them and waits for an explicit
   resume. Dropping time silently would mislead anything counting ticks; unlimited catching up makes a slow frame slower.
   Pausing throws away the part-tick.
-- **Readers lease; writers never wait.** `SnapshotRing` (`sim/snapshot_ring.rs`) holds four pages, made in advance. A
-  leased page never changes. When every page is held the tick still commits, that page is skipped and counted, and its
-  changes accumulate for the next one. Copying the whole world for each page lost on cost, and refusing the tick when
-  pages ran out lost because a slow frame then held up the game.
+- **A leased page never changes.** `SnapshotRing` keeps a bounded set of pages. If they are all
+  leased, the tick can still commit. Count the skipped publication and merge its dirty words into the
+  next page. Keep structural changes separate. A reader retaining data beyond the ring's working
+  lifetime can detach its own copy. A skipped picture cannot clear an unpublished change.
+
 - **A pair of ticks is safe to blend only when it says so.** `PublicationPage` (`sim/publication.rs`) carries its
   timeline, its previous page and `pair_valid`. Restoring or rewinding starts a new timeline, so the same tick number on
   two timelines is two different things: compare the epoch, the timeline and the tick (`SourceTick`). When a slot is
@@ -88,14 +84,29 @@ One tick, in the order it happens:
     looks only.
   - An effect with a closed form samples `(tick − 1 + alpha) × tick length` (`display_seconds`, `thrum-sea/src/lib.rs`).
   - Nothing in presentation counts drawn frames as time or advances the world.
-- **One owner steps a world.** `sim/world_lane.rs` can keep it on its own thread and hands out published pairs that
-  never go backwards. An SDK game steps on the frame thread today, so a heavy tick also costs a picture. A match drives
-  the clock from its host instead (`sim/driven_world.rs`, `ClockSample::driven`).
+- **One owner steps a world.** [The session](../../crates/thrum-game/src/game/session.rs)
+  admits a checked input. On a [rules trip](../../crates/thrum-game/src/game/play/hosted/rules.rs) it
+  lends the world and output buffers to one worker. A different game cannot collect that result.
+  Interactive native solo play can use a worker when measured rules time reaches 2,083 μs a tick.
+  Light work stays inline. The match host supplies the match clock.
+- **A picture may arrive between two ticks.** The driver reads the last published pair even while
+  the world is away. Derive `SourceTick` from the committed page. Paused animation time cannot name
+  that page. Advance held controls and display time once per displayed picture. Apply accepted viewer
+  requests to the right player's controller after returning borrowed input.
+- **A branch changes every reader.** Rewind each viewer's event cursor against the retained prefix.
+  Replacing the baseline also resets the lost counts. Drop requests and camera effects from the old
+  branch. A prediction correction can keep an effect the player has already seen.
 
 ## C03 Authority and interaction ordering — W1 and P3/P4/P6
 
 - **Rules are the only code that changes the world.** A frame function reads the world as shown and writes only what
   belongs to its screen. To affect play it sends input like a player does.
+- **A rule boundary admits physical facts.** Keep authored rules sequential. Resolve a writable
+  projection against the declared column, journal its touched rows and retain their prior values.
+  Use the checked scalar or batch through reservation and application exactly once.
+  [ColumnWorld](../../crates/thrum-core/src/sim/column_world.rs) keeps typed storage and `WorldUndo`.
+  Preserve spawn order, parent changes and motion paths across a refusal. A rule can parallelise
+  disjoint rows through the shared crew. Observed faults belong to the invocation that failed.
 - **One writer for each transform.**
   - One physics step a tick resolves bodies and contacts (`thrum-dynamics3d/src/step.rs`). A rule moves a kinematic body
     by setting its velocity; it pushes others and is not pushed. Nothing advances a body again for a camera, a frame or
@@ -118,8 +129,11 @@ One tick, in the order it happens:
 
 ## C04 Feature composition and quality — F2
 
-- **A device is described once.** `DeviceCapabilities` (`thrum-render/src/capabilities.rs`) is fixed for a device
+- **A device is described once.** [DeviceCapabilities](../../crates/thrum-render/src/device.rs) is fixed for a device
   generation. Preparation chooses a path from it, and recording a frame never probes the device.
+- **Every host declares its hardware.** [HostApp](../../crates/thrum-app/src/host.rs) carries scene
+  kind, hardware requests, tile preferences and EDR support. The same recipe applies to first launch,
+  recovery and replacement. A zero-sized or background iOS surface cannot admit a foreground submission.
 - **A request and a preference differ.** An explicit request the device cannot meet is refused by name. A preference
   falls back to a prepared path and keeps the reason (`capabilities/recipe.rs`). There are two recipes: `Portable`,
   which runs everywhere, and `AppleTile`, which needs Metal, unified memory and transient storage.
@@ -130,7 +144,7 @@ One tick, in the order it happens:
 - **Hardware that is experimental in wgpu is opt-in at launch** (`capabilities/hardware.rs`): mesh stages, ray queries,
   Metal shader libraries and pipeline archives. A path earns a default by a paired measurement ([the hardware-native
   decision](decisions/HARDWARE-NATIVE-ENGINE.md)).
-- **Quality knobs are declared, not discovered.** A `QualityKnob` (`contribution/quality.rs`) has a name, an effect, a
+- **Quality knobs are declared, not discovered.** A `QualityKnob` (`resources/quality.rs`) has a name, an effect, a
   range and the history it invalidates. An unknown name or a value out of range is refused, and changes land at a frame
   boundary.
 - **The governor spends only prepared choices.** `governor.rs` works to 85% of the display interval. Three consecutive
@@ -165,6 +179,16 @@ One tick, in the order it happens:
 
 ## C06 GPU execution and lifetime — V1
 
+- **Device, scene and camera have different lifetimes.** [DeviceContext](../../crates/thrum-render/src/capabilities/context.rs)
+  holds generation-wide limits and shared allocations. [RenderWorld](../../crates/thrum-render/src/runtime.rs)
+  owns a prepared scene. Each `RenderView` keeps a camera's targets, exposure and history. Pool compatible
+  temporary graph resources by flight slot. A different in-flight slot cannot overwrite them. Drain
+  pending work before retiring a scene. Refuse an extent prepared for a displaced owner, even when the
+  replacement declares the same passes.
+- **Each feature declares its complete contract.** `RenderFeature` separates shared work from its
+  associated `ViewState`. Name every `FeatureCapabilities` field. A flat `FeatureTable` admits one
+  member per exclusive role, including water. A refused post must leave the accepted entry available.
+  Advance a view's history only on the submission that accepts its work.
 - **The renderer owns the frame's submission,** and records every pass into one graph. A contribution never owns the
   device, the queue, the lighting mode or the frame clock (`thrum-render/src/features/entry.rs`). Preparation and tick
   work are separate submissions, and tick passes do not depend on a view.
@@ -187,12 +211,28 @@ One tick, in the order it happens:
   `InstanceRecord` 192 and `ViewRecord` 240. A material field lives in four places: `abi.rs`, the struct in
   `synthetic.wgsl`, the copy in `thrum-asset-gpu/src/records.rs`, and `draw.rs` beside it, which fills it for cooked
   models. `tests/wgsl_records.rs` in both crates compares sizes and offsets, and cannot see a value left unfilled.
+- **Logical identity survives packing.** An instance's `ids[0]` is its `LogicalPartId` for ownership,
+  motion and picking. A compacted draw row can move. In `ids[3]` the low 23 bits are the motion
+  generation, with zero inactive. The next eight select the audience. Bit 31 identifies the canonical
+  part. A GPU token can wrap. Keep the 64-bit simulation generation for C01.
+- **Portable ceilings apply independently to each shader stage.** Sum the declarations across groups
+  and array entries. Admit at most 12 uniform buffers, 16 sampled textures, 8 storage buffers and
+  16 samplers. Select typed source modules before assembly. Check the combined program with Naga
+  and keep each entry used to reach play below 40,000 expanded operations. Exercise
+  [the composition checks](../../scripts/cargo_cases.py) and [the actual first visit](../../site/first_visit.mjs).
 - **The scene uses four bind groups:** view, light and environment, materials, instances. That is all a portable device
   has, so a new lighting input goes in group 1. A missing texture reads as white, or as a flat normal, so a factor alone
   gives the right result.
 
 ## C07 Render scene, views and temporal data — V2 with P4/V3/V4
 
+- **Viewers share a publication.** Keep the player identity, event cursors, input, dressing and camera
+  history with each viewer. A split can use up to four local panes. Cull per eye after evaluating the
+  pose. Include the audience in solid and model draws. A scaler is identified by view and extent.
+  Reset history when a camera misses the frame it would need as its predecessor.
+- **An authored camera has a name.** `View3d` declares the camera, extent and cadence for a monitor
+  or mirror. The material names the view. Keep this identity separate from the local seat and from
+  a transient reflection request.
 - **Depth is reversed.** `Depth32Float`, cleared to 0, nearer is greater. Scene colour is `Rgba16Float`
   (`thrum-render/src/render_config.rs`).
 - **Motion is where the pixel was, minus where it is,** in render pixels from the top left, without jitter
@@ -208,7 +248,7 @@ One tick, in the order it happens:
   adjacent tick (`extract.rs`). A row marked invalid holds its current position and must not be reprojected.
 - **One reconstructor is chosen when the scene is prepared:** none, the engine's own, MetalFX or a reference. No effect
   adds a private upscaler. A 2D scene runs at output size without one.
-- **Extra views are declared.** A reflection or similar view (`features/views.rs`) has a prepared slot. A request
+- **A transient reflection has a declared slot.** Its request (`features/views.rs`)
   lasts for one recording, cannot exceed the slot's size, sits on the vertical through the main camera and keeps no
   history.
 - **Exposure is worked out on the GPU and stays there** (`synthetic/exposure.wgsl`). It is fixed, or metered from the
@@ -220,6 +260,11 @@ One tick, in the order it happens:
   then output encoding.
 
 ## C08 Light, materials and transport — V3 with E1 and V4
+
+- **Author materials once and light them together.** Up to 255 material shaders write `MADE_FORMAT`
+  without group 1. One fullscreen `shaded_lit` pass resolves the shared lighting. The geometric
+  facing uses two eight-bit components, leaving four bits for flags. Preserve the material normal.
+  Check curved shadow receivers and wet slope thresholds in addition to packing round trips.
 
 - **Light has real units.** Colour is linear Rec.709 with a D65 white. The Sun is in lux on a surface facing it, ambient
   light in lux over the hemisphere, lamps in candela, and background and emission in cd/m². A lamp falls off with the
@@ -288,10 +333,14 @@ One tick, in the order it happens:
 
 - **A save outlives the code that wrote it.** Its 36-byte header is the magic `THRUMSV1`, a version, a layout identity
   and a checksum. A payload is at most 64 KiB unless the type says otherwise. The game reads older versions. A save from
-  a newer version is reported as `Newer` and never decoded, but nothing stops a write over it: see the limits.
-- **A save belongs to a tick.** It is captured without changing the world and written only if that tick commits. On
-  native the file is written beside the old one, flushed and renamed over it. In a browser the write finishes later, and
-  `SaveStatus` says when.
+  a newer version is reported as `Newer` and never decoded. Report unreadable data and arrange to
+  keep the old bytes aside on replacement where durable storage is available.
+- **A save belongs to a confirmed tick.** Capture without changing the world. The native backend
+  writes beside the destination, flushes and renames. The browser reports asynchronous completion.
+  A newer failed write exposes the last durable version even if success and failure arrived between
+  polls. A match guest cannot drain speculative checkpoint requests. Confirm its local profiles against
+  the confirmed world.
+
 - **A world image is exact or refused.** It carries the rule set's identity and loads only into a fresh runtime of the
   same rule set. Matches use it for joining and repair. Both the original `THRWIMG1` layout and the compact
   `THRWIMR1` layout retain every generation, structural tick, change tick and the exact stack of free slots.
@@ -312,9 +361,17 @@ One tick, in the order it happens:
   Keep the [digest and slot tests](../../crates/thrum-game/src/data/identity.rs) fixed when moving code.
 - **A save uses `SAVED_ID`.** The live schema and the save layout are separate. A game's source module, field
   visibility and comments do not enter the current layout. Only the fallback reader uses the old declarations in
-  `FORMER_LAYOUT`. Epoch 2 leaves save IDs, value bytes, the image field order and the `THRUMSV1` header unchanged.
+  `FORMER_LAYOUT`. The current `Id<T>` layout is independent of the content type's source path.
+  An older layout that included the path can still be read under that path. Migrate it before moving
+  the type. The payload, the `THRUMSV1` header format and the image field order stay fixed.
 - **A recording replays under changed rules too,** but compares digests only under identical ones.
-- **Authored source is ordinary files in the game's folder.** The engine keeps no database of edits.
+- **Playback owns its cursor.** A clock step and a tool step consume the same recorded input. Refusal
+  or the end of playback holds that position until an explicit transition. A finished headless
+  `play_run` hands the game back for live use. Revalidate a carried field edit against the admitting
+  world before advancing the cursor. Save the intent while waiting.
+- **Authored source lives in ordinary files.** Recheck the accepted source and products before a live
+  replacement. A failed trial preserves the active edition. Keep the local control token out of public
+  page URLs. Reject a foreign origin. Installation and cleanup of a displaced export are separate outcomes.
 
 ## C11 Input, audio and UI lifecycle — P1/A1/U1 with F1
 
@@ -327,6 +384,9 @@ One tick, in the order it happens:
 - **Sound has its own clock.** The output pulls 48 kHz stereo from the mix (`thrum-audio/src/mix.rs`). The game sends
   commands through a queue with a fixed size, and a pull takes no lock and waits for nothing. Samples are pinned by
   leases and freed by the game's side, never during a pull.
+- **Listeners share one world sound.** Consider the local listeners before selecting a world occurrence.
+  Keep each listener's room and position distinct. Accept a viewer's local feedback for that viewer.
+  Repeated presentation of the same event cannot replay it.
 - **An interruption does not replay the past.** Each stretch of output is an epoch. A one-shot that had not started when
   its epoch ended is reported as `Interrupted` and is not played late. Emitters and music resume from the current state.
   Every play reports a `Fate`, so a silent sound has a reason.
@@ -374,6 +434,10 @@ One tick, in the order it happens:
   (`session/prediction.rs`), from a snapshot of everything its step reads. When a confirmed set disagrees in any bit,
   the session goes back to the confirmed state and replays up to 64 ticks. What was guessed may not write a save or
   enter another scene.
+- **Order capacity is measured in entries and bytes.** Remove only the prefix admitted by the wire
+  codec. Compose fields of the same settings group in order, waiting for confirmation of an earlier
+  batch when necessary. Resolve callers on refusal or loss of the connection. For lobby start, decide
+  authority and quorum with the roster after the same barrier's arrivals and departures.
 - **An order takes effect after the tick its player's screen stood at,** which its header carries, so an answer never
   comes before its question.
 - **The link** (`thrum-transport`) is QUIC: Quinn on native and WebTransport in browsers. It has one ordered reliable
@@ -385,8 +449,9 @@ One tick, in the order it happens:
 
 ## Known limits
 
-- **A newer or damaged save can be lost.** Progress the SDK keeps for a game starts at its default when the slot cannot
-  be read, and the next change overwrites the slot (`initial`, `thrum-game/src/game/save.rs`).
+- The default value can stand in for an unreadable slot during play. A report that old bytes were
+  set aside does not mean this build can decode them.
+
 - `thrum-dynamics3d` has joints, and nothing hands a skeleton to physics yet. `thrum-animation/src/ragdoll.rs` only maps
   a pose to shapes and back. Keep one writer when that is built: change it at a tick boundary.
 - Baked light can be made and checked, and no renderer reads it yet.

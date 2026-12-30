@@ -14,7 +14,7 @@ A recipe is one way to run the same frame graph on one family of device. There a
   reconstruction. Chrome always runs it, and so do a 2D game and a 3D game whose look asks for no rays.
 - **Apple tile** needs Metal, unified memory and transient targets. It adds memoryless targets, MetalFX and ray queries, and
   mesh stages when a launch turns them on. A 3D game made with the SDK gets it on a Mac that traces rays, with nothing set,
-  and so does a `SkyGame` scene, because the light that bounces in the standard look asks for rays
+  and so does the sky fixture because the standard look requests ray queries for bounced light
   ([how a recipe is chosen](../../plans/APPLE-TILE/DESIGN.md#how-a-recipe-is-chosen)).
 
 Desktop Vulkan would be a third recipe over the same graph. Quality settings scale work inside a recipe and never choose one.

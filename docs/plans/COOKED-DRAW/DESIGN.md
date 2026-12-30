@@ -63,11 +63,11 @@ Meshlets are tested against the view and by a cone that says all their triangles
 ## Decisions that bind
 
 ### An unknown device gets the simple path
-A host made from a device alone (`FrameHost::new`) cannot ask whether indirect drawing works. It gets `Direct`, which
-every adapter supports. The iOS simulator gets it too, because its adapter lacks indirect execution. Refusing cooked
-content there lost because the simple path always works. To test or time the indirect path, build the host with the
-adapter's capabilities and check `CookedStats::draw_path`, or you will measure the wrong one. Under `Auto` nothing
-explains the choice: `draw_fallback` is set only when a scene asked for a path by name (`resolve` in `lib.rs`).
+`CookedDrawPath::select` chooses `Direct` when the downlevel flags are absent or omit indirect execution.
+The iOS simulator uses the direct path. `RenderWorld::new` takes the selected `DeviceContext` and its queue.
+To test the fallback, remove indirect execution with `DeviceContext::without_indirect_execution` and inspect
+`CookedStats::draw_path`. Under `Auto`, `draw_fallback` stays empty. An explicit request records the reason when
+the device cannot satisfy it. See [the selection code](../../../crates/thrum-asset-gpu/src/lib.rs).
 
 These also lost as the fallback:
 

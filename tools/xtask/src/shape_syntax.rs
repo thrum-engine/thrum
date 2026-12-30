@@ -99,7 +99,7 @@ impl<'a> Visit<'a> for SourceFiles {
         self.outer.get_or_insert_with(|| ident.clone());
         let mut paths = Vec::new();
         for attr in &child.attrs {
-            literal_paths(&attr.meta, &mut paths);
+            literal_paths(&attr.meta, true, &mut |path, _| paths.push(path));
         }
         let default = !child.attrs.iter().any(|a| a.path().is_ident("path"));
         if let Some((_, body)) = &child.content {
@@ -127,19 +127,22 @@ impl<'a> Visit<'a> for SourceFiles {
     }
 }
 
-fn literal_paths(meta: &Meta, paths: &mut Vec<String>) {
+/// Cargo needs every choice. Runtime checks also need to know whether a
+/// choice can be active when cfg(test) is false.
+fn literal_paths(meta: &Meta, live: bool, emit: &mut impl FnMut(String, bool)) {
     if let Meta::NameValue(pair) = meta
         && pair.path.is_ident("path")
         && let Expr::Lit(value) = &pair.value
         && let syn::Lit::Str(path) = &value.lit
     {
-        paths.push(path.value());
+        emit(path.value(), live);
     } else if let Meta::List(list) = meta
         && list.path.is_ident("cfg_attr")
         && let Ok(args) = list.parse_args_with(Arguments::parse_terminated)
     {
+        let live = live && args.first().and_then(condition) != Some(false);
         for arg in args.iter().skip(1) {
-            literal_paths(arg, paths);
+            literal_paths(arg, live, emit);
         }
     }
 }
@@ -213,6 +216,38 @@ fn path(p: &syn::Path) -> String {
         .join("::")
 }
 
+/// Rust block imports and item definitions shadow module names and end at
+/// their closing brace. Keep a tree only where a block declares an item.
+#[derive(Default)]
+struct Bindings {
+    definitions: BTreeSet<String>,
+    imports: Vec<(usize, String, String, bool)>,
+    paths: BTreeMap<String, usize>,
+    nested: Vec<Self>,
+}
+
+impl Bindings {
+    fn lexical(&self) -> Value {
+        let nested = self.nested.iter().map(Self::lexical).collect::<Vec<_>>();
+        json!({"definitions":self.definitions, "imports":self.imports,
+               "paths":self.paths, "nested":nested})
+    }
+
+    /// The dependency graph still consumes every edge in the module.
+    fn collect(&mut self, inner: Self) {
+        self.imports.extend(inner.imports);
+        for (text, line) in inner.paths {
+            self.paths
+                .entry(text)
+                .and_modify(|l| *l = (*l).min(line))
+                .or_insert(line);
+        }
+        for child in inner.nested {
+            self.collect(child);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Module {
     scope: Vec<String>,
@@ -220,10 +255,9 @@ struct Module {
     children: BTreeMap<String, bool>,
     external: BTreeMap<String, bool>,
     crate_names: Vec<String>,
+    path_modules: Vec<(String, String, bool)>,
     redirected: Vec<usize>,
-    definitions: BTreeSet<String>,
-    imports: Vec<(usize, String, String, bool)>,
-    paths: BTreeMap<String, usize>,
+    bindings: Bindings,
     types: BTreeMap<String, usize>,
     readers: BTreeMap<String, BTreeMap<String, usize>>,
     aliases: Vec<(String, Vec<String>, Vec<String>)>,
@@ -270,7 +304,7 @@ impl Module {
                 return;
             }
             UseTree::Glob(g) => {
-                self.imports.push((
+                self.bindings.imports.push((
                     g.star_token.span.start().line,
                     prefix.trim_end_matches("::").into(),
                     "*".into(),
@@ -288,18 +322,19 @@ impl Module {
             format!("{prefix}{}", name(id))
         };
         let local = local.unwrap_or_else(|| full.rsplit("::").next().unwrap_or("").into());
-        self.imports
+        self.bindings
+            .imports
             .push((id.span().start().line, full, local, public));
     }
 
+    // Keep std paths. A fully qualified clock can be the only reference
+    // inside a module selected by a parent on another target.
     fn reference(&mut self, text: String, line: usize) {
         if text.ends_with("::type_name")
             || text.ends_with("::module_path")
-            || !(text.starts_with("std::")
-                || text.starts_with("core::")
-                || text.starts_with("alloc::"))
+            || !(text.starts_with("core::") || text.starts_with("alloc::"))
         {
-            self.paths.entry(text).or_insert(line);
+            self.bindings.paths.entry(text).or_insert(line);
         }
     }
 
@@ -505,7 +540,6 @@ struct Scanner<'a> {
     implementation: Option<String>,
     codec: Option<Codec>,
     turn: bool,
-    depth: usize,
 }
 
 // Even without a rest pattern, dropping the entire binding would let a
@@ -518,19 +552,33 @@ struct Codec {
 
 impl Scanner<'_> {
     fn finish(&mut self) {
-        let m = std::mem::take(&mut self.current);
+        let mut m = std::mem::take(&mut self.current);
+        let mut lexical = None;
+        if !m.bindings.nested.is_empty() {
+            lexical = Some(m.bindings.lexical());
+            for group in std::mem::take(&mut m.bindings.nested) {
+                m.bindings.collect(group);
+            }
+            m.bindings.imports.sort_by_key(|row| row.0);
+        }
         // A bare identifier can only add to an explicit import edge when it came through a
         // glob. Qualified paths such as child::code() always survive.
-        let glob = m.imports.iter().any(|(_, _, local, _)| local == "*");
+        let glob = m
+            .bindings
+            .imports
+            .iter()
+            .any(|(_, _, local, _)| local == "*");
         let paths: Vec<_> = m
+            .bindings
             .paths
             .into_iter()
             .filter(|(p, _)| glob || p.contains("::"))
             .collect();
         self.finished.push(json!({
-            "scope":m.scope, "line": m.line.max(1), "children":m.children, "definitions":m.definitions,
+            "scope":m.scope, "line": m.line.max(1), "children":m.children, "definitions":m.bindings.definitions,
+            "path_modules":m.path_modules,
             "external":m.external, "crate_names":m.crate_names, "redirected":m.redirected,
-            "imports":m.imports, "paths":paths, "types":m.types, "aliases":m.aliases,
+            "imports":m.bindings.imports, "paths":paths, "lexical":lexical, "types":m.types, "aliases":m.aliases,
             "choices":m.choices,
             "readers":m.readers, "schema_sources":m.schema_sources,
             "fields":m.fields, "stores":m.stores,
@@ -697,15 +745,16 @@ impl<'a> Visit<'a> for Scanner<'a> {
             if m.content.is_none() {
                 *self.current.external.entry(child.clone()).or_default() |= enabled;
             }
-            if enabled {
-                for attr in &m.attrs {
-                    if attr.path().is_ident("cfg_attr") {
-                        let mut paths = Vec::new();
-                        literal_paths(&attr.meta, &mut paths);
-                        if !paths.is_empty() {
-                            self.current.redirected.push(attr.span().start().line);
-                        }
+            for attr in &m.attrs {
+                let mut redirected = false;
+                literal_paths(&attr.meta, enabled, &mut |path, live| {
+                    redirected = true;
+                    if m.content.is_none() {
+                        self.current.path_modules.push((child.clone(), path, live));
                     }
+                });
+                if redirected && enabled && attr.path().is_ident("cfg_attr") {
+                    self.current.redirected.push(attr.span().start().line);
                 }
             }
             if enabled && let Some((_, body)) = &m.content {
@@ -742,7 +791,7 @@ impl<'a> Visit<'a> for Scanner<'a> {
             Item::Union(u) => self.current.stored(&u.ident, u.fields.named.iter()),
             _ => {}
         }
-        if self.depth == 0 {
+        {
             let ident = match node {
                 // An anonymous const contributes references, but it never binds a name.
                 Item::Const(i) if i.ident != "_" => Some(&i.ident),
@@ -758,7 +807,7 @@ impl<'a> Visit<'a> for Scanner<'a> {
                 _ => None,
             };
             if let Some(id) = ident {
-                self.current.definitions.insert(name(id));
+                self.current.bindings.definitions.insert(name(id));
             }
         }
         if let Item::Enum(e) = node {
@@ -804,11 +853,18 @@ impl<'a> Visit<'a> for Scanner<'a> {
     }
 
     fn visit_block(&mut self, block: &'a syn::Block) {
-        self.depth += 1;
+        let parent = block
+            .stmts
+            .iter()
+            .any(|s| matches!(s, syn::Stmt::Item(_)))
+            .then(|| std::mem::take(&mut self.current.bindings));
         let start = self.inputs.locals.len();
         visit::visit_block(self, block);
         self.inputs.locals.truncate(start);
-        self.depth -= 1;
+        if let Some(outer) = parent {
+            let local = std::mem::replace(&mut self.current.bindings, outer);
+            self.current.bindings.nested.push(local);
+        }
     }
 
     fn visit_item_use(&mut self, item: &'a syn::ItemUse) {
@@ -914,6 +970,7 @@ impl<'a> Visit<'a> for Scanner<'a> {
             self.current.schema_sources.extend(
                 reads
                     .current
+                    .bindings
                     .paths
                     .into_keys()
                     .map(|text| (item.ident.span().start().line, text)),
