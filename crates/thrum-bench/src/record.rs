@@ -8,54 +8,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{error::BenchError, report::GroupKey};
+pub use crate::group::{EditKind, LoopAction, RunWarmth};
+use crate::{error::BenchError, group::GroupKey};
 
 /// Current on-disk schema version for [`BenchmarkRecord`].
 pub const SCHEMA_VERSION: u32 = 1;
-
-/// Whether a timed edit-loop observation started from an empty cache or a warm session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunWarmth {
-    /// Fresh scratch project with an empty Cargo target directory.
-    Cold,
-    /// Warm running session with a prepared project and cache.
-    Warm,
-}
-
-/// Which surface was changed in an edit-loop observation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EditKind {
-    /// Cold start from template creation with no post-start file edit.
-    None,
-    /// A `.ron` gameplay-tuning content record read by a rule.
-    Parameter,
-    /// A `.ron` surface-look content record read by a frame function.
-    Material,
-    /// Simulation rule code in `src/rules.rs`.
-    Rule,
-    /// A `.wgsl` sprite shader hook under `assets/`.
-    Shader,
-    /// A sprite-sheet `.png` asset under `assets/`.
-    Asset,
-}
-
-/// The five surrounding-loop actions timed separately from cold and warm edits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LoopAction {
-    /// Running a multi-frame turn from a marked tick and rewinding.
-    Experiment,
-    /// Pairing a candidate turn against a pinned baseline.
-    Comparison,
-    /// Saving a faulty edit through receiving a structured diagnostic naming cause and location.
-    Diagnosis,
-    /// Saving a valid replacement after diagnosis through its verified changed submission.
-    Recovery,
-    /// Producing a verified playable export on the target.
-    Presentation,
-}
 
 /// The six named stages between a file save and the first changed submitted frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

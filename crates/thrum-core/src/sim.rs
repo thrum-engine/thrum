@@ -6,10 +6,12 @@
 mod clocked_world;
 mod column_store;
 mod column_world;
+mod component;
 mod dense_directory;
 mod driven_world;
 mod frame_threads;
 mod history;
+mod image;
 mod input;
 mod live_words;
 mod publication;
@@ -24,38 +26,40 @@ mod undo;
 #[cfg(not(target_arch = "wasm32"))]
 mod world_lane;
 mod world_lifecycle;
+mod world_task;
 
-pub use clocked_world::{
-    ClockedWorld, ClockedWorldError, WorldAdvance, WorldGame, WorldPublication, WorldStep,
-    WorldUpdate,
-};
-pub use column_world::ImageDirectory;
+pub use clocked_world::{ClockedWorld, ClockedWorldError, WorldGame, WorldStep};
+pub use column_world::image::ImageDirectory;
 pub use column_world::{ChunkedVisit, EntityWriter, RegisteredWorldError};
+pub use component::{ComponentKey, ComponentSchemaId};
 pub use driven_world::{DrivenAdvance, DrivenWorld, DrivenWorldError, WorldDriver};
 pub use frame_threads::{FrameThread, before_frame_work};
 pub use history::{HistoryError, HistoryGame, RuntimeHistory};
+pub use image::{RuleSetIdentity, WorldImageError};
 pub use input::{ControlBinding, InputFrame, InputFrameError};
 pub use publication::{
-    PublicationChanges, PublicationIndex, PublicationPage, PublicationStamp, PublishedColumn,
+    PublicationChanges, PublicationPage, PublicationStamp, PublishedColumn, index::PublicationIndex,
 };
 pub use runtime::{
-    ChangePoint, ChangedSlots, ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor,
-    GameRuntime, LiveSlot, PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleBarrier,
-    RuleColumn, RuleRows, RuleSetIdentity, RuleStorage, RuntimeBlueprint, RuntimeCapture,
-    RuntimeEndpoint, RuntimeError, RuntimeUndo, StructuralPermit, SystemPermits, TickError,
-    TickGame, WorldImageError, WorldRead, WorldTxn, WritePermit, WriteRead2,
+    ColumnRead, Crew, CrewPolicy, CrewSide, ExecutionMode, Executor, GameRuntime, LiveSlot,
+    PublicationMode, Read2, ReadPermit, RegisteredSystem, RuleBarrier, RuleColumn, RuleRows,
+    RuleStorage, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError, RuntimeUndo,
+    StructuralPermit, SystemPermits, TickError, TickGame, WorldRead, WorldTxn, WritePermit,
+    WriteRead2,
+    changes::{ChangePoint, ChangedSlots},
 };
 pub use schedule::{
-    Access, AccessKey, AccessMode, ComponentKey, ComponentRegistry, ComponentSchemaId,
-    RegistrationError, Schedule, ScheduleError, Stage, SystemId, SystemSpec,
+    Access, AccessKey, AccessMode, ComponentRegistry, RegistrationError, Schedule, ScheduleError,
+    Stage, SystemId, SystemSpec,
 };
 pub use snapshot::{SnapshotId, StructuralChange};
 pub use snapshot_ring::{DirtyPage, PublicationBusy, PublicationLane, SnapshotRing};
 pub use transaction::{ComponentWrite, Edit, EditError, EditWriter};
 #[cfg(not(target_arch = "wasm32"))]
-pub use world_lane::{
-    WorldLane, WorldLaneControls, WorldLaneFault, WorldLifecycleReply, WorldTask,
-};
+pub use world_lane::{WorldLane, WorldLaneControls, WorldLaneFault, WorldLifecycleReply};
 pub use world_lifecycle::{
     UnexpectedLifecycleReply, WorldLifecycle, WorldLifecyclePolicy, WorldLifecycleStatus,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use world_task::WorldTask;
+pub use world_task::{WorldAdvance, WorldPublication, WorldUpdate};

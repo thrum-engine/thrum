@@ -14,7 +14,7 @@ use std::{
     ops::{Add, BitAnd, BitOr, Div, Mul, Neg, Sub},
 };
 
-use super::Number;
+use super::number::Number;
 
 #[cfg_attr(
     all(target_arch = "aarch64", target_feature = "neon"),

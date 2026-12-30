@@ -3,10 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{
-    ErasedPublicationColumn, PublicationColumn, PublicationColumns, PublicationPage,
-    SelectedColumn, StructuralChange,
-};
+use super::{PublicationColumns, PublicationPage, SelectedColumn, StructuralChange};
 use crate::{Handle, StableId, sim::column_world::IdIndex};
 
 /// The only reverse identity table needed across all views of this publication.
@@ -68,27 +65,6 @@ impl PublicationIndex {
         let count = changes.len();
         self.page = next;
         count
-    }
-}
-
-impl<T: PartialEq + Send + Sync + 'static> PublicationColumn<T> {
-    pub(super) fn detached_values(&self) -> Box<dyn ErasedPublicationColumn> {
-        let copy = |rows: &Vec<Option<T>>| {
-            rows.iter()
-                .map(|row| row.as_ref().map(self.snapshot))
-                .collect()
-        };
-        Box::new(Self {
-            current: copy(&self.current),
-            capacity: self.capacity,
-            previous: self.previous.as_ref().map(copy),
-            override_words: self.override_words.clone(),
-            override_index: super::WordIndex::default(),
-            prior_slots: self.prior_slots.clone(),
-            snapshot: self.snapshot,
-            nested_bytes: self.nested_bytes,
-            chunk_work: Vec::new(),
-        })
     }
 }
 

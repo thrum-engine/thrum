@@ -12,7 +12,7 @@ Code paths below are inside `crates/`.
 
 | Part | Where | What it is |
 |---|---|---|
-| The rules profile | `thrum-core/src/profile.rs`, `profile/` | `Number`, `Vector`, turns, state encoding, digests, keyed random draws |
+| The rules profile | `thrum-core/src/profile.rs`, `profile/number.rs` | `Number`, `Vector`, turns, state encoding, digests, keyed random draws |
 | The world digest | `thrum-core/src/sim/column_world.rs` | One 64-bit answer for "are these two worlds the same?" |
 | Crowd queries | `thrum-sim2d/src/grid.rs`, `grid/moving.rs`, `shape.rs`, `sweep.rs` | `CircleIndex` over moving circles, and swept hits |
 | Fixed collision | `thrum-sim2d/src/fixed.rs`, `fixed/` | A tree over a level's boxes, segments and tile runs |

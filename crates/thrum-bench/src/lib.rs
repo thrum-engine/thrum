@@ -6,6 +6,7 @@
 //! completed observations. [`paired`] is the paired timing: which of two versions draws faster.
 
 pub mod error;
+mod group;
 pub mod paired;
 pub mod record;
 pub mod report;

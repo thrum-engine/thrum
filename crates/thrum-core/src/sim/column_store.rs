@@ -3,8 +3,7 @@
 
 use std::any::Any;
 
-use super::undo::{TypedUndo, UndoColumn};
-use super::{ComponentRegistry, live_words::LiveWords};
+use super::live_words::LiveWords;
 
 pub(super) trait StorageColumn: Send + Sync {
     fn as_any(&self) -> &dyn Any;
@@ -20,7 +19,6 @@ pub(super) trait StorageColumn: Send + Sync {
     fn swap_rows(&mut self, first: usize, second: usize);
     fn clear_slot(&mut self, slot: usize);
     fn clear_all(&mut self);
-    fn take_into_undo(&mut self, slot: u32, row: usize, undo: &mut dyn UndoColumn);
 }
 
 pub(super) struct TypedStore<T> {
@@ -251,14 +249,6 @@ impl<T: Send + Sync + 'static> StorageColumn for TypedStore<T> {
             active.words.fill(0);
         }
     }
-
-    fn take_into_undo(&mut self, slot: u32, row: usize, undo: &mut dyn UndoColumn) {
-        let prior = self.remove(row);
-        undo.as_any_mut()
-            .downcast_mut::<TypedUndo<T>>()
-            .expect("registered undo column type")
-            .push_structural(slot, prior);
-    }
 }
 
 pub(super) trait PendingValue: Send + Sync {
@@ -301,14 +291,8 @@ pub(super) struct EntityBundle {
 }
 
 impl EntityBundle {
-    pub(super) fn new(registry: &ComponentRegistry) -> Self {
-        Self {
-            values: registry
-                .entries
-                .iter()
-                .map(|entry| (entry.pending)())
-                .collect(),
-        }
+    pub(super) fn new(values: Vec<Box<dyn PendingValue>>) -> Self {
+        Self { values }
     }
 
     pub(super) fn clear(&mut self) {
@@ -338,7 +322,8 @@ impl EntityBundle {
 
 #[cfg(test)]
 mod tests {
-    use super::{StorageColumn, TypedStore, TypedUndo, UndoColumn};
+    use super::{StorageColumn, TypedStore};
+    use crate::sim::undo::{TypedUndo, UndoColumn};
 
     #[test]
     fn live_words_scanned_after_spike_exclude_the_vacated_tail() {
@@ -414,7 +399,7 @@ mod tests {
         let mut store = TypedStore::new_indexed(65, |value: &u32| *value >= 10);
         store.insert(64, 12);
         let mut undo = TypedUndo::<u32>::new();
-        store.take_into_undo(64, 64, &mut undo);
+        undo.take_from(&mut store, 64, 64);
         assert_eq!(store.get(64), None);
         assert_eq!(store.active_presence(), Some(&[0, 0][..]));
         undo.restore_into(&mut store, &mut [0; 65], 0, 1, None);

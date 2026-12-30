@@ -6,9 +6,12 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use crate::profile::{Countdown, Repeated, StateBytes};
+use crate::profile::{
+    StateBytes,
+    runs::{Countdown, Repeated},
+};
 
-use super::{ColumnWorld, Slot};
+use super::slot::Slot;
 
 /// One component's written slots, for the readers that follow it.
 #[derive(Default)]
@@ -118,117 +121,6 @@ impl DigestParts {
     /// would cost a game in development what it holds and has room for in every tick.
     pub(super) fn check_this_one(&self) -> bool {
         cfg!(debug_assertions) && self.digests.fetch_add(1, Ordering::Relaxed) % 64 == 63
-    }
-}
-
-/// How many slots a world has looked at one by one, for the tests that hold it to what changed.
-#[derive(Default)]
-pub(super) struct Looked(AtomicU64);
-
-impl Looked {
-    pub(super) fn at(&self, slots: usize) {
-        self.0.fetch_add(slots as u64, Ordering::Relaxed);
-    }
-
-    pub(super) fn count(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
-impl ColumnWorld {
-    /// No slot past the used ones was ever touched, and the free list ends with them in order.
-    pub(super) fn check_unused(&self) {
-        let unused = &self.slots[self.ever_used_slots..];
-        assert!(unused.iter().all(|slot| *slot == Slot::UNUSED));
-        let numbers = self.free[..unused.len()].iter();
-        let expected = (0..self.slots.len()).rev();
-        assert!(
-            numbers
-                .zip(expected)
-                .all(|(&slot, expected)| slot as usize == expected)
-        );
-    }
-
-    /// A kept part differs when something wrote to a column and did not say so.
-    pub(super) fn check_kept(&self, component: usize, kept: u64) {
-        let schema = self.registry.entries[component].schema;
-        assert_eq!(
-            self.digest_column(component),
-            Ok(kept),
-            "{schema:?} was written past its Trail, so its digest and Space2d are stale"
-        );
-    }
-
-    /// The slots that ever held an entity. No slot from here on does: each is as the world was
-    /// made with it, and they are the last ones the free list gives out, from the lowest up.
-    pub(in crate::sim) fn ever_used_slots(&self) -> usize {
-        self.ever_used_slots
-    }
-
-    pub(in crate::sim) fn occupied(&self) -> impl Iterator<Item = usize> + '_ {
-        self.live_slots.slots()
-    }
-
-    /// Work out how many slots are in use after the whole world was replaced.
-    pub(super) fn measure_used(&mut self) {
-        let capacity = self.slots.len();
-        let touched = self
-            .slots
-            .iter()
-            .rposition(|slot| *slot != Slot::UNUSED)
-            .map_or(0, |last| last + 1);
-        let ticked = self
-            .change_ticks
-            .chunks(capacity.max(1))
-            .filter_map(|ticks| ticks.iter().rposition(|&tick| tick != 0))
-            .max()
-            .map_or(0, |last| last + 1);
-        let in_order = self
-            .free
-            .iter()
-            .zip((0..capacity).rev())
-            .take_while(|&(&slot, expected)| slot as usize == expected)
-            .count();
-        self.ever_used_slots = touched.max(ticked).max(capacity - in_order);
-        self.live_slots.clear();
-        for (index, slot) in self.slots[..self.ever_used_slots].iter().enumerate() {
-            if slot.stable.is_some() {
-                self.live_slots.set(index, true);
-            }
-        }
-    }
-
-    /// Everything about the world may have changed.
-    pub(super) fn forget_changes(&mut self) {
-        self.lives += 1;
-        for trail in &mut self.trails {
-            trail.forget();
-        }
-    }
-
-    pub(in crate::sim) fn lives(&self) -> u64 {
-        self.lives
-    }
-
-    pub(in crate::sim) fn installs(&self) -> u64 {
-        self.installs
-    }
-
-    pub(in crate::sim) fn looked(&self) -> u64 {
-        self.looked.count()
-    }
-
-    /// Note slots that were looked at outside the world.
-    pub(in crate::sim) fn look_at(&self, slots: usize) {
-        self.looked.at(slots);
-    }
-
-    pub(in crate::sim) fn written_since(&self, component: usize, at: u64) -> Option<&[u32]> {
-        self.trails[component].since(at)
-    }
-
-    pub(in crate::sim) fn written(&self, component: usize) -> u64 {
-        self.trails[component].now()
     }
 }
 

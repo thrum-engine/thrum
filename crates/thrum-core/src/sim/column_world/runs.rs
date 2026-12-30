@@ -4,7 +4,7 @@
 
 use crate::profile::{Digest, StateDecode, StateDecodeError as Error, StateEncode, StateReader};
 
-use super::{ColumnWorld, Slot};
+use super::slot::Slot;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::sim) enum Encoding {
@@ -12,49 +12,38 @@ pub(in crate::sim) enum Encoding {
     Runs,
 }
 
-impl ColumnWorld {
-    pub(in crate::sim) fn image_encoding(&self) -> Encoding {
-        // For a small world or a full one there are few gaps to buy back the
-        // run counts. One whole word of vacancies suffices to use the run wire.
-        if self.capacity() - self.live >= 64 {
-            Encoding::Runs
+pub(super) fn write_runs(used: &[Slot], capacity: usize, sink: &mut Digest<'_>) {
+    // An undone birth may have extended the local scan bound. Coalesce
+    // the restored pristine suffix so the wire never depends on that fact.
+    let end = last_changed(used, Slot::UNUSED);
+    for run in used[..end].chunk_by(|a, b| a == b) {
+        let slot = &run[0];
+        if slot.stable.is_some() {
+            slot.encode(sink);
         } else {
-            Encoding::Canonical
+            vacant(slot, run.len(), sink);
         }
     }
-
-    pub(super) fn write_runs(&self, sink: &mut Digest<'_>) {
-        let used = &self.slots[..self.ever_used_slots];
-        // An undone birth may have extended the local scan bound. Coalesce
-        // the restored pristine suffix so the wire never depends on that fact.
-        let end = last_changed(used, Slot::UNUSED);
-        for run in used[..end].chunk_by(|a, b| a == b) {
-            let slot = &run[0];
-            if slot.stable.is_some() {
-                slot.encode(sink);
-            } else {
-                vacant(slot, run.len(), sink);
-            }
-        }
-        if end < self.capacity() {
-            vacant(&Slot::UNUSED, self.capacity() - end, sink);
-        }
+    if end < capacity {
+        vacant(&Slot::UNUSED, capacity - end, sink);
     }
+}
 
-    pub(super) fn write_free_stack(&self, sink: &mut Digest<'_>) {
-        let mut ordered = self.capacity() - self.ever_used_slots;
-        while ordered < self.free.len()
-            && self.free[ordered] as usize == self.capacity() - 1 - ordered
-        {
-            ordered += 1;
-        }
-        (self.free.len() as u64).encode(sink);
-        count(ordered, sink);
-        // Keep every returned slot in LIFO order, including holes and slots
-        // whose generations differ from their neighbours.
-        for value in &self.free[ordered..] {
-            value.encode(sink);
-        }
+pub(super) fn write_free_stack(
+    free: &[u32],
+    capacity: usize,
+    mut ordered: usize,
+    sink: &mut Digest<'_>,
+) {
+    while ordered < free.len() && free[ordered] as usize == capacity - 1 - ordered {
+        ordered += 1;
+    }
+    (free.len() as u64).encode(sink);
+    count(ordered, sink);
+    // Keep every returned slot in LIFO order, including holes and slots
+    // whose generations differ from their neighbours.
+    for value in &free[ordered..] {
+        value.encode(sink);
     }
 }
 

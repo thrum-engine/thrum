@@ -3,8 +3,8 @@ use std::{error::Error, fmt, io};
 use thrum_asset::ContentHash;
 
 use crate::{
+    capture::CaptureMode,
     identity::{ProjectId, TakeId},
-    sequence::CaptureMode,
 };
 
 /// Errors produced when storing, opening or verifying takes.
@@ -194,7 +194,7 @@ impl fmt::Display for ReviewError {
             Self::UnsupportedMarkerVersion { version } => write!(
                 f,
                 "marker version {version} is not supported; this tool reads version {}",
-                crate::marker::VERSION
+                crate::marker::format::VERSION
             ),
             Self::MarkerTooLong { length } => write!(
                 f,

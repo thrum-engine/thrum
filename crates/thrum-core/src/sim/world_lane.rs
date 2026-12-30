@@ -12,46 +12,7 @@ use std::{
 
 use crate::{ClockSample, WorldEpoch};
 
-use super::{SnapshotId, WorldAdvance, WorldLifecycle, WorldPublication, WorldUpdate};
-
-/// A game-owned clock and rules task moved into the resident engine lane.
-/// Continuous controls replace one sampled state; discrete actions use the
-/// game's admitted input path and must never be coalesced here.
-pub trait WorldTask: Send + 'static {
-    /// Already validated continuous control state.
-    type Control: Copy + Send + Sync + 'static;
-    /// Immutable publication lease.
-    type Page: Clone + Send + Sync + 'static;
-    /// Game's authority failure, retained intact across the worker and cloned fault handles.
-    type Error: std::error::Error + Send + Sync + 'static;
-
-    /// Validate a control before it enters the mailbox.
-    /// # Errors
-    /// Refuses invalid game-authored input without changing held controls.
-    fn validate_control(control: Self::Control) -> Result<(), Self::Error>;
-    /// Preserve the game's authoritative control equality rule.
-    fn same_control(left: Self::Control, right: Self::Control) -> bool;
-    /// Capture the initial endpoint and clock without advancing the world.
-    /// # Errors
-    /// Returns setup or initial-publication failure.
-    fn initial(&mut self) -> Result<WorldUpdate<Self::Page>, Self::Error>;
-    /// Apply one validated control replacement before the next world update.
-    /// # Errors
-    /// Returns an authority failure without mutating the shared mailbox.
-    fn apply_control(&mut self, control: Self::Control) -> Result<(), Self::Error>;
-    /// Advance the same authoritative clock and rules at monotonic `now`.
-    /// # Errors
-    /// Returns the task's authoritative failure.
-    fn advance(&mut self, now: Duration) -> Result<WorldUpdate<Self::Page>, Self::Error>;
-    /// Stop new time admission at the last observed sample, retaining accepted
-    /// ticks for ordinary bounded advances. Repeated pause is idempotent.
-    fn pause(&mut self);
-    /// Resume a drained task at worker-observed time. Already running is an
-    /// idempotent success without changing its origin or phase.
-    /// # Errors
-    /// Refuses an invalid transition without changing the task's clock.
-    fn resume(&mut self, now: Duration) -> Result<(), Self::Error>;
-}
+use super::{SnapshotId, WorldAdvance, WorldLifecycle, WorldPublication, WorldTask};
 
 /// Immutable summary from the exact update acknowledging one lifecycle request.
 /// Later world progress cannot change this reply's identity or clock sample.

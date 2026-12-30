@@ -7,55 +7,10 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::group::GroupKey;
 use crate::record::{
-    BenchmarkRecord, CompletedRow, EditKind, FailedAttempt, LoadLimit, LoopAction, RowKind,
-    RunWarmth, StageName, StageSpan,
+    BenchmarkRecord, CompletedRow, FailedAttempt, LoadLimit, RowKind, StageName, StageSpan,
 };
-
-/// Grouping key that keeps cold/warm, edit type, loop action, device and scene strictly apart.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum GroupKey {
-    /// Edit-loop group: `(warmth, edit_kind, device, scene)`.
-    Edit {
-        /// Cold or warm run.
-        warmth: RunWarmth,
-        /// Edited surface (`none` for cold starts).
-        edit_kind: EditKind,
-        /// Target device name.
-        device: String,
-        /// Scene identifier.
-        scene: String,
-    },
-    /// Surrounding-loop group: `(action, device, scene)`.
-    Loop {
-        /// Surrounding-loop action.
-        action: LoopAction,
-        /// Target device name.
-        device: String,
-        /// Scene identifier.
-        scene: String,
-    },
-}
-
-impl GroupKey {
-    /// Short human-readable label for tables and logs.
-    pub fn label(&self) -> String {
-        match self {
-            Self::Edit {
-                warmth,
-                edit_kind,
-                device,
-                scene,
-            } => format!("{warmth:?}/{edit_kind:?} ({device}, {scene})").to_lowercase(),
-            Self::Loop {
-                action,
-                device,
-                scene,
-            } => format!("loop/{action:?} ({device}, {scene})").to_lowercase(),
-        }
-    }
-}
 
 /// Distribution summary for one distinct [`GroupKey`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

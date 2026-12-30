@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Hands, Milestone, Stretch};
+use super::{Hands, Stretch};
 use crate::protocol::Settings;
 
 /// What a search found, with the way to all of it. In another version of the game the same hands
@@ -115,70 +115,6 @@ pub struct KeptWord {
     pub tick: u64,
     /// The moment.
     pub node: usize,
-}
-
-/// What is otherwise than an earlier search of another version had it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Since {
-    /// The version of the earlier search.
-    pub version: String,
-    /// Why only what was found wrong is compared, where the two searches are not of one world.
-    /// Nothing is then said of places and words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub only_findings: Option<String>,
-    /// Parts of the level the player got to then, and not now, even by the way it went then.
-    pub lost: Vec<Lost>,
-    /// What the game's words came to then and not now.
-    pub gone: Vec<Gone>,
-    /// What they come to now and did not then.
-    pub come: Vec<Milestone>,
-    /// Findings of the earlier search that this one does not have.
-    pub mended: Vec<String>,
-}
-
-impl Since {
-    /// Whether the search got everywhere the earlier one did.
-    #[must_use]
-    pub const fn is_whole(&self) -> bool {
-        self.lost.is_empty() && self.gone.is_empty() && self.only_findings.is_none()
-    }
-}
-
-/// A part of the level that was within reach.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Lost {
-    /// The level it is in.
-    pub level: String,
-    /// Its middle.
-    pub at: [f32; 3],
-    /// How many places it is large.
-    pub places: usize,
-    /// The tick the earlier search was first there.
-    pub tick: u64,
-    /// Where and when the way of the earlier search goes otherwise in this version. Without that,
-    /// this search only did not get there again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parts: Option<([f32; 3], u64)>,
-    /// The hands of the earlier search in this version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recording: Option<std::path::PathBuf>,
-}
-
-/// A value that a word took and no longer does.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Gone {
-    /// The word.
-    pub word: String,
-    /// The value.
-    pub value: String,
-    /// The tick the earlier search first had it at.
-    pub tick: u64,
-    /// See [`Lost::parts`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parts: Option<([f32; 3], u64)>,
-    /// The hands of the earlier search in this version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recording: Option<std::path::PathBuf>,
 }
 
 /// A level as one search knows it: where it lies, and where in it a player stood.

@@ -135,19 +135,6 @@ impl WorldRead<'_> {
             .and_then(|moment| self.world.written_since(permit.component, moment.at));
         Ok(ChangedSlots { now, slots })
     }
-
-    pub(super) fn check<T: Send + Sync + 'static>(
-        &self,
-        permit: &ReadPermit<T>,
-    ) -> Result<(), RegisteredWorldError> {
-        if permit.nonce != self.nonce {
-            return Err(RegisteredWorldError::WrongRuntime);
-        }
-        if self.system.is_some_and(|system| system != permit.system) {
-            return Err(RegisteredWorldError::WrongSystem);
-        }
-        Ok(())
-    }
 }
 
 impl WorldTxn<'_> {

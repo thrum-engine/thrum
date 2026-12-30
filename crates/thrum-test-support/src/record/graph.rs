@@ -1,4 +1,4 @@
-use super::difference;
+use super::text::{check, difference};
 use std::{fmt::Write as _, path::Path};
 use thrum_render::{
     graph::{CompiledGraph, ResourceDescriptor, ResourceScope, TextureKind},
@@ -42,7 +42,7 @@ impl GraphRecord {
     /// Fails if the record differs.
     #[track_caller]
     pub fn check(&self, path: impl AsRef<Path>) {
-        super::check(path, &self.text);
+        check(path, &self.text);
     }
 }
 

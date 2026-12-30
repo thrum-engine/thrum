@@ -2,6 +2,8 @@ use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, Member, Path, ext::IdentExt as _, spanned::Spanned};
 
+use super::fields;
+
 pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
     let name = &input.ident;
     if !input.generics.params.is_empty() {
@@ -36,9 +38,9 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
     };
     let decode = match &input.data {
         Data::Struct(data) => {
-            types.extend(super::types(&data.fields));
-            let shape = shape(&data.fields);
-            let members = super::members(&data.fields);
+            types.extend(fields::types(&data.fields));
+            let shape = fields::shape(&data.fields);
+            let members = fields::members(&data.fields);
             for member in &members {
                 let field = quote!(#member).to_string();
                 // A user field may also have an inherent method called check.
@@ -49,7 +51,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
                     ::thrum::__derive::ContentField::references(&self.#member, check)
                 })?;));
             }
-            let convert = super::construct(
+            let convert = fields::construct(
                 quote!(Self),
                 &data.fields,
                 &members,
@@ -69,21 +71,21 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
             let mut reference_arms = Vec::new();
             for (index, variant) in data.variants.iter().enumerate() {
                 let variant_name = &variant.ident;
-                types.extend(super::types(&variant.fields));
-                let shape = shape(&variant.fields);
+                types.extend(fields::types(&variant.fields));
+                let shape = fields::shape(&variant.fields);
                 let label = variant_name.to_string();
                 variants.push(quote!((#label, #shape)));
-                let members = super::members(&variant.fields);
-                let names = super::bindings(&variant.fields);
+                let members = fields::members(&variant.fields);
+                let names = fields::bindings(&variant.fields);
                 let pattern = |path| {
-                    super::construct(
+                    fields::construct(
                         path,
                         &variant.fields,
                         &members,
                         names.iter().map(|name| quote!(#name)),
                     )
                 };
-                let value = super::construct(
+                let value = fields::construct(
                     quote!(Self::#variant_name),
                     &variant.fields,
                     &members,
@@ -185,32 +187,10 @@ fn sample(name: &syn::Ident, fields: &Fields) -> Tokens {
     let label = name.to_string();
     let fields = fields.iter().map(|field| {
         let ty = &field.ty;
-        let name = super::authored_name(field);
+        let name = fields::authored_name(field);
         quote!((#name, <#ty as ::thrum::__derive::ContentField>::sample()))
     });
     quote!(::thrum::__derive::written(#label, &[#(#fields),*]))
-}
-
-/// The fields of a value as RON names them.
-pub(super) fn shape(fields: &Fields) -> Tokens {
-    match fields {
-        Fields::Named(fields) => {
-            let fields = fields.named.iter().map(|field| {
-                field
-                    .ident
-                    .as_ref()
-                    .expect("named field")
-                    .unraw()
-                    .to_string()
-            });
-            quote!(::thrum::__derive::ContentShape::Named(&[#(#fields),*]))
-        }
-        Fields::Unnamed(fields) => {
-            let count = fields.unnamed.len();
-            quote!(::thrum::__derive::ContentShape::Tuple(#count))
-        }
-        Fields::Unit => quote!(::thrum::__derive::ContentShape::Unit),
-    }
 }
 
 fn field(member: &Member) -> Tokens {

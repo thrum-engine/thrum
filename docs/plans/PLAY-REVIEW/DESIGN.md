@@ -14,7 +14,8 @@ behind them.
 | Where | What it holds |
 |---|---|
 | `crates/thrum-review/src/store.rs`, `take.rs` | A **take**: one turn of a game, kept whole, and the folder that keeps them |
-| `crates/thrum-review/src/marker.rs` | A **marker**: the line that names a frame, and a point in it |
+| `crates/thrum-review/src/capture.rs` | The view, time, capture mode and picture recorded for a frame |
+| `crates/thrum-review/src/marker.rs`, `marker/format.rs` | A **marker** names a frame and a point in it. The formatter and reader agree on its spelling |
 | `crates/thrum-review/src/sequence.rs`, `compare.rs` | What each kind of recording may claim, and how two takes line up |
 | `crates/thrum-cli/src/mcp/experiment/` | Recording: steps a turn, reads the world and keeps the take |
 | `crates/thrum-cli/src/review/` | `thrum takes`, replay, restore, capture on the clock, sending a play, and the local review page |

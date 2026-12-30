@@ -1,4 +1,4 @@
-use super::{Number as N, Vector};
+use super::number::{Number as N, Vector};
 
 /// Rotate an xy vector anticlockwise by a normalized turn in `[0, 1)`.
 ///

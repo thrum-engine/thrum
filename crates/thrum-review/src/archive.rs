@@ -2,11 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::{
-    ReviewError,
-    store::TakeStore,
-    take::{PictureStatus, Take},
-};
+use crate::{ReviewError, capture::PictureStatus, store::TakeStore, take::Take};
 
 /// Name of the JSON manifest inside a sequence archive.
 pub const SEQUENCE_MANIFEST: &str = "sequence.json";

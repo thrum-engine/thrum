@@ -14,8 +14,14 @@ use crate::profile::philox2x32_10;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
+
+/// A world borrows its allotted hands for one call. A nested call on the same
+/// hands works alone. A game beside it can claim its own hands independently.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::sim) use pool::gather;
+pub(in crate::sim) fn gather<R>(first: usize, helpers: usize, work: impl FnOnce(&Crew) -> R) -> R {
+    let hands = pool::Reservation::claim(first, helpers).map_or(Hands::Alone, Hands::Pool);
+    work(&Crew(hands))
+}
 
 #[cfg(test)]
 pub(in crate::sim) mod tests;
@@ -30,7 +36,7 @@ enum Hands {
     /// Only that thread, in an order drawn anew each time. Holds the seed and how often it drew.
     Shuffled(u32, Cell<u64>),
     #[cfg(not(target_arch = "wasm32"))]
-    Pool(&'static pool::Loan, usize, usize),
+    Pool(pool::Reservation),
 }
 
 impl Crew {
@@ -54,7 +60,7 @@ impl Crew {
     pub fn hands(&self) -> usize {
         match self.0 {
             #[cfg(not(target_arch = "wasm32"))]
-            Hands::Pool(_, _, helpers) => helpers + 1,
+            Hands::Pool(ref reservation) => reservation.hands(),
             _ => 1,
         }
     }
@@ -66,8 +72,8 @@ impl Crew {
     pub fn share(&self, shares: usize, run: impl Fn(usize) + Sync) {
         match &self.0 {
             #[cfg(not(target_arch = "wasm32"))]
-            Hands::Pool(loan, first, helpers) if shares > 1 => {
-                loan.share(shares, *first, *helpers, &run);
+            Hands::Pool(reservation) if shares > 1 => {
+                reservation.share(shares, &run);
             }
             Hands::Shuffled(seed, drawn) => {
                 let mut order: Vec<_> = (0..shares).collect();

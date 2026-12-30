@@ -2,8 +2,9 @@
 
 use std::{
     any::Any,
-    cell::UnsafeCell,
+    cell::{Cell, UnsafeCell},
     hint,
+    marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     ptr::NonNull,
     sync::{
@@ -12,8 +13,6 @@ use std::{
     },
     thread,
 };
-
-use super::{Crew, Hands};
 
 // A delayed worker may have woken for another world. A claim carries
 // its exact range of eligible hands, even when both worlds change width.
@@ -38,7 +37,7 @@ struct Work {
 struct Alone<T>(T);
 
 /// A loan of disjoint work by one world. Both loans use the same helpers.
-pub(super) struct Loan {
+struct Loan {
     /// First reserved hand (6 bits), end (6), shares offered (26) and taken (26).
     shares: Alone<AtomicU64>,
     /// How many shares helpers have done.
@@ -102,32 +101,42 @@ fn wait(looks: &mut u32) {
 }
 
 /// Lets the helpers go, whichever way the work ends.
-struct Close(usize);
+pub(super) struct Reservation {
+    // Loan::share has one lender. A helper cannot capture this reservation
+    // in the Sync callback or start a second offer while the first is live.
+    lender: PhantomData<Cell<()>>,
+    slot: usize,
+    first: usize,
+    helpers: usize,
+}
 
-impl Drop for Close {
-    fn drop(&mut self) {
-        let mut calls = lock(&POOL.calls);
-        POOL.loans[self.0].open.0.store(0, Ordering::Release);
-        calls.active[self.0] = None;
+impl Reservation {
+    pub(super) fn claim(first: usize, helpers: usize) -> Option<Self> {
+        if helpers == 0 {
+            return None;
+        }
+        POOL.call(first, helpers)
+    }
+
+    pub(super) fn hands(&self) -> usize {
+        self.helpers + 1
+    }
+
+    pub(super) fn share<F: Fn(usize) + Sync>(&self, shares: usize, run: &F) {
+        POOL.loans[self.slot].share(shares, self.first, self.helpers, run);
     }
 }
 
-/// A world borrows its allotted hands for one call. A nested call on the same
-/// hands works alone. A game beside it can claim its own hands independently.
-pub(in crate::sim) fn gather<R>(first: usize, helpers: usize, work: impl FnOnce(&Crew) -> R) -> R {
-    if helpers == 0 {
-        return work(&Crew::alone());
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let mut calls = lock(&POOL.calls);
+        POOL.loans[self.slot].open.0.store(0, Ordering::Release);
+        calls.active[self.slot] = None;
     }
-    let Some(close) = POOL.call(first, helpers) else {
-        return work(&Crew::alone());
-    };
-    let made = work(&Crew(Hands::Pool(&POOL.loans[close.0], first, helpers)));
-    drop(close);
-    made
 }
 
 impl Pool {
-    fn call(&'static self, first: usize, helpers: usize) -> Option<Close> {
+    fn call(&'static self, first: usize, helpers: usize) -> Option<Reservation> {
         let end = first + helpers;
         debug_assert!(end <= 63);
         let mut calls = lock(&self.calls);
@@ -157,7 +166,12 @@ impl Pool {
         calls.active[slot] = Some(Call { number, first, end });
         self.loans[slot].open.0.store(number, Ordering::Release);
         self.called.notify_all();
-        Some(Close(slot))
+        Some(Reservation {
+            lender: PhantomData,
+            slot,
+            first,
+            helpers,
+        })
     }
 
     fn help(&self, place: usize) {
@@ -253,14 +267,8 @@ impl Loan {
     }
 
     /// Lend out some work, and return when all of it is done. Only for the thread that has taken this
-    /// pool, which holds the one [`Crew`] that leads here.
-    pub(super) fn share<F: Fn(usize) + Sync>(
-        &self,
-        shares: usize,
-        first: usize,
-        helpers: usize,
-        run: &F,
-    ) {
+    /// pool, which holds the one [`Reservation`] that leads here.
+    fn share<F: Fn(usize) + Sync>(&self, shares: usize, first: usize, helpers: usize, run: &F) {
         fn run_share<F: Fn(usize)>(lent: NonNull<()>, share: usize) {
             // SAFETY: `lent` is the `run` of `Loan::share`, which returns after the last share.
             #[expect(unsafe_code, reason = "find the lent work again")]

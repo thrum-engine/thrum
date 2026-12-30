@@ -14,9 +14,12 @@ use std::{
 
 use thrum_test_support::wait::until;
 
-use crate::{ClockConfig, TickClock, WorldEpoch, sim::SnapshotId};
+use crate::{
+    ClockConfig, TickClock, WorldEpoch,
+    sim::{SnapshotId, WorldPublication, WorldTask, WorldUpdate},
+};
 
-use super::{WorldLane, WorldPublication, WorldTask, WorldUpdate};
+use super::WorldLane;
 
 struct ScriptedWorld {
     steps: Receiver<Step>,

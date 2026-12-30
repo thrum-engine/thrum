@@ -2,72 +2,11 @@
 
 use std::{error::Error, fmt, time::Duration};
 
-use crate::{ClockConfig, ClockError, ClockSample, ClockState, TickClock, WorldEpoch};
+use crate::{ClockConfig, ClockError, ClockSample, ClockState, TickClock};
 
-use super::SnapshotId;
-
-/// A publication's payload and its matching authority identity travel together.
-pub struct WorldPublication<P> {
-    /// Exact committed endpoint identity.
-    pub id: SnapshotId,
-    /// Replay branch; equal numeric ticks on different branches are distinct.
-    pub timeline: u64,
-    /// Immutable, cheaply cloned page lease.
-    pub page: P,
-}
-
-/// One owner update. Counts are increments; the lane accumulates them for readers.
-pub struct WorldUpdate<P> {
-    /// Committed authority epoch.
-    pub epoch: WorldEpoch,
-    /// Committed authority tick.
-    pub tick: u64,
-    /// Replay branch generation.
-    pub timeline: u64,
-    /// Read-only phase sample from the owner's clock.
-    pub clock: ClockSample,
-    /// Updates committed by this call.
-    pub completed_ticks: u32,
-    /// Updates still due after this call.
-    pub queued_ticks: u32,
-    /// Authoritative tick callback CPU time.
-    pub tick_cpu: Duration,
-    /// Views omitted while authority continued.
-    pub skipped_publications: u64,
-    /// Optional derived output changed by this call.
-    pub projected_changes: usize,
-    /// Cumulative loss of optional derived output.
-    pub projection_lost_ticks: u64,
-    /// First refused tick count, if the clock overloaded.
-    pub overload: Option<u64>,
-    /// New page, or `None` when optional publication is busy or unchanged.
-    pub publication: Option<WorldPublication<P>>,
-    /// Delay to the next authority wake, measured from this call's input time.
-    pub next_due: Option<Duration>,
-}
-
-/// Progress from one inline drive or since a resident reader's previous poll.
-#[derive(Clone, Copy, Debug)]
-pub struct WorldAdvance {
-    /// Latest authority tick, even when publication is unavailable.
-    pub tick: u64,
-    /// First refused tick count after overload. The clock retains it until resume.
-    pub overload: Option<u64>,
-    /// Ticks committed during this drive or since the preceding poll.
-    pub completed_ticks: u32,
-    /// Due ticks remaining.
-    pub queued_ticks: u32,
-    /// Optional derived changes during this drive or since the preceding poll.
-    pub projected_changes: usize,
-    /// Cumulative optional output loss.
-    pub projection_lost_ticks: u64,
-    /// Views omitted during this drive or since the preceding poll.
-    pub skipped_publications: u64,
-    /// A page appeared without a new committed tick.
-    pub recovered_publication: bool,
-    /// Tick callback CPU during this drive or since the preceding poll.
-    pub tick_cpu: Duration,
-}
+#[cfg(not(target_arch = "wasm32"))]
+use super::WorldUpdate;
+use super::{SnapshotId, WorldAdvance, WorldPublication};
 
 /// Output of one successfully committed game tick.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

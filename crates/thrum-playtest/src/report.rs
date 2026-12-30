@@ -419,9 +419,26 @@ impl Table {
         match (self.goal, value > 0.5) {
             (true, true) => format!("{} reached", self.name),
             (true, false) => format!("{} missed", self.name),
-            (false, _) => format!("{} {}", self.name, crate::told(value)),
+            (false, _) => format!("{} {}", self.name, told(value)),
         }
     }
+}
+
+/// A number as a report shows it: whole when it is whole, three figures of a fraction, and an
+/// exponent for one too long to read.
+#[must_use]
+pub fn told(value: f64) -> String {
+    if value.abs() >= 1e9 {
+        return format!("{value:.2e}");
+    }
+    let places = match value.abs() {
+        whole if whole.fract() == 0.0 => 0,
+        large if large >= 100.0 => 0,
+        middling if middling >= 10.0 => 1,
+        units if units >= 1.0 => 2,
+        _ => 3,
+    };
+    format!("{value:.places$}")
 }
 
 /// The first of the rows with the largest merit.

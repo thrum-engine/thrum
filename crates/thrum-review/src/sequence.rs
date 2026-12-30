@@ -1,41 +1,11 @@
 //! How a take's frames were captured, and where each one sits on a timeline.
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 
-use crate::{ReviewError, take::FrameRecord};
-
-/// The three kinds of capture, which are never shown as one another.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CaptureMode {
-    /// Selected paused checkpoints. Never continuous motion.
-    #[default]
-    Sampled,
-    /// One paused frame for every committed tick of a span, in simulated time.
-    Fixed,
-    /// Submitted frames of a world running on its clock, in elapsed host or browser time.
-    Realtime,
-}
-
-impl CaptureMode {
-    /// Stable name used in manifests, tool replies and error messages.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sampled => "sampled",
-            Self::Fixed => "fixed",
-            Self::Realtime => "realtime",
-        }
-    }
-}
-
-impl fmt::Display for CaptureMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+use crate::{
+    ReviewError,
+    capture::{CaptureMode, FrameRecord},
+};
 
 /// A take's capture mode with the figures that mode records.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

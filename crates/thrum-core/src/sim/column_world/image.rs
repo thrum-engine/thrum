@@ -48,6 +48,16 @@ fn charge<T>(reader: &mut StateReader<'_>, count: usize) -> Result<(), DecodeErr
 }
 
 impl ColumnWorld {
+    pub(in crate::sim) fn image_encoding(&self) -> Encoding {
+        // For a small world or a full one there are few gaps to buy back the
+        // run counts. One whole word of vacancies suffices to use the run wire.
+        if self.capacity() - self.live >= 64 {
+            Encoding::Runs
+        } else {
+            Encoding::Canonical
+        }
+    }
+
     pub(in crate::sim) fn image_schema(&self) -> Result<(), ComponentSchemaId> {
         self.registry
             .entries

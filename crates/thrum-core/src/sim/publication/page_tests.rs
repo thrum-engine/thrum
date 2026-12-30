@@ -190,7 +190,7 @@ fn generation_reuse_emits_ordered_lifecycle_even_when_component_values_match() {
     let (mut world, mut pages) = fixture(128);
     publish(&mut pages, &world, 0, 0, None, &[]);
     let retained = pages.latest().expect("retained old entity");
-    let mut index = super::PublicationIndex::new(std::sync::Arc::clone(&retained));
+    let mut index = crate::sim::PublicationIndex::new(std::sync::Arc::clone(&retained));
     let old = retained.handle(0).expect("old handle");
     assert_eq!(index.handle(StableId(0)), Some(old));
     world.despawn(old).expect("retire generation");

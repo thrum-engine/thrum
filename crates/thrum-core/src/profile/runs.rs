@@ -8,73 +8,10 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Digest, Into};
-
-const PRIME: u64 = 0x100_0000_01b3;
-
-/// The prime to each power that a fixed-width integer's leading zero bytes can need.
-const POWERS: [u64; 17] = {
-    let mut powers = [1_u64; 17];
-    let mut index = 1;
-    while index < powers.len() {
-        powers[index] = powers[index - 1].wrapping_mul(PRIME);
-        index += 1;
-    }
-    powers
-};
-
-/// What this many bytes multiply the state by.
-fn factor(bytes: usize) -> u64 {
-    let mut factor = 1_u64;
-    let mut base = PRIME;
-    let mut left = bytes;
-    while left != 0 {
-        if left & 1 != 0 {
-            factor = factor.wrapping_mul(base);
-        }
-        base = base.wrapping_mul(base);
-        left >>= 1;
-    }
-    factor
-}
+use super::{Digest, Into, factor, hashed};
 
 fn low(state: u64) -> usize {
     usize::from(state.to_le_bytes()[0])
-}
-
-fn hashed(mut state: u64, bytes: &[u8]) -> u64 {
-    for &byte in bytes {
-        state = (state ^ u64::from(byte)).wrapping_mul(PRIME);
-    }
-    state
-}
-
-impl Digest<'_> {
-    /// Append a little-endian integer's bytes, whose high bytes are most often zero.
-    pub(super) fn integer(&mut self, bytes: &[u8]) {
-        if !matches!(self.into, Into::Hashed) {
-            self.bytes(bytes);
-            return;
-        }
-        let held = bytes.len() - bytes.iter().rev().take_while(|&&byte| byte == 0).count();
-        self.state = hashed(self.state, &bytes[..held]).wrapping_mul(POWERS[bytes.len() - held]);
-    }
-
-    /// Append this many zero bytes.
-    pub(crate) fn zeros(&mut self, mut count: usize) {
-        match &mut self.into {
-            Into::Hashed => self.state = self.state.wrapping_mul(factor(count)),
-            Into::Recorded(output) => {
-                const SOME: [u8; 256] = [0; 256];
-                while count != 0 && !output.overflowed {
-                    let part = count.min(SOME.len());
-                    output.append(&SOME[..part]);
-                    count -= part;
-                }
-            }
-            Into::Checked => {}
-        }
-    }
 }
 
 /// What one string of bytes adds to a state, by the state's low eight bits.

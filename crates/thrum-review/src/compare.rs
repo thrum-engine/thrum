@@ -2,38 +2,13 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::{
+    capture::{CameraDescriptor, FrameRecord},
     identity::TakeId,
-    take::{FrameRecord, Take},
+    take::Take,
 };
-
-/// The view a submission was drawn with, so two pictures can be known to frame the same thing.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind")]
-pub enum CameraDescriptor {
-    /// A 2D view.
-    #[serde(rename = "2d")]
-    Flat {
-        /// World point at the middle of the view.
-        centre: [f64; 2],
-        /// Pixels one world unit covers.
-        pixels_per_unit: f64,
-    },
-    /// A 3D view.
-    #[serde(rename = "3d")]
-    Solid {
-        /// Where the camera is.
-        eye: [f64; 3],
-        /// The way it looks.
-        forward: [f64; 3],
-        /// The way that is up in the picture.
-        up: [f64; 3],
-        /// Its vertical field of view, in degrees.
-        fov: f64,
-    },
-}
 
 /// One side of a comparison.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -2,6 +2,8 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{DeriveInput, LitInt, Path, Type, spanned::Spanned};
 
+use super::{data, fields};
+
 pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
     if !input.generics.params.is_empty() {
@@ -121,13 +123,13 @@ type Codec = (
 fn codec(input: &DeriveInput) -> syn::Result<Codec> {
     let name = &input.ident;
     // The slot names what is saved, not the type that saves it, so that type can be renamed and moved.
-    let shape = super::saved_shape(input)?;
-    let types = super::saved_types(input);
+    let shape = data::saved_shape(input)?;
+    let types = data::saved_types(input);
     if let syn::Data::Struct(value) = &input.data
         && value.fields.iter().any(|field| is_kept(&field.ty))
     {
         let fields = &value.fields;
-        let members = super::members(fields);
+        let members = fields::members(fields);
         let mut schemas = Vec::new();
         let mut with_paths = Vec::new();
         let mut former = Vec::new();
@@ -168,9 +170,9 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
                 check.extend(quote!(check.data(stringify!(#member), &self.#member)?;));
             }
         }
-        let decoded = super::construct(quote!(Self), fields, &members, read.into_iter());
+        let decoded = fields::construct(quote!(Self), fields, &members, read.into_iter());
         let (traits, _) =
-            super::value_traits(name, false, &input.generics, &[(quote!(Self), fields)]);
+            data::value_traits(name, false, &input.generics, &[(quote!(Self), fields)]);
         Ok((
             traits,
             [
@@ -193,7 +195,7 @@ fn codec(input: &DeriveInput) -> syn::Result<Codec> {
         ))
     } else {
         Ok((
-            super::expand_data(input, Some("Resource"))?,
+            data::expand_data(input, Some("Resource"))?,
             [
                 quote!(::thrum::__derive::schema_id(#shape, &[#(<#types as ::thrum::Data>::SAVED_ID),*])),
                 quote!(::thrum::__derive::schema_id(#shape, &[#(<#types as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS),*])),

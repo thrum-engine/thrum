@@ -5,21 +5,6 @@ use crate::{
     sim::{ComponentKey, ComponentRegistry, ComponentSchemaId, RegistrationError},
 };
 
-// Raw physical rows are only inspected by publication's internal tests.
-impl<T> PublicationColumn<T> {
-    pub(super) fn current(&self, row: u32) -> Option<&T> {
-        self.current.get(row as usize)?.as_ref()
-    }
-
-    pub(super) fn previous(&self, row: u32) -> Option<&T> {
-        self.previous_at(row as usize)
-    }
-
-    pub(super) fn current_values(&self) -> Vec<Option<&T>> {
-        (0..self.capacity).map(|row| self.row(row)).collect()
-    }
-}
-
 /// Reusable per-component page differences. Structural identity and generation
 /// differences are owned by the runtime and are separate from these values.
 struct PublicationDiff {
@@ -516,8 +501,7 @@ fn fused_capture_matches_separate_refresh_and_exact_pair_oracle() {
         page.selected[index]
             .values
             .capture_warm(super::WarmColumnCapture {
-                world: &world,
-                component,
+                world: world.source(component),
                 source: source.selected[index].values.as_ref(),
                 directory: None,
                 source_directory: None,
@@ -529,7 +513,7 @@ fn fused_capture_matches_separate_refresh_and_exact_pair_oracle() {
                 outbound_structural: &structural,
                 identities: &structural,
                 pair_valid: &pair_valid,
-                final_undo: Some(&final_undo),
+                final_undo: Some(final_undo.preimages(component)),
                 scratch: &mut [0; 2],
                 work: &mut work,
                 #[cfg(not(target_arch = "wasm32"))]

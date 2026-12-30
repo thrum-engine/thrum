@@ -15,22 +15,6 @@ pub enum Stage {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SystemId(pub u32);
 
-/// Process-local identity of a registered component type. Stable game schema
-/// identities for saves and wire data are separate from this scheduler key.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct ComponentKey(TypeId);
-
-impl ComponentKey {
-    /// Identify one game-owned component type for conflict detection.
-    pub fn of<T: 'static>() -> Self {
-        Self(TypeId::of::<T>())
-    }
-}
-
-/// Stable game-assigned schema identity, distinct from process-local `TypeId`.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct ComponentSchemaId(pub u128);
-
 /// Setup-time component catalogue. A game registers its types before the
 /// schedule is compiled; tick execution performs no registry lookup.
 #[derive(Default)]
@@ -82,6 +66,10 @@ impl std::fmt::Display for RegistrationError {
 impl std::error::Error for RegistrationError {}
 
 impl ComponentRegistry {
+    pub(super) fn bundle(&self) -> EntityBundle {
+        EntityBundle::new(self.entries.iter().map(|entry| (entry.pending)()).collect())
+    }
+
     /// Register a portable component with canonical encoding and finite-value validation.
     ///
     /// # Panics
@@ -151,21 +139,21 @@ impl ComponentRegistry {
                 Ok(())
             },
             storage_bytes: TypedStore::<T>::allocation_bytes,
-            encode: |world, component, digest, encoding| {
-                let column = world.column_at::<T>(component);
+            encode: |ordered, digest, encoding| {
+                let column = ordered.source.typed::<T>();
                 // A gap is raw zeroes in the digest and a length on the run wire.
                 let mut absent = 0;
-                world.visit_present(component, |slot, row| {
+                ordered.visit_present(|slot, row| {
                     encoding.gap(digest, slot - absent, true);
                     absent = slot + 1;
                     column.get(row).expect("present value").encode(digest);
                 });
-                encoding.gap(digest, world.capacity() - absent, false);
+                encoding.gap(digest, ordered.capacity - absent, false);
             },
-            finite: |world, component, slot| {
-                world
-                    .column_at::<T>(component)
-                    .get(world.row_of_slot(slot))
+            finite: |source, slot| {
+                source
+                    .typed::<T>()
+                    .get(source.row_of_slot(slot))
                     .is_none_or(crate::profile::StateEncode::is_finite)
             },
         });
@@ -248,12 +236,12 @@ impl ComponentRegistry {
             indexed,
             seldom: false,
             followed: false,
-            publication_copy: Box::new(super::publication::PublicationCopy {
+            publication_copy: Box::new(PublicationCopy {
                 snapshot,
                 nested_bytes,
             }),
             publication: None,
-            capture: Box::new(move |world| capture_component(world, snapshot, nested_bytes)),
+            capture: Box::new(move |source| capture_component(source, snapshot, nested_bytes)),
             storage,
             pending: Box::new(|| Box::new(Pending::<T> { value: None })),
             undo: Box::new(|| Box::new(super::undo::TypedUndo::<T>::new())),
@@ -317,12 +305,12 @@ impl ComponentRegistry {
         }
         let copy = entry
             .publication_copy
-            .downcast_ref::<super::publication::PublicationCopy<T>>()
+            .downcast_ref::<PublicationCopy<T>>()
             .expect("registered component snapshot policy");
         let snapshot = copy.snapshot;
         let nested_bytes = copy.nested_bytes;
         entry.publication = Some(Box::new(move |capacity| {
-            Box::new(super::publication::PublicationColumn::<T>::new(
+            Box::new(PublicationColumn::<T>::new(
                 capacity,
                 temporal,
                 snapshot,
@@ -581,15 +569,14 @@ fn conflicts(a: &SystemSpec, b: &SystemSpec) -> bool {
             .any(|b| a.key == b.key && (a.mode == AccessMode::Write || b.mode == AccessMode::Write))
     })
 }
-use std::{
-    any::{Any, TypeId},
-    mem::size_of,
-};
+use std::{any::Any, mem::size_of};
 
 use super::{
-    column_store::{Pending, PendingValue, StorageColumn, TypedStore},
-    column_world::{ColumnWorld, Encoding},
+    column_store::{EntityBundle, Pending, PendingValue, StorageColumn, TypedStore},
+    column_world::Encoding,
+    component::{ColumnSource, ComponentKey, ComponentSchemaId, OrderedColumn},
     dense_directory::DenseDirectory,
+    publication::column::{PublicationColumn, PublicationFactory},
 };
 
 pub(super) trait SnapshotColumn: Send + Sync {
@@ -601,7 +588,7 @@ pub(super) trait SnapshotColumn: Send + Sync {
     fn reserved_bytes(&self) -> usize;
 }
 
-type CaptureColumn = Box<dyn Fn(&ColumnWorld) -> Box<dyn SnapshotColumn> + Send + Sync>;
+type CaptureColumn = Box<dyn Fn(&OrderedColumn<'_>) -> Box<dyn SnapshotColumn> + Send + Sync>;
 type CreateStorage = Box<dyn Fn(usize) -> Box<dyn StorageColumn> + Send + Sync>;
 
 struct TypedColumn<T> {
@@ -679,11 +666,11 @@ impl<T: Send + Sync + 'static> SnapshotColumn for TypedColumn<T> {
 
 pub(super) struct ProfileComponent {
     pub(super) valid: fn(&dyn Any) -> bool,
-    pub(super) encode: fn(&ColumnWorld, usize, &mut crate::profile::Digest<'_>, Encoding),
+    pub(super) encode: fn(&OrderedColumn<'_>, &mut crate::profile::Digest<'_>, Encoding),
     pub(super) decode: DecodeProfileValue,
     pub(super) storage_bytes: fn(usize, bool) -> Option<usize>,
     /// Whether a slot's value, if it has one, holds only finite numbers.
-    pub(super) finite: fn(&ColumnWorld, usize, u32) -> bool,
+    pub(super) finite: fn(ColumnSource<'_>, u32) -> bool,
 }
 
 impl ComponentEntry {
@@ -699,6 +686,11 @@ type DecodeProfileValue = fn(
     &mut crate::profile::StateReader<'_>,
 ) -> Result<(), crate::profile::StateDecodeError>;
 
+struct PublicationCopy<T> {
+    snapshot: fn(&T) -> T,
+    nested_bytes: fn(&T) -> usize,
+}
+
 pub(super) struct ComponentEntry {
     pub(super) profile: Option<ProfileComponent>,
     pub(super) key: ComponentKey,
@@ -709,24 +701,21 @@ pub(super) struct ComponentEntry {
     /// Whether the world records which slots of it are written.
     pub(super) followed: bool,
     publication_copy: Box<dyn Any + Send + Sync>,
-    pub(super) publication: Option<super::publication::PublicationFactory>,
+    pub(super) publication: Option<PublicationFactory>,
     pub(super) capture: CaptureColumn,
     pub(super) storage: CreateStorage,
-    pub(super) pending: Box<dyn Fn() -> Box<dyn PendingValue> + Send + Sync>,
+    pending: Box<dyn Fn() -> Box<dyn PendingValue> + Send + Sync>,
     pub(super) undo: Box<dyn Fn() -> Box<dyn super::undo::UndoColumn> + Send + Sync>,
 }
 
 fn capture_component<T: Send + Sync + 'static>(
-    world: &ColumnWorld,
+    ordered: &OrderedColumn<'_>,
     snapshot: fn(&T) -> T,
     nested_bytes: fn(&T) -> usize,
 ) -> Box<dyn SnapshotColumn> {
-    let column = world.column::<T>();
-    let component = world
-        .component_index(ComponentKey::of::<T>())
-        .expect("registered component type");
+    let column = ordered.source.typed::<T>();
     let mut rows = Vec::new();
-    world.visit_present(component, |slot, row| {
+    ordered.visit_present(|slot, row| {
         rows.push((
             u32::try_from(slot).expect("validated slot capacity"),
             snapshot(column.get(row).expect("present value")),

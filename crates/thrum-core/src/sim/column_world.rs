@@ -4,12 +4,13 @@
 mod changes;
 #[cfg(test)]
 mod digest_tests;
-mod image;
-pub use image::ImageDirectory;
+pub(super) mod image;
 mod runs;
+mod slot;
 pub(super) use runs::Encoding;
 
-use changes::{DigestParts, Looked, Trail};
+use changes::{DigestParts, Trail};
+use slot::Slot;
 
 use std::{
     any::Any,
@@ -25,6 +26,7 @@ use crate::{Handle, StableId, WorldEpoch};
 use super::{
     ComponentKey, ComponentRegistry, ComponentSchemaId, ExecutionMode, Executor,
     column_store::{EntityBundle, StorageColumn, TypedStore},
+    component::{ColumnSource, Looked, OrderedColumn},
     dense_directory::{DenseDirectory, RowSwap},
     live_words::LiveWords,
     schedule::SnapshotColumn,
@@ -84,17 +86,9 @@ impl WorldUndo {
         }
     }
 
-    pub(super) fn visit_first_preimages<T: Send + Sync + 'static>(
-        &self,
-        component: usize,
-        seen_words: &mut [u64],
-        visit: impl FnMut(u32, Option<&T>),
-    ) {
-        self.columns[component]
-            .as_any()
-            .downcast_ref::<TypedUndo<T>>()
-            .expect("registered undo column type")
-            .visit_first_preimages(seen_words, visit);
+    /// Preimages for a single selected publication column.
+    pub(super) fn preimages(&self, component: usize) -> &dyn UndoColumn {
+        self.columns[component].as_ref()
     }
 
     pub(super) fn batch_writer<T: Send + Sync + 'static>(
@@ -391,30 +385,6 @@ impl WorldCapture {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-struct Slot {
-    generation: u64,
-    stable: Option<StableId>,
-    structural_tick: u64,
-}
-
-impl Slot {
-    /// A slot that no entity ever had.
-    const UNUSED: Self = Self {
-        generation: 1,
-        stable: None,
-        structural_tick: 0,
-    };
-
-    fn encode(&self, digest: &mut crate::profile::Digest<'_>) {
-        use crate::profile::StateEncode;
-        self.stable.is_some().encode(digest);
-        self.generation.encode(digest);
-        self.stable.map_or(0, |id| id.0).encode(digest);
-        self.structural_tick.encode(digest);
-    }
-}
-
 pub(super) struct IdIndex {
     buckets: Vec<Option<(StableId, u32)>>,
     mask: usize,
@@ -665,6 +635,101 @@ impl<T> Default for ChunkOutput<T> {
 }
 
 impl ColumnWorld {
+    /// No slot past the used ones was ever touched, and the free list ends with them in order.
+    fn check_unused(&self) {
+        let unused = &self.slots[self.ever_used_slots..];
+        assert!(unused.iter().all(|slot| *slot == Slot::UNUSED));
+        let numbers = self.free[..unused.len()].iter();
+        let expected = (0..self.slots.len()).rev();
+        assert!(
+            numbers
+                .zip(expected)
+                .all(|(&slot, expected)| slot as usize == expected)
+        );
+    }
+
+    /// A kept part differs when something wrote to a column and did not say so.
+    fn check_kept(&self, component: usize, kept: u64) {
+        let schema = self.registry.entries[component].schema;
+        assert_eq!(
+            self.digest_column(component),
+            Ok(kept),
+            "{schema:?} was written past its Trail, so its digest and Space2d are stale"
+        );
+    }
+
+    /// The slots that ever held an entity. No slot from here on does: each is as the world was
+    /// made with it, and they are the last ones the free list gives out, from the lowest up.
+    pub(super) fn ever_used_slots(&self) -> usize {
+        self.ever_used_slots
+    }
+
+    pub(super) fn occupied(&self) -> impl Iterator<Item = usize> + '_ {
+        self.live_slots.slots()
+    }
+
+    /// Work out how many slots are in use after the whole world was replaced.
+    fn measure_used(&mut self) {
+        let capacity = self.slots.len();
+        let touched = self
+            .slots
+            .iter()
+            .rposition(|slot| *slot != Slot::UNUSED)
+            .map_or(0, |last| last + 1);
+        let ticked = self
+            .change_ticks
+            .chunks(capacity.max(1))
+            .filter_map(|ticks| ticks.iter().rposition(|&tick| tick != 0))
+            .max()
+            .map_or(0, |last| last + 1);
+        let in_order = self
+            .free
+            .iter()
+            .zip((0..capacity).rev())
+            .take_while(|&(&slot, expected)| slot as usize == expected)
+            .count();
+        self.ever_used_slots = touched.max(ticked).max(capacity - in_order);
+        self.live_slots.clear();
+        for (index, slot) in self.slots[..self.ever_used_slots].iter().enumerate() {
+            if slot.stable.is_some() {
+                self.live_slots.set(index, true);
+            }
+        }
+    }
+
+    /// Everything about the world may have changed.
+    fn forget_changes(&mut self) {
+        self.lives += 1;
+        for trail in &mut self.trails {
+            trail.forget();
+        }
+    }
+
+    pub(super) fn lives(&self) -> u64 {
+        self.lives
+    }
+
+    pub(super) fn installs(&self) -> u64 {
+        self.installs
+    }
+
+    pub(super) fn looked(&self) -> u64 {
+        self.looked.count()
+    }
+
+    /// Note slots that were looked at outside the world.
+    pub(super) fn look_at(&self, slots: usize) {
+        self.looked.at(slots);
+    }
+
+    pub(super) fn written_since(&self, component: usize, at: u64) -> Option<&[u32]> {
+        self.trails[component].since(at)
+    }
+
+    pub(super) fn written(&self, component: usize) -> u64 {
+        self.trails[component].now()
+    }
+
     /// The slots without an entity, the next to be given out last.
     pub(super) fn free_slots(&self) -> &[u32] {
         &self.free
@@ -705,7 +770,7 @@ impl ColumnWorld {
             };
             let mut refused: Option<u32> = None;
             undo.columns[component].visit_slots(&mut |slot| {
-                if !(profile.finite)(self, component, slot) {
+                if !(profile.finite)(self.source(component), slot) {
                     refused = Some(refused.map_or(slot, |first| first.min(slot)));
                 }
             });
@@ -772,8 +837,8 @@ impl ColumnWorld {
                 self.encode_free_list(digest);
             }
             Encoding::Runs => {
-                self.write_runs(digest);
-                self.write_free_stack(digest);
+                runs::write_runs(used, self.capacity(), digest);
+                runs::write_free_stack(&self.free, self.capacity(), unused.len(), digest);
             }
         }
         // The identity index is canonicalized by logical slot, independently of
@@ -836,7 +901,7 @@ impl ColumnWorld {
             }
             Encoding::Runs => runs::write_ticks(ticks, self.capacity(), sink),
         }
-        (profile.encode)(self, component, sink, encoding);
+        (profile.encode)(&self.ordered_column(component), sink, encoding);
         Ok(())
     }
 
@@ -869,27 +934,18 @@ impl ColumnWorld {
         words[row / 64] & (1_u64 << (row % 64)) != 0
     }
 
-    /// Visit the slot and the row of each value of a component, from the lowest slot up.
-    pub(super) fn visit_present(&self, component: usize, mut visit: impl FnMut(usize, usize)) {
-        let column = &self.columns[component];
-        let Some(directory) = &self.directory else {
-            for (word, &bits) in column.presence().iter().enumerate() {
-                let mut bits = bits;
-                self.looked.at(bits.count_ones() as usize);
-                while bits != 0 {
-                    let slot = word * 64 + bits.trailing_zeros() as usize;
-                    bits &= bits - 1;
-                    visit(slot, slot);
-                }
-            }
-            return;
-        };
-        self.looked.at(self.live);
-        for slot in self.live_slots.slots() {
-            let row = directory.row_of(slot);
-            if column.present(row) {
-                visit(slot, row);
-            }
+    /// A registration callback borrows one column and its logical order.
+    pub(super) fn source(&self, component: usize) -> ColumnSource<'_> {
+        ColumnSource::new(self.columns[component].as_ref(), self.directory())
+    }
+
+    fn ordered_column(&self, component: usize) -> OrderedColumn<'_> {
+        OrderedColumn {
+            source: self.source(component),
+            capacity: self.capacity(),
+            live: self.live,
+            live_slots: &self.live_slots,
+            looked: &self.looked,
         }
     }
 
@@ -970,7 +1026,8 @@ impl ColumnWorld {
                 .registry
                 .entries
                 .iter()
-                .map(|entry| (entry.capture)(self))
+                .enumerate()
+                .map(|(component, entry)| (entry.capture)(&self.ordered_column(component)))
                 .collect(),
             free: self.free.clone(),
             change_ticks: self.change_ticks.clone(),
@@ -1077,7 +1134,7 @@ impl ColumnWorld {
         let change_count = capacity
             .checked_mul(component_count)
             .ok_or(RegisteredWorldError::Capacity)?;
-        let builder = EntityBundle::new(&registry);
+        let builder = registry.bundle();
         let directory = registry
             .activity_partition
             .map(|_| DenseDirectory::new(capacity));
@@ -1153,7 +1210,7 @@ impl ColumnWorld {
     }
 
     pub(super) fn new_bundle(&self) -> EntityBundle {
-        EntityBundle::new(&self.registry)
+        self.registry.bundle()
     }
 
     pub(super) fn column<T: Send + Sync + 'static>(&self) -> &TypedStore<T> {
@@ -1164,10 +1221,7 @@ impl ColumnWorld {
     }
 
     pub(super) fn column_at<T: Send + Sync + 'static>(&self, index: usize) -> &TypedStore<T> {
-        self.columns[index]
-            .as_any()
-            .downcast_ref::<TypedStore<T>>()
-            .expect("registered storage column type")
+        self.source(index).typed()
     }
 
     /// Whoever writes a column says which slots to its [`Trail`], or the kept digest of the column
@@ -1427,7 +1481,7 @@ impl ColumnWorld {
             undo.record_structural(self, handle.slot);
             let row = self.row_of_slot(handle.slot);
             for (column, preimage) in self.columns.iter_mut().zip(&mut undo.columns) {
-                column.take_into_undo(handle.slot, row, preimage.as_mut());
+                preimage.take_from(column.as_mut(), handle.slot, row);
             }
         } else {
             let row = self.row_of_slot(handle.slot);
@@ -1994,427 +2048,4 @@ impl<T: Send + Sync + 'static, U: Send + Sync + 'static> PreparedRead2<T, U> {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::{StableId, WorldEpoch};
-
-    use super::{ColumnWorld, ComponentRegistry, IdIndex, RegisteredWorldError, TentativeDirty};
-    use crate::sim::ComponentSchemaId;
-
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    struct Height(f64);
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    struct Drift(f64);
-    struct Unregistered;
-
-    struct TestDirty([bool; 4]);
-
-    impl TentativeDirty for TestDirty {
-        fn is_marked(&self, component: usize, slot: u32) -> bool {
-            self.0[component * 2 + slot as usize]
-        }
-
-        fn mark_first(&mut self, component: usize, slot: u32) -> bool {
-            let mark = &mut self.0[component * 2 + slot as usize];
-            let first = !*mark;
-            *mark = true;
-            first
-        }
-    }
-
-    fn world() -> ColumnWorld {
-        let mut registry = ComponentRegistry::default();
-        registry
-            .register::<Height>(ComponentSchemaId(1))
-            .expect("position registers");
-        registry
-            .register::<Drift>(ComponentSchemaId(2))
-            .expect("velocity registers");
-        ColumnWorld::new(WorldEpoch(7), 2, registry).expect("capacity fits")
-    }
-
-    #[test]
-    fn tentative_upsert_restores_absence_and_first_value_after_repeated_writes() {
-        let mut world = world();
-        let handle = world
-            .spawn(StableId(1), |entity| {
-                entity.add(Height(2.0))?;
-                Ok(())
-            })
-            .expect("height-only entity");
-        let drift = world
-            .component_index(super::ComponentKey::of::<Drift>())
-            .expect("registered drift");
-        let mut undo = world.empty_undo();
-        let mut marks = TestDirty([false; 4]);
-        assert_eq!(
-            world.put_tentative(drift, handle, Drift(3.0), &mut undo, &mut marks),
-            Ok(true)
-        );
-        assert_eq!(
-            world.put_tentative(drift, handle, Drift(4.0), &mut undo, &mut marks),
-            Ok(true)
-        );
-        assert_eq!(
-            world.with::<Drift, _>(handle, |value| *value),
-            Ok(Drift(4.0))
-        );
-        undo.abort_tentative(&mut world);
-        assert_eq!(
-            world.with::<Drift, _>(handle, |value| *value),
-            Err(RegisteredWorldError::MissingComponent)
-        );
-        marks.0.fill(false);
-        assert_eq!(
-            world.put_tentative(drift, handle, Drift(5.0), &mut undo, &mut marks),
-            Ok(true)
-        );
-        undo.abort_tentative(&mut world);
-        world.despawn(handle).expect("retire checked handle");
-        assert_eq!(
-            world.put_tentative(drift, handle, Drift(6.0), &mut undo, &mut marks),
-            Err(RegisteredWorldError::InvalidHandle)
-        );
-    }
-
-    #[test]
-    fn component_ticks_survive_tentative_abort_committed_undo_and_slot_reuse() {
-        let mut world = world();
-        let first = world
-            .spawn(StableId(1), |entity| {
-                entity.add(Height(1.0))?;
-                entity.add(Drift(2.0))?;
-                Ok(())
-            })
-            .expect("first entity");
-        let second = world
-            .spawn(StableId(2), |entity| {
-                entity.add(Height(3.0))?;
-                entity.add(Drift(4.0))?;
-                Ok(())
-            })
-            .expect("second entity");
-        let height = world
-            .component_index(super::ComponentKey::of::<Height>())
-            .expect("height component");
-        let drift = world
-            .component_index(super::ComponentKey::of::<Drift>())
-            .expect("drift component");
-        world.mark_changed(height, first, 3);
-        world.mark_changed(drift, second, 5);
-        let expected = [(3, 0), (0, 5)];
-        let ticks = |world: &ColumnWorld| {
-            [first, second].map(|handle| {
-                (
-                    world.change_tick_at(height, handle.slot),
-                    world.change_tick_at(drift, handle.slot),
-                )
-            })
-        };
-        assert_eq!(ticks(&world), expected);
-
-        let mut tentative = world.empty_undo();
-        let mut marks = TestDirty([false; 4]);
-        world
-            .put_tentative(height, first, Height(9.0), &mut tentative, &mut marks)
-            .expect("tentative write");
-        tentative.abort_tentative(&mut world);
-        assert_eq!(ticks(&world), expected);
-        assert_eq!(world.with::<Height, _>(first, |value| value.0), Ok(1.0));
-
-        let mut committed = world.empty_undo();
-        world.begin_tick();
-        let prior = world.replace_prevalidated(height, first.slot, Height(10.0));
-        committed.record_component(height, first.slot, 3, Some(prior));
-        world.mark_changed(height, first, 8);
-        committed.restore(&mut world, &[]);
-        assert_eq!(ticks(&world), expected);
-
-        let mut structural = world.empty_undo();
-        world.begin_tick();
-        world
-            .despawn_into_undo(second, &mut structural)
-            .expect("retire second entity");
-        structural.record_structural(&world, world.next_free_slot());
-        let replacement = world
-            .spawn(StableId(3), |entity| {
-                entity.add(Height(5.0))?;
-                entity.add(Drift(6.0))?;
-                Ok(())
-            })
-            .expect("reuse second slot");
-        assert_eq!(replacement.slot, second.slot);
-        structural.restore(
-            &mut world,
-            &[
-                crate::sim::StructuralChange::Despawn(second),
-                crate::sim::StructuralChange::Spawn(replacement),
-            ],
-        );
-        assert_eq!(world.handle(StableId(2)), Some(second));
-        assert_eq!(ticks(&world), expected);
-        assert_eq!(world.with::<Drift, _>(second, |value| value.0), Ok(4.0));
-    }
-
-    #[test]
-    fn checked_identity_and_registered_components_survive_churn() {
-        let mut world = world();
-        assert_eq!(
-            world.spawn(StableId(1), |entity| {
-                entity.add(Unregistered)?;
-                Ok(())
-            }),
-            Err(RegisteredWorldError::UnregisteredComponent)
-        );
-        assert_eq!(world.len(), 0);
-        let first = world
-            .spawn(StableId(1), |entity| {
-                entity.add(Height(2.0))?;
-                entity.add(Drift(3.0))?;
-                Ok(())
-            })
-            .expect("registered bundle spawns");
-        assert_eq!(world.handle(StableId(1)), Some(first));
-        assert_eq!(
-            world.with::<Height, _>(first, |value| *value),
-            Ok(Height(2.0))
-        );
-        assert_eq!(
-            world.spawn(StableId(1), |_| Ok(())),
-            Err(RegisteredWorldError::DuplicateId)
-        );
-        let mut query = world.read2::<Height, Drift>().expect("query registered");
-        let mut visited = Vec::new();
-        query.visit(&world, |handle, id, position, velocity| {
-            visited.push((handle, id, position.0, velocity.0));
-        });
-        assert_eq!(visited, [(first, StableId(1), 2.0, 3.0)]);
-        let height = world
-            .component_index(super::ComponentKey::of::<Height>())
-            .expect("registered height");
-        world.replace_prevalidated(height, first.slot, Height(6.0));
-        assert_eq!(world.with::<Height, _>(first, |value| value.0), Ok(6.0));
-        world.despawn(first).expect("first entity live");
-        assert_eq!(
-            world.with::<Height, _>(first, |value| *value),
-            Err(RegisteredWorldError::InvalidHandle)
-        );
-        let replacement = world
-            .spawn(StableId(2), |entity| {
-                entity.add(Height(5.0))?;
-                entity.add(Drift(7.0))?;
-                Ok(())
-            })
-            .expect("retired slot reused");
-        assert_eq!(replacement.slot, first.slot);
-        assert_ne!(replacement.generation, first.generation);
-        visited.clear();
-        query.visit(&world, |handle, id, position, velocity| {
-            visited.push((handle, id, position.0, velocity.0));
-        });
-        assert_eq!(visited, [(replacement, StableId(2), 5.0, 7.0)]);
-    }
-
-    #[test]
-    fn duplicate_component_refuses_without_consume_or_partial_spawn() {
-        let mut world = world();
-        assert_eq!(
-            world.spawn(StableId(1), |entity| {
-                entity.add(Height(1.0))?;
-                entity.add(Height(2.0))?;
-                Ok(())
-            }),
-            Err(RegisteredWorldError::DuplicateComponent)
-        );
-        assert_eq!(world.len(), 0);
-        let handle = world
-            .spawn(StableId(1), |entity| {
-                entity.add(Height(3.0))?;
-                Ok(())
-            })
-            .expect("failed builder was cleared");
-        assert_eq!(handle.slot, 0);
-        assert_eq!(
-            world.with::<Height, _>(handle, |value| *value),
-            Ok(Height(3.0))
-        );
-    }
-
-    #[test]
-    fn backward_shift_keeps_colliding_ids_reachable_after_removal() {
-        let mut index = IdIndex::new(8);
-        let bucket = index.mask;
-        let ids: Vec<_> = (0..10_000u128)
-            .map(StableId)
-            .filter(|&id| index.home(id) == bucket)
-            .take(5)
-            .collect();
-        assert_eq!(ids.len(), 5);
-        for (slot, &id) in ids[..4].iter().enumerate() {
-            index.insert(id, u32::try_from(slot).expect("small slot"));
-        }
-        index.remove(ids[0]);
-        assert_eq!(index.get(ids[0]), None);
-        for (slot, &id) in ids[1..4].iter().enumerate() {
-            assert_eq!(
-                index.get(id),
-                Some(u32::try_from(slot + 1).expect("small slot"))
-            );
-        }
-        index.insert(ids[4], 4);
-        index.remove(ids[2]);
-        assert_eq!(index.get(ids[2]), None);
-        assert_eq!(index.get(ids[1]), Some(1));
-        assert_eq!(index.get(ids[3]), Some(3));
-        assert_eq!(index.get(ids[4]), Some(4));
-    }
-
-    #[test]
-    fn dense_activity_keeps_handles_and_replays_layout_through_capture_and_undo() {
-        use std::{collections::hash_map::DefaultHasher, hash::Hasher};
-
-        let mut registry = ComponentRegistry::default();
-        registry
-            .register::<Height>(ComponentSchemaId(1))
-            .expect("height");
-        registry
-            .register_indexed::<Drift>(ComponentSchemaId(2), |value| value.0 != 0.0)
-            .expect("indexed drift");
-        registry
-            .select_activity_partition::<Drift>()
-            .expect("partition");
-        let mut world = ColumnWorld::new(WorldEpoch(8), 6, registry).expect("world");
-        let mut handles = Vec::new();
-        for slot in 0..4_u128 {
-            let speed = if slot % 2 == 0 { 0.0 } else { 1.0 };
-            handles.push(
-                world
-                    .spawn(StableId(slot), |entity| {
-                        entity.add(Height(f64::from(u32::try_from(slot).expect("small slot"))))?;
-                        entity.add(Drift(speed))?;
-                        Ok(())
-                    })
-                    .expect("interleaved seed"),
-            );
-        }
-        assert_eq!(world.directory().expect("dense").active_len(), 2);
-        assert!(world.row_of_slot(handles[1].slot) < 2);
-        assert!(world.row_of_slot(handles[3].slot) < 2);
-        assert_eq!(
-            world.with::<Height, _>(handles[2], |height| height.0),
-            Ok(2.0)
-        );
-        let saved = world.capture();
-        let mut undo = world.empty_undo();
-        let drift = world
-            .component_index(super::ComponentKey::of::<Drift>())
-            .expect("registered drift");
-        world.begin_tick();
-        let prior = world.replace_prevalidated(drift, handles[0].slot, Drift(3.0));
-        undo.record_component(drift, handles[0].slot, 0, Some(prior));
-        world.mark_changed(drift, handles[0], 1);
-        world.finalize_activity(&[], &mut undo);
-        let future = world.capture();
-        assert!(world.row_of_slot(handles[0].slot) < 3);
-        world
-            .restore(&saved)
-            .expect("capture restores earlier layout");
-        assert_eq!(world.directory().expect("dense").active_len(), 2);
-        assert_eq!(world.with::<Drift, _>(handles[0], |value| value.0), Ok(0.0));
-        world
-            .restore(&future)
-            .expect("capture restores active layout");
-        let mut expected_hash = DefaultHasher::new();
-        future.hash_metadata(&mut expected_hash);
-        let mut actual_hash = DefaultHasher::new();
-        world.capture().hash_metadata(&mut actual_hash);
-        assert_eq!(actual_hash.finish(), expected_hash.finish());
-        assert!(world.row_of_slot(handles[0].slot) < 3);
-        assert_eq!(world.with::<Drift, _>(handles[0], |value| value.0), Ok(3.0));
-        undo.restore(&mut world, &[]);
-        assert_eq!(world.directory().expect("dense").active_len(), 2);
-        assert_eq!(world.with::<Drift, _>(handles[0], |value| value.0), Ok(0.0));
-        assert_eq!(
-            world.with::<Height, _>(handles[2], |value| value.0),
-            Ok(2.0)
-        );
-
-        let mut structural_undo = world.empty_undo();
-        world.begin_tick();
-        world
-            .despawn_into_undo(handles[1], &mut structural_undo)
-            .expect("active boundary deletion");
-        world.mark_structural(handles[1].slot);
-        let events = [crate::sim::StructuralChange::Despawn(handles[1])];
-        world.finalize_activity(&events, &mut structural_undo);
-        assert_eq!(world.directory().expect("dense").active_len(), 1);
-        assert_eq!(world.handle(StableId(1)), None);
-        assert_eq!(
-            world.with::<Height, _>(handles[3], |value| value.0),
-            Ok(3.0)
-        );
-        structural_undo.restore(&mut world, &events);
-        assert_eq!(world.directory().expect("dense").active_len(), 2);
-        assert_eq!(world.handle(StableId(1)), Some(handles[1]));
-        assert_eq!(
-            world.with::<Height, _>(handles[1], |value| value.0),
-            Ok(1.0)
-        );
-    }
-
-    #[test]
-    fn refusing_visit_refreshes_the_written_rows_active_bit() {
-        // Ultra review #2: a refusing callback may already have changed its
-        // row, so the written component's active index must still match it.
-        // The chunked visit needs an indexed read column; the written column
-        // is indexed too, so its active bit is what this test watches.
-        let mut registry = ComponentRegistry::default();
-        registry
-            .register_indexed::<Height>(ComponentSchemaId(1), |height| height.0 != 0.0)
-            .expect("indexed height registers");
-        registry
-            .register_indexed::<Drift>(ComponentSchemaId(2), |drift| drift.0 != 0.0)
-            .expect("indexed drift registers");
-        let mut world = ColumnWorld::new(WorldEpoch(8), 2, registry).expect("capacity fits");
-        world
-            .spawn(StableId(1), |entity| {
-                entity.add(Height(1.0))?;
-                entity.add(Drift(1.0))?;
-                Ok(())
-            })
-            .expect("entity");
-        let height = world
-            .component_index(super::ComponentKey::of::<Height>())
-            .expect("height");
-        let drift = world
-            .component_index(super::ComponentKey::of::<Drift>())
-            .expect("drift");
-        let mut undo = world.empty_undo();
-        let mut marks = TestDirty([false; 4]);
-        let refused = world.visit_mut2_chunked::<Height, Drift, (), ()>(
-            height,
-            drift,
-            &[0],
-            crate::sim::Executor::serial(),
-            &mut undo,
-            &mut marks,
-            &(),
-            |(), _, _, _, _| true,
-            |(), _, _, value, _| {
-                value.0 = 0.0;
-                Err(())
-            },
-        );
-        assert!(matches!(refused, Err(())));
-        assert_eq!(
-            world.column::<Height>().active_presence().expect("index")[0],
-            0,
-            "the refused row's zero height is inactive"
-        );
-        undo.abort_tentative(&mut world);
-        assert_eq!(
-            world.column::<Height>().active_presence().expect("index")[0],
-            1,
-            "abort restores the value and its active bit"
-        );
-    }
-}
+mod tests;

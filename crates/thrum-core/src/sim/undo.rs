@@ -10,6 +10,7 @@ use super::column_store::{StorageColumn, TypedStore};
 use super::dense_directory::DenseDirectory;
 
 pub(super) trait UndoColumn: Send + Sync {
+    fn take_from(&mut self, storage: &mut dyn StorageColumn, slot: u32, row: usize);
     fn record_absent(&mut self, slot: u32, tick: u64);
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
@@ -92,6 +93,15 @@ impl<T> TypedUndo<T> {
 }
 
 impl<T: Send + Sync + 'static> UndoColumn for TypedUndo<T> {
+    fn take_from(&mut self, storage: &mut dyn StorageColumn, slot: u32, row: usize) {
+        let prior = storage
+            .as_any_mut()
+            .downcast_mut::<TypedStore<T>>()
+            .expect("registered undo column type")
+            .remove(row);
+        self.push_structural(slot, prior);
+    }
+
     fn record_absent(&mut self, slot: u32, tick: u64) {
         self.push_component(slot, None, tick);
     }

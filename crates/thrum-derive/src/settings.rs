@@ -232,7 +232,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
                 });
             }
         }
-        let data = super::expand_data(&layout, Some("Resource"))?;
+        let data = super::data::expand_data(&layout, Some("Resource"))?;
         quote! {
             #data
             impl #generics ::thrum::Settings for #name #args #where_clause {}

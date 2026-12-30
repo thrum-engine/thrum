@@ -15,13 +15,14 @@ use thrum_core::sim::RuleSetIdentity;
 
 use crate::{
     ReviewError,
+    capture::{CaptureMode, FrameRecord, PictureRef, PictureStatus},
     identity::{
-        BuildIdentity, ContentIdentity, ProjectId, TakeId, rule_set_from_hex, rule_set_to_hex,
+        BuildIdentity, ContentIdentity, ProjectId, TakeId, input::rule_set_from_hex,
+        rule_set_to_hex,
     },
-    sequence::CaptureMode,
     take::{
-        FrameRecord, PartKind, PictureRef, PictureStatus, StartState, StartStateKind, Take,
-        TakeEvent, TakeInput, TakeManifest, TakeReading, TakeSummary,
+        PartKind, StartState, StartStateKind, Take, TakeEvent, TakeInput, TakeManifest,
+        TakeReading, TakeSummary,
     },
 };
 

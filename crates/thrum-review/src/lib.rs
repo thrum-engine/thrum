@@ -20,6 +20,7 @@
 //!   picture bytes so a missing picture leaves the take readable with that reference unavailable.
 
 mod archive;
+mod capture;
 mod compare;
 mod error;
 mod identity;
@@ -29,17 +30,18 @@ mod store;
 mod take;
 
 pub use archive::SEQUENCE_MANIFEST;
-pub use compare::{
-    CameraDescriptor, ComparedFrame, Comparison, Side, Unpaired, compare, compare_frame,
+pub use capture::{
+    CameraDescriptor, CaptureMode, CaptureRef, FrameInput, FrameRecord, PictureRef, PictureStatus,
 };
+pub use compare::{ComparedFrame, Comparison, Side, Unpaired, compare, compare_frame};
 pub use error::ReviewError;
 pub use identity::{
-    BuildIdentity, ContentIdentity, ProjectId, TakeId, rule_set_from_hex, rule_set_to_hex,
+    BuildIdentity, ContentIdentity, ProjectId, TakeId, input::rule_set_from_hex, rule_set_to_hex,
 };
-pub use marker::{MAX_MARKER_LEN, Marker, MarkerPoint, ResolvedMarker, ResolvedPoint};
-pub use sequence::{CaptureMode, RestorePlan, Sequence, Timeline};
+pub use marker::{Marker, MarkerPoint, ResolvedMarker, ResolvedPoint, format::MAX_MARKER_LEN};
+pub use sequence::{RestorePlan, Sequence, Timeline};
 pub use store::{DEFAULT_BUDGET_BYTES, TakeStore};
 pub use take::{
-    CaptureRef, FrameInput, FrameRecord, PartKind, PictureRef, PictureStatus, StartState,
-    StartStateKind, Take, TakeEvent, TakeInput, TakeManifest, TakeReading, TakeSummary,
+    PartKind, StartState, StartStateKind, Take, TakeEvent, TakeInput, TakeManifest, TakeReading,
+    TakeSummary,
 };
