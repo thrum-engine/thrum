@@ -648,7 +648,7 @@ impl SecondaryPrepared {
                 f32::from(request.clip.is_some()),
                 f32::from(request.air == ViewAir::Plane),
                 request.least_pixels,
-                0.0,
+                f32::from(audience),
             ],
         };
         let mut secondary = view.view_record(view, exposure);

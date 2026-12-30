@@ -805,10 +805,17 @@ fn the_mirror_keeps_the_shader_on_a_mesh_and_a_posed_skin() {
     .unwrap();
     let output = Arc::new(Mutex::new(None));
     let probe = Witness::View(Box::new(request)).probe(64, Arc::clone(&output));
+    let reflection = Arc::new(Mutex::new(None));
+    let water = Witness::View(Box::new(shaded_surfaces::plane_mirror(&mirror)))
+        .probe(64, Arc::clone(&reflection));
     let assets = CookedAssets::new(config).unwrap();
     let stats = assets.stats();
-    host.set_scene_contribution(Box::new(FeatureTable::new(vec![Box::new(assets), probe])))
-        .unwrap();
+    host.set_scene_contribution(Box::new(FeatureTable::new(vec![
+        Box::new(assets),
+        probe,
+        water,
+    ])))
+    .unwrap();
     await_drawn(&mut host, &stats, Drawn::Any).unwrap();
     let mut picture = |copies| {
         list.show(copies);
@@ -863,5 +870,36 @@ fn the_mirror_keeps_the_shader_on_a_mesh_and_a_posed_skin() {
             ..visible
         }]);
         assert!(hidden.iter().all(|pixel| pixel[4] == 0.));
+
+        // Keep the eye on this seat and a water reflection active together.
+        let coverage = |pixels: &[[f32; 8]]| pixels.iter().filter(|pixel| pixel[4] > 0.).count();
+        let reflected = || fixture.read(reflection.lock().unwrap().as_ref().unwrap());
+        for body in [model, visible] {
+            picture(vec![body]);
+            let first = reflected();
+            let owner = picture(vec![ModelInstance {
+                audience_mask: !1,
+                ..body
+            }]);
+            let water = reflected();
+            let private = picture(vec![ModelInstance {
+                audience_mask: 1,
+                ..body
+            }]);
+            let hits = [
+                coverage(&first),
+                coverage(&owner),
+                coverage(&water),
+                coverage(&reflected()),
+            ];
+            eprintln!(
+                "first person, model {} custom {}: {hits:?}",
+                body.model,
+                body.worn.is_some()
+            );
+            assert!(hits[0] > 64 && coverage(&private) > 64);
+            assert_eq!(hits, [hits[0], 0, hits[0], 0]);
+            assert!(first == water, "the world body changed in the mirror");
+        }
     }
 }

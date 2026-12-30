@@ -8,7 +8,9 @@ use thrum_render::{
     extract::{ExtractReport, RenderExtractor, SourceTick},
     hook::{SurfacePicture, SurfaceShader, SurfaceShaders, Worn},
     runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
-    synthetic::{FrameLighting, PictureRows, SyntheticScene, SyntheticView, mesh_rows::MeshRows},
+    synthetic::{
+        CullMode, FrameLighting, PictureRows, SyntheticScene, SyntheticView, mesh_rows::MeshRows,
+    },
 };
 
 const SIZE: u32 = 64;
@@ -69,12 +71,30 @@ pub(super) fn program() -> SurfaceShaders {
     shaders
 }
 
+pub(super) fn plane_mirror(eye: &SyntheticView) -> SecondaryViewRequest {
+    let water = ViewClipPlane::new([0., 1., 0., 1.]).expect("water surface");
+    SecondaryViewRequest::new(eye, [SIZE; 2], Some(water), ViewAir::Plane)
+        .expect("water mirror")
+        .for_mirror()
+}
+
 fn pictures<const N: usize>(
     fixture: &Fixture<'_>,
     main: &SyntheticView,
     witnesses: [Witness; N],
     audience: u8,
     worn: Option<Worn>,
+) -> [Vec<[f32; 8]>; N] {
+    camera_pictures(fixture, main, witnesses, audience, worn, CullMode::Direct)
+}
+
+fn camera_pictures<const N: usize>(
+    fixture: &Fixture<'_>,
+    main: &SyntheticView,
+    witnesses: [Witness; N],
+    audience: u8,
+    worn: Option<Worn>,
+    culling: CullMode,
 ) -> [Vec<[f32; 8]>; N] {
     let main = *main;
     let source = Shape { main, audience };
@@ -85,6 +105,7 @@ fn pictures<const N: usize>(
     )
     .expect("one shape");
     scene.view = main;
+    scene.camera_culling = culling;
     let shaders = program();
     shaders.wear(0, worn);
     scene.sun_shadows = worn.is_some_and(|coat| coat.shader == 1);
@@ -108,6 +129,7 @@ fn pictures<const N: usize>(
     });
     host.set_scene_contribution(Box::new(FeatureTable::new(features)))
         .expect("install the camera probes");
+    assert_eq!(host.camera_culling(), culling);
     host.capture_pixels().expect("draw the shapes");
     outputs.map(|output| {
         fixture.read(
@@ -222,4 +244,51 @@ fn the_mirror_sees_the_material_from_its_own_eye() {
         paint,
     );
     assert_eq!((coverage(&hidden), coverage(&unseen)), (0, 0));
+
+    first_person(&fixture, &camera);
+}
+
+// First person hides the body in the owner's eye. A water mirror sees its
+// world appearance. A camera for this seat still shows only the player's rows.
+fn first_person(fixture: &Fixture<'_>, eye: &SyntheticView) {
+    let coverage = |pixels: &[[f32; 8]]| pixels.iter().filter(|pixel| pixel[4] > 0.).count();
+    let owner =
+        SecondaryViewRequest::new(eye, [SIZE; 2], None, ViewAir::Camera).expect("player camera");
+    let water = plane_mirror(eye);
+    for (culling, worn) in [
+        (CullMode::Direct, None),
+        (CullMode::Frustum, None),
+        (CullMode::Direct, Some(Worn::default())),
+    ] {
+        let draw = |audience| {
+            camera_pictures(
+                fixture,
+                eye,
+                [
+                    Witness::Main,
+                    Witness::View(Box::new(owner)),
+                    Witness::View(Box::new(water)),
+                ],
+                audience,
+                worn,
+                culling,
+            )
+        };
+        let [main, camera, mirror] = draw(u8::MAX);
+        let [hidden, unseen, body] = draw(!1);
+        let [hands, local, private] = draw(1);
+        let hits = [&mirror, &hidden, &unseen, &body, &private].map(|image| coverage(image));
+        assert!(hits[0] > 0);
+        assert_eq!(
+            hits,
+            [hits[0], 0, 0, hits[0], 0],
+            "first person {culling:?}, custom {}",
+            worn.is_some()
+        );
+        assert!(mirror == body, "the world body changed in the mirror");
+        assert!(
+            main == hands && camera == local,
+            "a player-only row was lost"
+        );
+    }
 }

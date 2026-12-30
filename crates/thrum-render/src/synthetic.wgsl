@@ -52,7 +52,7 @@ fn vertex_at(vertex_index: u32, slot: u32) -> VertexOutput {
     output.position = view.view_proj * world;
     output.position.z *= presented_nearer(slot);
     output.current_clip = view.unjittered_view_proj * world;
-    if ((instance.ids.w >> 23u) & serials.audience) == 0u { output.position = vec4(2.0, 2.0, 2.0, 1.0); }
+    if ((instance.ids.w >> 23u) & view.audience) == 0u { output.position = vec4(2.0, 2.0, 2.0, 1.0); }
     output.world_position = world.xyz;
     output.normal = presented_normal(slot, model) * n;
     output.uv = vertex.b.zw;

@@ -391,7 +391,7 @@ impl thrum_render::contribution::FeatureCameras for ShadedShapes {
     fn encode_secondary_upload(
         &mut self,
         _: &mut wgpu::CommandEncoder,
-        frame: &ContributionFrame,
+        _: &ContributionFrame,
         views: &[SecondaryViewFrame],
     ) {
         let Some(held) = self
@@ -403,12 +403,11 @@ impl thrum_render::contribution::FeatureCameras for ShadedShapes {
         };
         let glow = held.programs.stage.shaders.picture().glow[0];
         held.values.write_views(views, glow);
-        for placed in &mut self.placed {
-            if placed.row.audience & frame.view_id.audience() != 0 {
-                for view in views {
-                    placed.secondary[view.index] =
-                        placed.bounds.overlaps_clip(view.record.view_proj);
-                }
+        for view in views {
+            let audience = view.record.audience();
+            for placed in &mut self.placed {
+                placed.secondary[view.index] = placed.row.audience & audience != 0
+                    && placed.bounds.overlaps_clip(view.record.view_proj);
             }
         }
     }

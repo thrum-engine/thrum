@@ -112,7 +112,9 @@ fn request(
     )
     .ok()?;
     let clip = ViewClipPlane::new([0.0, 1.0, 0.0, -height]).ok()?;
-    SecondaryViewRequest::new(&view, extent, Some(clip), ViewAir::Plane).ok()
+    SecondaryViewRequest::new(&view, extent, Some(clip), ViewAir::Plane)
+        .ok()
+        .map(SecondaryViewRequest::for_mirror)
 }
 
 fn viewport(render_extent: [u32; 2], maximum: [u32; 2], percent: u32) -> [u32; 2] {

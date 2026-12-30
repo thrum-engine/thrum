@@ -19,8 +19,21 @@ pub struct SecondaryViewRecord {
     pub extent: [f32; 4],
     /// Effective unit-normal plane after the 5 cm clamp; nonnegative side is kept.
     pub clip_plane: [f32; 4],
-    /// Clip enabled, air from plane, least instance size in pixels, reserved.
+    /// Clip enabled, air from plane, least instance size in pixels, audience bit.
     pub options: [f32; 4],
+}
+
+impl SecondaryViewRecord {
+    /// The same audience bit as this camera's raster and visibility passes.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "an eight-bit audience is exact in this lane of the camera record"
+    )]
+    pub fn audience(&self) -> u8 {
+        self.options[3] as u8
+    }
 }
 
 #[cfg(test)]

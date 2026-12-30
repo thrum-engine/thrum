@@ -107,7 +107,7 @@ fn in_view(slot: u32, mesh: MeshRecord) -> bool {
         return false;
     }
     // Field loads, not a whole-record copy: this pass is bandwidth bound.
-    if ((instances[slot].ids.w >> 23u) & serials.audience) == 0u {
+    if ((instances[slot].ids.w >> 23u) & view.audience) == 0u {
         return false;
     }
     let bounds = world_bounds(slot, mesh);

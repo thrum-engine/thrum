@@ -328,6 +328,7 @@ pub struct SecondaryViewRequest {
     pub(crate) extent: [u32; 2],
     pub(crate) clip: Option<ViewClipPlane>,
     pub(crate) air: ViewAir,
+    pub(crate) mirror: bool,
     pub(crate) least_pixels: f32,
     pub(crate) cascades: u32,
     pub(crate) shadow_reach: f32,
@@ -360,10 +361,19 @@ impl SecondaryViewRequest {
             extent,
             clip: clip.map(|plane| plane.at_least_five_cm_from(camera.camera_position())),
             air,
+            mirror: false,
             least_pixels: 0.0,
             cascades: 1,
             shadow_reach: 128.0,
         })
+    }
+
+    /// See the world appearance of each object, including bodies hidden
+    /// from their own player's eyes. An ordinary camera inherits its owner.
+    #[must_use]
+    pub fn for_mirror(mut self) -> Self {
+        self.mirror = true;
+        self
     }
 
     /// Set the smallest projected instance worth drawing, in view pixels.

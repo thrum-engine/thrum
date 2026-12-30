@@ -266,11 +266,16 @@ impl PreparedSynthetic {
                 .as_ref(),
             |index, request| {
                 let camera = self.secondary_camera(request);
+                let eye = if request.mirror {
+                    self.view_id.monitor(crate::pass_key::pass_index(index))
+                } else {
+                    self.view_id
+                };
                 let record = self.secondary.slots()[index].upload(
                     request,
                     &camera,
                     f32::from_bits(self.exposure_bits),
-                    self.view_id.audience(),
+                    eye.audience(),
                 );
                 let casters = self
                     .shadow

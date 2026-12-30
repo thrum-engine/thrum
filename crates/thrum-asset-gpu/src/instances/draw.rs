@@ -905,9 +905,9 @@ impl State {
         list(entries, List::Main, &|copy| copy.main);
         for view in views {
             let matrix = view.record.view_proj;
+            let audience = view.record.audience();
             list(entries, List::View(view.index), &|copy| {
-                copy.audience_mask & frame.view_id.audience() != 0
-                    && copy.bounds.overlaps_clip(matrix)
+                copy.audience_mask & audience != 0 && copy.bounds.overlaps_clip(matrix)
             });
         }
         let locals = views.iter().flat_map(|view| view.sun_layers.as_slice());
