@@ -855,3 +855,57 @@ fn soil_colour_cannot_mask_an_unreadable_shape_on_a_cold_cook() {
     assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
     assert!(format!("{:?}", report.failed).contains("roughness.png"));
 }
+
+#[test]
+fn replacing_a_levels_external_vertices_matches_a_clean_import() {
+    fn picture(fixture: &Fixture) -> thrum_asset::ContentHash {
+        let store = fixture.store();
+        let manifest = store
+            .load_manifest(&store.read_head().unwrap().unwrap())
+            .unwrap();
+        manifest
+            .entries()
+            .find(|item| item.name.starts_with("floor#") && item.kind == ProductKind::Mesh)
+            .expect("level mesh")
+            .product
+    }
+    let watch = Fixture::new();
+    let clean = Fixture::new();
+    demo::write_grid_gltf(&watch.source(), "floor.level", 5, 0.1).unwrap();
+    demo::write_grid_gltf(&clean.source(), "floor.level", 5, 0.7).unwrap();
+    let mut hot = Cooker::open(watch.config()).unwrap();
+    let first = hot.cook_all().unwrap();
+    assert!(first.failed.is_empty(), "{:?}", first.failed);
+    let initial = picture(&watch);
+
+    // Keep every byte of the document fixed. Change only the file its accessor reads.
+    std::fs::copy(
+        watch.source().join("floor.level.gltf"),
+        clean.source().join("floor.level.gltf"),
+    )
+    .unwrap();
+    let fresh = Cooker::open(clean.config()).unwrap().cook_all().unwrap();
+    assert!(fresh.failed.is_empty(), "{:?}", fresh.failed);
+    let want = picture(&clean);
+    assert_ne!(initial, want);
+
+    let path = watch.source().join("floor.level.bin");
+    let bytes = std::fs::read(clean.source().join("floor.level.bin")).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let report = hot.cook_changed(std::slice::from_ref(&path)).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(
+        picture(&watch),
+        want,
+        "a changed level buffer must invalidate the affected piece"
+    );
+    assert_eq!(hot.cook_all().unwrap().cooked, 0);
+    std::fs::remove_file(&path).unwrap();
+    let removed = hot.cook_changed(std::slice::from_ref(&path)).unwrap();
+    assert_eq!(removed.failed.len(), 1, "{:?}", removed.failed);
+    assert_eq!(picture(&watch), want);
+    std::fs::write(&path, &bytes).unwrap();
+    let back = hot.cook_changed(&[path]).unwrap();
+    assert!(back.failed.is_empty(), "{:?}", back.failed);
+    assert_eq!(picture(&watch), want);
+}

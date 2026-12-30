@@ -431,7 +431,7 @@ pub struct Cooker {
     /// Action keys a profile refused, with the reason, so unchanged sources are not re-decoded.
     refusals: HashMap<ContentHash, String>,
     /// What each glTF file's bytes say, by its path and their hash.
-    models: HashMap<(PathBuf, ContentHash), Arc<Model>>,
+    models: HashMap<PathBuf, models::CachedModel>,
     published: Products,
     published_font_inputs: FontInputs,
     /// The publication that `published` was read from or became.
@@ -1063,6 +1063,7 @@ impl Cooker {
     )]
     fn plan(&mut self) -> CookPlan {
         let files = self.stat.files();
+        self.models.retain(|path, _| files.contains_key(path));
         let mut plan = CookPlan::default();
         let mut sheet_images = BTreeMap::<&Path, Vec<(PathBuf, ContentHash)>>::new();
         for (path, hash) in &files {

@@ -324,7 +324,7 @@ pub(crate) struct Model {
 impl Model {
     /// Read the model in `bytes`, which came from `path` under the source root `root`.
     pub(crate) fn read(root: &Path, path: &Path, bytes: &[u8]) -> Result<Self, CookError> {
-        let (document, notes) = crate::document::parse(bytes)?;
+        let (mut document, notes) = crate::document::parse(bytes)?;
         let directory = path.parent().unwrap_or(Path::new(""));
         let unknown = notes.iter().map(|why| crate::rig::ClipNote {
             clip: None,
@@ -361,8 +361,8 @@ impl Model {
             model.notes.extend(crate::rig::resting_shapes(&document));
         }
         if crate::level::is_level(path) {
-            let buffers =
-                crate::document::buffers(&document, document.blob.clone(), &root.join(path));
+            let blob = document.blob.take();
+            let buffers = crate::document::buffers(&document, blob, &root.join(path));
             let buffers = buffers.map_err(|source| CookError::MeshImport { path: None, source })?;
             let name = crate::level::stem(path);
             let name = name

@@ -17,6 +17,24 @@ pub(super) fn plain_name(name: &str) -> String {
     name.split('#').next().unwrap_or(name).to_owned()
 }
 
+/// The geometry in a level outline was read from the external buffers,
+/// even on a later pass which can reuse every cooked mesh.
+pub(super) struct CachedModel {
+    source: ContentHash,
+    inputs: Vec<(PathBuf, ContentHash)>,
+    model: Arc<Model>,
+}
+
+impl CachedModel {
+    fn matches(&self, source: ContentHash, files: &BTreeMap<PathBuf, ContentHash>) -> bool {
+        self.source == source
+            && self
+                .inputs
+                .iter()
+                .all(|(path, hash)| files.get(path) == Some(hash))
+    }
+}
+
 impl Cooker {
     /// The model at `path`, whose bytes have `hash`, without the maps whose images are missing.
     /// Its buffers are added to `inputs`.
@@ -39,9 +57,13 @@ impl Cooker {
                 read.extend_from_slice(hash.unwrap_or(&[0; 32]));
             }
         }
-        let key = (path.to_path_buf(), ContentHash::of(&read));
-        let model = if let Some(model) = self.models.get(&key) {
-            Arc::clone(model)
+        let source = ContentHash::of(&read);
+        let cached = if let Some(cached) = self
+            .models
+            .get(path)
+            .filter(|entry| entry.matches(source, files))
+        {
+            cached
         } else {
             let root = &self.config.source;
             let bytes = crate::fs::read(root.join(path))?;
@@ -49,17 +71,32 @@ impl Cooker {
                 return Err(CookError::SourceChanged);
             }
             let model = Arc::new(guarded(|| Model::read(root, path, &bytes))?);
-            // Only the file's current version is asked for again.
-            self.models.retain(|(known, _), _| known != path);
-            self.models.insert(key, Arc::clone(&model));
-            model
+            let mut used = Vec::with_capacity(model.buffers.len());
+            for buffer in &model.buffers {
+                let hash = files.get(buffer).ok_or_else(|| {
+                    CookError::Source(format!("missing glTF buffer {}", buffer.display()))
+                })?;
+                // A piece's cache hit can skip import entirely. Check the level's
+                // sources here before trusting the new outline or its piece keys.
+                if model.level.is_some()
+                    && ContentHash::of(&crate::fs::read(root.join(buffer))?) != *hash
+                {
+                    return Err(CookError::SourceChanged);
+                }
+                used.push((buffer.clone(), *hash));
+            }
+            self.models.insert(
+                path.to_path_buf(),
+                CachedModel {
+                    source,
+                    inputs: used,
+                    model,
+                },
+            );
+            self.models.get(path).expect("model just installed")
         };
-        for buffer in &model.buffers {
-            let hash = files.get(buffer).ok_or_else(|| {
-                CookError::Source(format!("missing glTF buffer {}", buffer.display()))
-            })?;
-            inputs.push((buffer.clone(), *hash));
-        }
+        inputs.extend_from_slice(&cached.inputs);
+        let model = Arc::clone(&cached.model);
         if model
             .maps
             .iter()
