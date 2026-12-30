@@ -145,6 +145,8 @@ impl Live {
         let assets = if plan.code || plan.world {
             let _gate = watch.admission();
             let assets = self.assets.refresh(&self.base, true)?;
+            // A generated catalog may have gained its own includes.
+            self.changes.retarget(&project)?;
             next = self.changes.read(keep_records)?;
             if !plan.code {
                 // Placements use the data path. Model hulls and standalone

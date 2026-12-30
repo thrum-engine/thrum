@@ -71,7 +71,6 @@ pub(super) struct Changes {
     tried: Files,
     pending: Option<(Files, Instant)>,
     models: RefCell<Models>,
-    sources: Sources,
     external: std::collections::BTreeSet<PathBuf>,
 }
 
@@ -81,12 +80,10 @@ impl Changes {
         let workspace = workspace(cargo.metadata, base);
         let rules = local_rules(cargo)?;
         let models = RefCell::default();
-        let sources = Sources::new(cargo, true)?;
-        let external = sources.files();
+        let external = Sources::new(cargo, true)?.files();
         Ok(Self {
             base: base.to_owned(),
             tried: snapshot(base, &workspace, rules.as_ref(), &models, &external)?,
-            sources,
             external,
             models,
             workspace,
@@ -98,22 +95,23 @@ impl Changes {
     pub(super) fn retarget(&mut self, cargo: &Cargo<'_>) -> Result<()> {
         let workspace = workspace(cargo.metadata, &self.base);
         let rules = local_rules(cargo)?;
-        let sources = Sources::new(cargo, true)?;
-        if self.workspace != workspace || self.rules != rules || self.sources != sources {
-            self.external = sources.files();
-            self.sources = sources;
+        // The same Cargo targets can name different modules or includes
+        // after a source save. Follow them once here, never in the idle poll.
+        let external = Sources::new(cargo, true)?.files();
+        if self.workspace != workspace || self.rules != rules || self.external != external {
             let mut tried = snapshot(
                 &self.base,
                 &workspace,
                 rules.as_ref(),
                 &self.models,
-                &self.external,
+                &external,
             )?;
             for (file, stamp) in &mut tried {
                 if let Some(previous) = self.tried.get(file) {
                     *stamp = *previous;
                 }
             }
+            self.external = external;
             self.tried = tried;
             self.workspace = workspace;
             self.rules = rules;
@@ -356,8 +354,6 @@ impl Edition {
 
 impl Changes {
     pub(super) fn read(&mut self, keep_records: bool) -> Result<Edition> {
-        // Follow a newly edited include directive once per build. Polling only needs metadata.
-        self.external = self.sources.files();
         let (files, edition) = self.sample(keep_records)?;
         self.tried = files;
         self.pending = None;
@@ -584,6 +580,55 @@ mod tests {
                 assert_eq!(next.inputs.game != first.inputs.game, plan.code);
             }
             assert!(wrong.is_empty(), "wrong reloads: {wrong:?}");
+        });
+    }
+
+    #[test]
+    fn restarting_a_game_follows_edited_includes_without_a_manifest_change() {
+        // Edits::prepare retargets the native, web, and iOS watchers without
+        // asking for a live promotion. Drive its stability window explicitly.
+        let saved = |watch: &mut Changes| {
+            assert!(!watch.ready().unwrap());
+            if let Some((_, since)) = &mut watch.pending {
+                *since = Instant::now().checked_sub(QUIET).unwrap();
+            }
+            watch.ready().unwrap()
+        };
+        let home = thrum_test_support::Scratch::new("edited-includes");
+        let compiler = home.join("rustc");
+        fs::write(&compiler, "").unwrap();
+        crate::direct::tests::with_game(home.path(), &compiler, home.path(), |cargo| {
+            let folder = home.join("tides/src");
+            let previous = folder.join("old.txt");
+            let current = folder.join("new.txt");
+            let lib = folder.join("lib.rs");
+            fs::write(&previous, "old").unwrap();
+            fs::write(&current, "new").unwrap();
+            fs::write(&lib, r#"pub const LABEL:&str=include_str!("old.txt");"#).unwrap();
+            let mut watch = Changes::new(cargo).unwrap();
+            assert!(!saved(&mut watch));
+            fs::write(&lib, r#"pub const LABEL:&str=include_str!("new.txt");"#).unwrap();
+            assert!(saved(&mut watch));
+            watch.retarget(cargo).unwrap();
+            assert!(!saved(&mut watch), "no second restart for one save");
+            fs::write(&current, "changed").unwrap();
+            let new_trigger = saved(&mut watch);
+            fs::write(&previous, "retired").unwrap();
+            let old_trigger = saved(&mut watch);
+            assert_eq!((new_trigger, old_trigger), (true, false), "restart inputs");
+
+            fs::write(&lib, r#"pub const LABEL:&str=include_str!("old.txt");"#).unwrap();
+            assert!(saved(&mut watch));
+            fs::write(
+                &lib,
+                r#"pub const LABEL:&str=include_str!("old.txt"); // next save"#,
+            )
+            .unwrap();
+            watch.retarget(cargo).unwrap();
+            assert!(
+                saved(&mut watch),
+                "the save during preparation belongs to the next build"
+            );
         });
     }
 

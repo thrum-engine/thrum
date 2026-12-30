@@ -737,8 +737,10 @@ impl Edits {
             metadata: &metadata,
             ..cargo.clone()
         };
+        let assets = cargo.assets.refresh(cargo.directory, command.json);
+        // Keep watching the new inputs even when the catalog was refused.
         self.changes.retarget(&resolved)?;
-        cargo.assets.refresh(cargo.directory, command.json)
+        assets
     }
 }
 
