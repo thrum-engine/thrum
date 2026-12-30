@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use super::{
     SyntheticView,
-    history_images::{descriptor, history_views, sampled, view_entry, write},
+    history_images::{HistoryImage, descriptor, frame_parameters, sampled, view_entry, write},
     recording::PassRecording,
 };
 use crate::synthetic::forward::cache::HistoryLights;
@@ -18,7 +18,7 @@ use crate::{
     },
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
-    resources::quality::{QualityInvalidation, QualityKnob, QualitySettings},
+    resources::quality::{QualityError, QualityInvalidation, QualityKnob, QualitySettings},
 };
 
 const TILE: u32 = 8;
@@ -27,9 +27,9 @@ const FRAME_BYTES: u64 = size_of::<AmbientFrame>() as u64;
 const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
 /// What one gather found: the bounce, and the occlusion beside it.
 const GATHERED: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const VISIBILITY: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+const VISIBILITY: HistoryImage = HistoryImage::new(0x4143, wgpu::TextureFormat::Rg32Float);
 /// The settled bounce, and the depth it belongs to.
-const BOUNCE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const BOUNCE: HistoryImage = HistoryImage::new(0x4c49, wgpu::TextureFormat::Rgba16Float);
 const COMPUTE: wgpu::ShaderStages = wgpu::ShaderStages::COMPUTE;
 const FLOAT: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: false };
 const WHOLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Uint;
@@ -67,7 +67,7 @@ pub(super) struct Pipelines {
 
 pub(super) struct ScreenOcclusion {
     pub(super) pipelines: Pipelines,
-    pub(super) settings: QualitySettings,
+    settings: QualitySettings,
     radius: f32,
     submitted: Option<Sample>,
     pending: Option<Sample>,
@@ -141,6 +141,22 @@ impl Pipelines {
 }
 
 impl ScreenOcclusion {
+    pub(super) fn quality(&self) -> &[QualityKnob] {
+        self.settings.knobs()
+    }
+
+    pub(super) fn set_quality(
+        &mut self,
+        name: &str,
+        value: u32,
+    ) -> Option<Result<(), QualityError>> {
+        self.settings.set_if_known(name, value)
+    }
+
+    pub(super) fn commit_settings(&mut self) {
+        self.settings.commit();
+    }
+
     pub(in crate::synthetic) fn for_camera(&self) -> Self {
         Self {
             pipelines: self.pipelines.clone(),
@@ -172,7 +188,7 @@ impl ScreenOcclusion {
                 sampled(4, COMPUTE, FLOAT),
                 sampled(6, COMPUTE, FLOAT),
                 sampled(7, COMPUTE, FLOAT),
-                write(8, VISIBILITY),
+                VISIBILITY.write(8),
             ],
         ];
         if outputs.bounce {
@@ -224,9 +240,9 @@ impl ScreenOcclusion {
                     sampled(4, COMPUTE, FLOAT),
                     sampled(6, COMPUTE, FLOAT),
                     sampled(7, COMPUTE, FLOAT),
-                    write(8, VISIBILITY),
+                    VISIBILITY.write(8),
                     sampled(12, COMPUTE, FLOAT),
-                    write(13, BOUNCE),
+                    BOUNCE.write(13),
                 ],
             });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -326,41 +342,14 @@ impl Resources {
         }
         let surfaces = graph.resource(surfaces, ResourceScope::Transient)?;
         let gathered = graph.resource(descriptor(extent, GATHERED), ResourceScope::Transient)?;
-        let uniform = graph.resource(
-            ResourceDescriptor::Buffer {
-                bytes: FRAME_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-            ResourceScope::Imported { initialized: true },
-        )?;
-        let params = Access::new(uniform, 0..FRAME_BYTES, AccessKind::UniformRead);
-        let visibility = |graph: &mut FrameGraph| {
-            graph.resource(
-                descriptor(extent, VISIBILITY),
-                ResourceScope::History {
-                    owner: 0x4143,
-                    epoch: key.device_generation,
-                    initialized: true,
-                },
-            )
-        };
-        let history = [visibility(graph)?, visibility(graph)?];
+        let params = frame_parameters(graph, FRAME_BYTES)?;
+        let history = VISIBILITY.declare(graph, key.device_generation, extent)?;
         forward.extend([
             params.clone(),
             Access::new(history[0].clone(), 0..1, AccessKind::SampledRead),
         ]);
         let bounce = if outputs.bounce {
-            let light = |graph: &mut FrameGraph| {
-                graph.resource(
-                    descriptor(extent, BOUNCE),
-                    ResourceScope::History {
-                        owner: 0x4c49,
-                        epoch: key.device_generation,
-                        initialized: true,
-                    },
-                )
-            };
-            let history = [light(graph)?, light(graph)?];
+            let history = BOUNCE.declare(graph, key.device_generation, extent)?;
             forward.push(Access::new(
                 history[0].clone(),
                 0..1,
@@ -528,7 +517,7 @@ impl Target {
         let half = extent.map(|axis| axis.div_ceil(2));
         let history = History {
             identity: Arc::new(()),
-            values: history_views(device, "screen-space occlusion history", half, VISIBILITY),
+            values: VISIBILITY.views(device, "screen-space occlusion history", half),
         };
         let resolve = Self::resolve_groups(device, pipelines, &frame, &found, source[1], &history);
         let (gather, bounce) = match bounce {
@@ -549,7 +538,7 @@ impl Target {
                     .collect();
                 let light = History {
                     identity: Arc::new(()),
-                    values: history_views(device, "screen-space bounce history", half, BOUNCE),
+                    values: BOUNCE.views(device, "screen-space bounce history", half),
                 };
                 let resolve = BounceTarget::resolve_groups(
                     device,

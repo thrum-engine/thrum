@@ -15,6 +15,11 @@ fn knob() -> QualityKnob {
 fn invalid_requests_preserve_the_last_valid_staged_value() {
     let mut settings = QualitySettings::new(vec![knob()]).expect("valid declaration");
     settings.set("interval", 7).expect("valid staged request");
+    assert_eq!(settings.set_if_known("other", 1), None);
+    assert!(matches!(
+        settings.set_if_known("interval", 9),
+        Some(Err(QualityError::OutOfRange { .. }))
+    ));
     assert_eq!(
         settings.set("interval", 9),
         Err(QualityError::OutOfRange {

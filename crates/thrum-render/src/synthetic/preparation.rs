@@ -495,7 +495,10 @@ impl PreparedSynthetic {
             .traced_radius()
             .map(|radius| raytrace::ambient::Ambient::new(device, radius));
         let soft_sun = soft_sun_enabled.then(|| {
-            raytrace::soft::SoftSun::new(device, ambient.as_ref().map(|ambient| &ambient.pipelines))
+            raytrace::soft::SoftSun::new(
+                device,
+                ambient.as_ref().map(raytrace::ambient::Ambient::pipelines),
+            )
         });
         // The bounce reads the occlusion gather: at the occlusion's radius where
         // the scene gave one, and at the request's reach otherwise.

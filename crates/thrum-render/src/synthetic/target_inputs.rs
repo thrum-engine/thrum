@@ -156,8 +156,8 @@ impl PreparedSynthetic {
             ambient: self
                 .ambient
                 .as_ref()
-                .map(|ambient| ambient.pipelines.clone()),
-            soft_sun: self.soft_sun.as_ref().map(|soft| soft.pipelines.clone()),
+                .map(|ambient| ambient.pipelines().clone()),
+            soft_sun: self.soft_sun.as_ref().map(|soft| soft.pipelines().clone()),
             bucket_route: self.bucket_route.as_ref().map(BucketRoute::target_members),
             surfaces: self
                 .surfaces

@@ -1,6 +1,9 @@
 //! The quality controls of the parts of a prepared scene that keep settings of their own.
 
-use super::PreparedSynthetic;
+use super::{
+    PreparedSynthetic,
+    raytrace::{ambient::Ambient, soft::SoftSun},
+};
 use crate::resources::quality::{QualityError, QualityKnob, QualitySettings};
 
 impl PreparedSynthetic {
@@ -47,13 +50,83 @@ impl PreparedSynthetic {
         value: u32,
     ) -> Option<Result<(), QualityError>> {
         self.part_settings()
-            .find(|settings| settings.knobs().iter().any(|knob| knob.name == name))
-            .map(|settings| settings.set(name, value))
+            .find_map(|settings| settings.set_if_known(name, value))
     }
 
     pub(crate) fn commit_part_qualities(&mut self) {
         for settings in self.part_settings() {
             settings.commit();
         }
+    }
+
+    /// Runtime controls for the prepared Sun penumbra.
+    #[must_use]
+    pub fn sun_penumbra_quality(&self) -> &[QualityKnob] {
+        self.soft_sun.as_ref().map_or(&[], SoftSun::quality)
+    }
+
+    pub(crate) fn set_sun_penumbra_quality(
+        &mut self,
+        name: &str,
+        value: u32,
+    ) -> Option<Result<(), QualityError>> {
+        self.soft_sun.as_mut()?.set_quality(name, value)
+    }
+
+    pub(crate) fn commit_sun_penumbra_quality(&mut self) {
+        if let Some(soft) = self.soft_sun.as_mut() {
+            soft.commit_settings();
+        }
+    }
+
+    /// Update the runtime penumbra control outside a frame host.
+    ///
+    /// # Errors
+    /// Returns an error if soft Sun visibility was not prepared.
+    #[cfg(feature = "creation-counters")]
+    pub fn set_sun_penumbra_for_probe(&mut self, enabled: bool) -> Result<(), QualityError> {
+        self.set_sun_penumbra_quality(SoftSun::PENUMBRA, u32::from(enabled))
+            .ok_or(QualityError::NoContribution)??;
+        self.commit_sun_penumbra_quality();
+        Ok(())
+    }
+
+    /// Runtime controls for the prepared ambient visibility effect.
+    pub fn ambient_occlusion_quality(&self) -> &[QualityKnob] {
+        if let Some(screen) = &self.screen_occlusion {
+            return screen.quality();
+        }
+        self.ambient.as_ref().map_or(&[], Ambient::quality)
+    }
+
+    pub(crate) fn set_ambient_quality(
+        &mut self,
+        name: &str,
+        value: u32,
+    ) -> Option<Result<(), QualityError>> {
+        if let Some(screen) = &mut self.screen_occlusion {
+            return screen.set_quality(name, value);
+        }
+        self.ambient.as_mut()?.set_quality(name, value)
+    }
+
+    pub(crate) fn commit_ambient_quality(&mut self) {
+        if let Some(screen) = &mut self.screen_occlusion {
+            screen.commit_settings();
+        }
+        if let Some(ambient) = &mut self.ambient {
+            ambient.commit_settings();
+        }
+    }
+
+    /// Apply the runtime ambient extent control to a standalone renderer.
+    /// # Errors
+    /// Refuses an unprepared effect or extent outside 0 (off), 1 (half), 2 (full).
+    #[cfg(feature = "creation-counters")]
+    pub fn set_ambient_extent_for_probe(&mut self, extent: u32) -> Result<(), QualityError> {
+        self.set_ambient_quality(Ambient::EXTENT, extent)
+            .ok_or(QualityError::NoContribution)??;
+        self.commit_ambient_quality();
+        Ok(())
     }
 }

@@ -4,25 +4,28 @@ use crate::synthetic::forward::cache::HistoryLights;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use super::super::{
-    PreparedSynthetic, RenderError, SceneContext, SyntheticTargetInputs, SyntheticView,
-};
 use super::ambient;
 use crate::binding;
 use crate::device::PipelineDevice;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, GraphTextures, PassBody, PassScope, PipelineKey,
-    ResourceDescriptor, ResourceId, ResourceScope,
+    Access, AccessKind, FrameGraph, GraphTextures, PassBody, PassScope, PipelineKey, ResourceId,
+    ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::records::SoftSunFrame;
-use crate::resources::quality::{QualityInvalidation, QualityKnob, QualitySettings};
-use crate::synthetic::history_images::{descriptor, history_views, sampled, view_entry, write};
+use crate::resources::quality::{QualityError, QualityInvalidation, QualityKnob, QualitySettings};
+use crate::synthetic::history_images::{
+    HistoryImage, descriptor, frame_parameters, sampled, view_entry, write,
+};
+use crate::{
+    error::RenderError,
+    synthetic::{SyntheticView, recording::PassRecording},
+};
 
 use super::program::SOFT_TILE as TILE;
 const RAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Uint;
-const SAMPLE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
-const VALUE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const SAMPLES: HistoryImage = HistoryImage::new(0x5355, wgpu::TextureFormat::Rgba32Uint);
+const VALUES: HistoryImage = HistoryImage::new(0x5356, wgpu::TextureFormat::Rgba16Float);
 const FRAME_BYTES: u64 = size_of::<SoftSunFrame>() as u64;
 const FLOAT: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: false };
 const UINT: wgpu::TextureSampleType = wgpu::TextureSampleType::Uint;
@@ -52,8 +55,8 @@ pub(in crate::synthetic) struct SoftPipelines {
 }
 
 pub(in crate::synthetic) struct SoftSun {
-    pub(in crate::synthetic) pipelines: SoftPipelines,
-    pub(in crate::synthetic) settings: QualitySettings,
+    pipelines: SoftPipelines,
+    settings: QualitySettings,
     submitted: Option<SoftSample>,
     pending: Option<SoftSample>,
     phase: u32,
@@ -116,14 +119,9 @@ impl SoftPipelines {
                 sampled(6, COMPUTE, UINT),
                 sampled(7, COMPUTE, FLOAT),
                 sampled(8, COMPUTE, UINT),
-                write(9, SAMPLE_FORMAT),
+                SAMPLES.write(9),
             ],
-            vec![
-                uniform,
-                depth,
-                sampled(10, COMPUTE, UINT),
-                write(11, VALUE_FORMAT),
-            ],
+            vec![uniform, depth, sampled(10, COMPUTE, UINT), VALUES.write(11)],
         ];
         let inputs = Stage::ALL.map(|stage| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -261,6 +259,22 @@ impl SoftPipelines {
 }
 
 impl SoftSun {
+    pub(in crate::synthetic) fn quality(&self) -> &[QualityKnob] {
+        self.settings.knobs()
+    }
+
+    pub(in crate::synthetic) fn set_quality(
+        &mut self,
+        name: &str,
+        value: u32,
+    ) -> Option<Result<(), QualityError>> {
+        self.settings.set_if_known(name, value)
+    }
+
+    pub(in crate::synthetic) fn pipelines(&self) -> &SoftPipelines {
+        &self.pipelines
+    }
+
     pub(in crate::synthetic) fn for_camera(&self) -> Self {
         Self {
             pipelines: self.pipelines.clone(),
@@ -467,19 +481,16 @@ impl SoftTarget {
     }
 }
 
-impl SyntheticTargetInputs {
-    pub(in crate::synthetic) fn prepare_soft_target(
+impl SoftPipelines {
+    pub(in crate::synthetic) fn target(
         &self,
         device: &wgpu::Device,
         textures: &GraphTextures,
-        ids: Option<&SoftResources>,
-        depth: &wgpu::TextureView,
-        motion: &wgpu::TextureView,
+        ids: &SoftResources,
+        [depth, motion]: [&wgpu::TextureView; 2],
+        directional: &wgpu::Buffer,
         extent: [u32; 2],
-    ) -> Result<Option<SoftTarget>, RenderError> {
-        let Some((pipelines, ids)) = self.soft_sun.as_ref().zip(ids) else {
-            return Ok(None);
-        };
+    ) -> Result<SoftTarget, RenderError> {
         let view = |id| {
             textures
                 .texture(id)
@@ -490,8 +501,8 @@ impl SyntheticTargetInputs {
         let tiles = view(&ids.tiles)?;
         let history = SoftHistory {
             identity: Arc::new(()),
-            values: history_views(device, "submitted Sun visibility", extent, VALUE_FORMAT),
-            samples: history_views(device, "submitted Sun samples", extent, SAMPLE_FORMAT),
+            values: VALUES.views(device, "submitted Sun visibility", extent),
+            samples: SAMPLES.views(device, "submitted Sun samples", extent),
         };
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("traced Sun visibility frame"),
@@ -499,233 +510,164 @@ impl SyntheticTargetInputs {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let groups = pipelines.bind_inputs(
+        let groups = self.bind_inputs(
             device,
             (&uniform, &rays, &tiles, &history),
             depth,
             motion,
-            &self.directional_buffer,
+            directional,
         );
-        Ok(Some(SoftTarget {
+        Ok(SoftTarget {
             history,
             uniform,
             rays,
             tiles,
             groups,
             lights: HistoryLights::new(),
-        }))
-    }
-
-    pub(in crate::synthetic) fn append_soft_visibility(
-        &self,
-        graph: &mut FrameGraph,
-        keys: &mut BTreeSet<PipelineKey>,
-        forward_reads: &mut Vec<Access>,
-        extent: [u32; 2],
-        depth: &ResourceId,
-        motion: &ResourceId,
-        light: &ResourceId,
-        structure: Option<&ResourceId>,
-        ambient: Option<Vec<Access>>,
-    ) -> Result<Option<(SoftResources, [usize; 4])>, RenderError> {
-        if self.soft_sun.is_none() {
-            return Ok(None);
-        }
-        let structure = structure.ok_or(RenderError::GraphPassMismatch)?;
-        let tiles = graph.resource(descriptor(extent, RAY_FORMAT), ResourceScope::Transient)?;
-        let rays = graph.resource(descriptor(extent, RAY_FORMAT), ResourceScope::Transient)?;
-        let history = |graph: &mut FrameGraph, owner, format| {
-            graph.resource(
-                descriptor(extent, format),
-                ResourceScope::History {
-                    owner,
-                    epoch: self.key.device_generation,
-                    initialized: true,
-                },
-            )
-        };
-        let history_samples = history(graph, 0x5355, SAMPLE_FORMAT)?;
-        let write_samples = history(graph, 0x5355, SAMPLE_FORMAT)?;
-        let history_values = history(graph, 0x5356, VALUE_FORMAT)?;
-        let write_values = history(graph, 0x5356, VALUE_FORMAT)?;
-        let uniform = graph.resource(
-            ResourceDescriptor::Buffer {
-                bytes: FRAME_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-            ResourceScope::Imported { initialized: true },
-        )?;
-        let read = |id: &ResourceId| Access::new(id.clone(), 0..1, AccessKind::SampledRead);
-        let write = |id: &ResourceId| Access::new(id.clone(), 0..1, AccessKind::StorageWrite);
-        let params = Access::new(uniform, 0..FRAME_BYTES, AccessKind::UniformRead);
-        forward_reads.extend([
-            params.clone(),
-            read(&history_samples),
-            read(&history_values),
-        ]);
-        let mut ambient = ambient;
-        let passes = Stage::ALL.map(|stage| {
-            let role = PipelineRole::SoftSun(stage as u32);
-            let key = role.key(self.key);
-            keys.insert(key);
-            let mut accesses = vec![params.clone()];
-            accesses.extend(match stage {
-                Stage::Trace => vec![
-                    read(depth),
-                    write(&rays),
-                    Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
-                    Access::new(
-                        light.clone(),
-                        0..crate::abi::light::DIRECTIONAL_BYTES,
-                        AccessKind::UniformRead,
-                    ),
-                ],
-                Stage::Reduce => vec![read(&rays), write(&tiles)],
-                Stage::Accumulate => vec![
-                    read(depth),
-                    read(motion),
-                    read(&rays),
-                    read(&tiles),
-                    read(&history_samples),
-                    write(&write_samples),
-                ],
-                Stage::Filter => vec![read(depth), read(&write_samples), write(&write_values)],
-            });
-            let mut pass = PassKey::SoftSun(stage);
-            if stage == Stage::Trace
-                && let Some(access) = ambient.take()
-            {
-                accesses.extend(access);
-                pass = PassKey::CombinedVisibility;
-            }
-            graph.declare(
-                pass,
-                PassBody {
-                    scope: PassScope::View(1),
-                    pipeline: Some(key),
-                    accesses,
-                    external_side_effect: true,
-                },
-            )
-        });
-        Ok(Some((SoftResources { rays, tiles }, passes)))
+        })
     }
 }
 
-impl super::super::OffscreenTarget {
-    pub(in crate::synthetic) fn share_soft_history(
-        &mut self,
-        prepared: &SyntheticTargetInputs,
-        first: &Self,
-    ) {
-        if let Some(((target, first), pipelines)) = self
-            .soft_sun
-            .as_mut()
-            .zip(first.soft_sun.as_ref())
-            .zip(prepared.soft_sun.as_ref())
-        {
-            target.history.clone_from(&first.history);
-            target.groups = pipelines.bind_inputs(
-                &self.device,
-                (
-                    &target.uniform,
-                    &target.rays,
-                    &target.tiles,
-                    &target.history,
+pub(in crate::synthetic) fn append(
+    key: PipelineKey,
+    graph: &mut FrameGraph,
+    keys: &mut BTreeSet<PipelineKey>,
+    forward_reads: &mut Vec<Access>,
+    extent: [u32; 2],
+    [depth, motion, light]: [&ResourceId; 3],
+    structure: Option<&ResourceId>,
+    ambient: Option<Vec<Access>>,
+) -> Result<(SoftResources, [usize; 4]), RenderError> {
+    let structure = structure.ok_or(RenderError::GraphPassMismatch)?;
+    let tiles = graph.resource(descriptor(extent, RAY_FORMAT), ResourceScope::Transient)?;
+    let rays = graph.resource(descriptor(extent, RAY_FORMAT), ResourceScope::Transient)?;
+    let [history_samples, write_samples] = SAMPLES.declare(graph, key.device_generation, extent)?;
+    let [history_values, write_values] = VALUES.declare(graph, key.device_generation, extent)?;
+    let params = frame_parameters(graph, FRAME_BYTES)?;
+    let read = |id: &ResourceId| Access::new(id.clone(), 0..1, AccessKind::SampledRead);
+    let write = |id: &ResourceId| Access::new(id.clone(), 0..1, AccessKind::StorageWrite);
+    forward_reads.extend([
+        params.clone(),
+        read(&history_samples),
+        read(&history_values),
+    ]);
+    let mut ambient = ambient;
+    let passes = Stage::ALL.map(|stage| {
+        let role = PipelineRole::SoftSun(stage as u32);
+        let key = role.key(key);
+        keys.insert(key);
+        let mut accesses = vec![params.clone()];
+        accesses.extend(match stage {
+            Stage::Trace => vec![
+                read(depth),
+                write(&rays),
+                Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
+                Access::new(
+                    light.clone(),
+                    0..crate::abi::light::DIRECTIONAL_BYTES,
+                    AccessKind::UniformRead,
                 ),
-                &self.depth,
-                &self.motion_view,
-                &prepared.directional_buffer,
-            );
-            target.lights.invalidate();
+            ],
+            Stage::Reduce => vec![read(&rays), write(&tiles)],
+            Stage::Accumulate => vec![
+                read(depth),
+                read(motion),
+                read(&rays),
+                read(&tiles),
+                read(&history_samples),
+                write(&write_samples),
+            ],
+            Stage::Filter => vec![read(depth), read(&write_samples), write(&write_values)],
+        });
+        let mut pass = PassKey::SoftSun(stage);
+        if stage == Stage::Trace
+            && let Some(access) = ambient.take()
+        {
+            accesses.extend(access);
+            pass = PassKey::CombinedVisibility;
         }
+        graph.declare(
+            pass,
+            PassBody {
+                scope: PassScope::View(1),
+                pipeline: Some(key),
+                accesses,
+                external_side_effect: true,
+            },
+        )
+    });
+    Ok((SoftResources { rays, tiles }, passes))
+}
+
+impl SoftTarget {
+    #[cfg(feature = "creation-counters")]
+    pub(in crate::synthetic) fn rays(&self) -> &wgpu::Texture {
+        self.rays.texture()
     }
 
-    /// The raw disc ray results of this target's last submission.
-    #[must_use]
     #[cfg(feature = "creation-counters")]
-    pub fn sun_disc_witness(&self) -> Option<&wgpu::Texture> {
-        Some(self.soft_sun.as_ref()?.rays.texture())
-    }
-
-    /// Soft visibility and its samples for the named retained side.
-    #[must_use]
-    #[cfg(feature = "creation-counters")]
-    pub fn sun_penumbra_textures_for_probe(&self, side: usize) -> Option<[&wgpu::Texture; 2]> {
-        let history = &self.soft_sun.as_ref()?.history;
+    pub(in crate::synthetic) fn retained(&self, side: usize) -> Option<[&wgpu::Texture; 2]> {
         Some([
-            history.values.get(side)?.texture(),
-            history.samples.get(side)?.texture(),
+            self.history.values.get(side)?.texture(),
+            self.history.samples.get(side)?.texture(),
         ])
     }
 
-    /// Nominal bytes of the soft Sun history shared by a prepared ring.
-    #[must_use]
-    pub fn sun_penumbra_history_bytes(&self) -> u64 {
-        u64::from(self.soft_sun.is_some()) * u64::from(self.width) * u64::from(self.height) * 48
+    pub(in crate::synthetic) fn history_bytes(&self) -> u64 {
+        let extent = self.history.values[0].texture().size();
+        u64::from(extent.width)
+            * u64::from(extent.height)
+            * (SAMPLES.bytes_per_pixel() + VALUES.bytes_per_pixel())
     }
-}
 
-impl PreparedSynthetic {
-    /// Index of the last submitted side in the retained Sun history.
-    #[must_use]
-    #[cfg(feature = "creation-counters")]
-    pub fn sun_penumbra_side_for_probe(&self) -> usize {
-        1 - self.history.write_side()
-    }
-}
-
-impl SceneContext<'_> {
-    pub(in crate::synthetic) fn soft_sun(
+    pub(in crate::synthetic) fn share_history(
         &mut self,
+        first: &Self,
+        device: &wgpu::Device,
+        pipelines: &SoftPipelines,
+        [depth, motion]: [&wgpu::TextureView; 2],
+        directional: &wgpu::Buffer,
+    ) {
+        self.history.clone_from(&first.history);
+        self.groups = pipelines.bind_inputs(
+            device,
+            (&self.uniform, &self.rays, &self.tiles, &self.history),
+            depth,
+            motion,
+            directional,
+        );
+        self.lights.invalidate();
+    }
+}
+
+impl SoftSun {
+    pub(in crate::synthetic) fn encode(
+        &self,
+        target: &SoftTarget,
         stage: Stage,
-        compiled: &CompiledPass,
+        read: usize,
+        drawn: [u32; 2],
+        structure: Option<&wgpu::BindGroup>,
+        ambient: Option<&wgpu::BindGroup>,
+        recording: PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let (soft, target) = self
-            .prepared
-            .soft_sun
-            .as_ref()
-            .zip(self.target.soft_sun.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let ambient = (stage == Stage::Trace)
-            .then(|| {
-                self.prepared
-                    .ambient
-                    .as_ref()
-                    .zip(self.target.ambient.as_ref())
-            })
-            .flatten()
-            .filter(|(ambient, _)| ambient.stride().is_some());
-        if !soft.enabled() {
-            return if ambient.is_some() {
-                self.ambient_visibility(ambient::Stage::Trace, compiled)
-            } else {
-                Ok(())
-            };
-        }
-        let structure = matches!(stage, Stage::Trace)
-            .then(|| self.prepared.soft_structure_group())
-            .transpose()?;
-        let mut pass = compiled
-            .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let read = 1 - self.prepared.history.write_side();
-        if let Some((_, target)) = ambient {
-            let pipeline = soft
+        let mut pass = recording.compute()?;
+        if let Some(ambient) = ambient {
+            let pipeline = self
                 .pipelines
                 .combined
                 .as_ref()
                 .ok_or(RenderError::GraphPassMismatch)?;
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(2, target.trace_group(read), &[]);
+            pass.set_bind_group(2, ambient, &[]);
         } else {
-            pass.set_pipeline(&soft.pipelines.pipelines[stage as usize]);
+            pass.set_pipeline(&self.pipelines.pipelines[stage as usize]);
         }
         pass.set_bind_group(0, &target.groups[stage as usize][read], &[]);
-        if let Some(structure) = &structure {
-            pass.set_bind_group(1, structure, &[]);
+        if stage == Stage::Trace {
+            pass.set_bind_group(1, structure.ok_or(RenderError::GraphPassMismatch)?, &[]);
         }
-        let [x, y] = self.target.drawn.map(|axis| axis.div_ceil(TILE));
+        let [x, y] = drawn.map(|axis| axis.div_ceil(TILE));
         pass.dispatch_workgroups(x, y, 1);
         Ok(())
     }

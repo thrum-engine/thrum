@@ -3,29 +3,24 @@ use crate::light_group as slots;
 use crate::synthetic::forward::cache::HistoryLights;
 use std::{collections::BTreeSet, sync::Arc};
 
-use crate::synthetic::history_images::{descriptor, history_views, sampled, view_entry, write};
-use crate::synthetic::{
-    OffscreenTarget, PreparedSynthetic, SceneContext, SyntheticTargetInputs, SyntheticView,
-};
+use crate::synthetic::history_images::{HistoryImage, frame_parameters, sampled, view_entry};
+use crate::synthetic::{SyntheticView, recording::PassRecording};
 use crate::{
     binding,
     device::PipelineDevice,
     error::RenderError,
-    graph::{
-        Access, AccessKind, CompiledPass, FrameGraph, PassBody, PassScope, PipelineKey,
-        ResourceDescriptor, ResourceId, ResourceScope,
-    },
+    graph::{Access, AccessKind, FrameGraph, PassBody, PassScope, PipelineKey, ResourceId},
     pass_key::{PassKey, PipelineRole},
     records::AmbientFrame,
     resources::quality::{QualityError, QualityInvalidation, QualityKnob, QualitySettings},
 };
 
 use super::program::AMBIENT_TILE as TILE;
-const SAMPLES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
+const SAMPLES: HistoryImage = HistoryImage::new(0x414f, wgpu::TextureFormat::Rgba32Uint);
 pub(in crate::synthetic) const RECEIVER_FORMAT: wgpu::TextureFormat =
     wgpu::TextureFormat::Rgba32Float;
 pub(in crate::synthetic) const RECEIVER_ENTRY: &str = "ambient_receiver";
-const VALUES: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
+const VALUES: HistoryImage = HistoryImage::new(0x4150, wgpu::TextureFormat::Rg32Float);
 const COMPUTE: wgpu::ShaderStages = wgpu::ShaderStages::COMPUTE;
 const FRAGMENT: wgpu::ShaderStages = wgpu::ShaderStages::FRAGMENT;
 const FLOAT: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: false };
@@ -60,7 +55,7 @@ struct Sample {
 }
 
 pub(in crate::synthetic) struct Ambient {
-    pub(in crate::synthetic) pipelines: Pipelines,
+    pipelines: Pipelines,
     settings: QualitySettings,
     radius: f32,
     submitted: Option<Sample>,
@@ -105,10 +100,10 @@ impl Pipelines {
                 uniform,
                 sampled(2, COMPUTE, FLOAT),
                 sampled(3, COMPUTE, UINT),
-                write(4, SAMPLES),
+                SAMPLES.write(4),
                 sampled(5, COMPUTE, FLOAT),
             ],
-            vec![uniform, sampled(5, COMPUTE, UINT), write(6, VALUES)],
+            vec![uniform, sampled(5, COMPUTE, UINT), VALUES.write(6)],
         ];
         let inputs = Stage::ALL.map(|stage| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -219,6 +214,28 @@ impl Pipelines {
 }
 
 impl Ambient {
+    pub(in crate::synthetic) fn quality(&self) -> &[QualityKnob] {
+        self.settings.knobs()
+    }
+
+    pub(in crate::synthetic) fn set_quality(
+        &mut self,
+        name: &str,
+        value: u32,
+    ) -> Option<Result<(), QualityError>> {
+        self.settings.set_if_known(name, value)
+    }
+
+    pub(in crate::synthetic) fn commit_settings(&mut self) {
+        if self.settings.commit() != QualityInvalidation::None {
+            self.submitted = None;
+        }
+    }
+
+    pub(in crate::synthetic) fn pipelines(&self) -> &Pipelines {
+        &self.pipelines
+    }
+
     pub(in crate::synthetic) fn for_camera(&self) -> Self {
         Self {
             pipelines: self.pipelines.clone(),
@@ -230,7 +247,7 @@ impl Ambient {
         }
     }
 
-    const EXTENT: &str = "Ambient occlusion extent";
+    pub(in crate::synthetic) const EXTENT: &str = "Ambient occlusion extent";
     const SETTLE: &str = "Ambient occlusion settle length";
 
     pub(in crate::synthetic) fn new(device: &PipelineDevice, radius: f32) -> Self {
@@ -269,7 +286,7 @@ impl Ambient {
         }
     }
 
-    pub(super) fn stride(&self) -> Option<u32> {
+    fn stride(&self) -> Option<u32> {
         match self.settings.knobs()[0].value {
             0 => None,
             1 => Some(2),
@@ -347,7 +364,7 @@ impl Ambient {
 }
 
 impl Target {
-    pub(super) fn trace_group(&self, read: usize) -> &wgpu::BindGroup {
+    pub(in crate::synthetic) fn trace_group(&self, read: usize) -> &wgpu::BindGroup {
         &self.groups[Stage::Trace as usize][read]
     }
 
@@ -377,16 +394,15 @@ impl Target {
     }
 }
 
-impl SyntheticTargetInputs {
-    pub(in crate::synthetic) fn prepare_ambient_target(
+impl Pipelines {
+    pub(in crate::synthetic) fn target(
         &self,
         device: &wgpu::Device,
         depth: &wgpu::TextureView,
         motion: &wgpu::TextureView,
-        receiver: Option<&wgpu::TextureView>,
+        receiver: &wgpu::TextureView,
         extent: [u32; 2],
-    ) -> Option<Target> {
-        let pipelines = self.ambient.as_ref()?;
+    ) -> Target {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("traced ambient visibility frame"),
             size: FRAME_BYTES,
@@ -395,294 +411,131 @@ impl SyntheticTargetInputs {
         });
         let history = History {
             identity: Arc::new(()),
-            samples: history_views(device, "submitted ambient ray samples", extent, SAMPLES),
-            filtered: history_views(device, "submitted ambient visibility", extent, VALUES),
+            samples: SAMPLES.views(device, "submitted ambient ray samples", extent),
+            filtered: VALUES.views(device, "submitted ambient visibility", extent),
         };
-        let groups = pipelines.bind_inputs(device, &uniform, &history, motion, receiver?);
+        let groups = self.bind_inputs(device, &uniform, &history, motion, receiver);
         let depth = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ambient receiver depth"),
-            layout: &pipelines.depth,
+            layout: &self.depth,
             entries: &[view_entry(1, depth)],
         });
-        Some(Target {
+        Target {
             history,
             uniform,
             depth,
             groups,
             lights: HistoryLights::new(),
-        })
+        }
     }
+}
 
-    pub(in crate::synthetic) fn append_ambient_visibility(
-        &self,
-        graph: &mut FrameGraph,
-        keys: &mut BTreeSet<PipelineKey>,
-        forward: &mut Vec<Access>,
-        extent: [u32; 2],
-        [depth, motion, receiver]: [&ResourceId; 3],
-        structure: Option<&ResourceId>,
-    ) -> Result<AmbientPasses, RenderError> {
-        let structure = structure.ok_or(RenderError::GraphPassMismatch)?;
-        let history = |graph: &mut FrameGraph, owner, format| {
-            graph.resource(
-                descriptor(extent, format),
-                ResourceScope::History {
-                    owner,
-                    epoch: self.key.device_generation,
-                    initialized: true,
-                },
-            )
-        };
-        let previous_samples = history(graph, 0x414f, SAMPLES)?;
-        let samples = history(graph, 0x414f, SAMPLES)?;
-        let previous_values = history(graph, 0x4150, VALUES)?;
-        let values = history(graph, 0x4150, VALUES)?;
-        let uniform = graph.resource(
-            ResourceDescriptor::Buffer {
-                bytes: FRAME_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM,
+pub(in crate::synthetic) fn append(
+    key: PipelineKey,
+    combined: bool,
+    graph: &mut FrameGraph,
+    keys: &mut BTreeSet<PipelineKey>,
+    forward: &mut Vec<Access>,
+    extent: [u32; 2],
+    [depth, motion, receiver]: [&ResourceId; 3],
+    structure: Option<&ResourceId>,
+) -> Result<AmbientPasses, RenderError> {
+    let structure = structure.ok_or(RenderError::GraphPassMismatch)?;
+    let [previous_samples, samples] = SAMPLES.declare(graph, key.device_generation, extent)?;
+    let [previous_values, values] = VALUES.declare(graph, key.device_generation, extent)?;
+    let params = frame_parameters(graph, FRAME_BYTES)?;
+    let read = |resource: &ResourceId| Access::new(resource.clone(), 0..1, AccessKind::SampledRead);
+    let write =
+        |resource: &ResourceId| Access::new(resource.clone(), 0..1, AccessKind::StorageWrite);
+    forward.extend([params.clone(), read(&previous_values)]);
+    let trace_accesses = vec![
+        params.clone(),
+        read(motion),
+        read(receiver),
+        read(&previous_samples),
+        write(&samples),
+    ];
+    let mut declare = |stage, accesses| {
+        let key = PipelineRole::Ambient(stage as u32).key(key);
+        keys.insert(key);
+        graph.declare(
+            PassKey::Ambient(stage),
+            PassBody {
+                scope: PassScope::View(1),
+                pipeline: Some(key),
+                accesses,
+                external_side_effect: true,
             },
-            ResourceScope::Imported { initialized: true },
-        )?;
-        let params = Access::new(uniform, 0..FRAME_BYTES, AccessKind::UniformRead);
-        let read =
-            |resource: &ResourceId| Access::new(resource.clone(), 0..1, AccessKind::SampledRead);
-        let write =
-            |resource: &ResourceId| Access::new(resource.clone(), 0..1, AccessKind::StorageWrite);
-        forward.extend([params.clone(), read(&previous_values)]);
-        let trace_accesses = vec![
-            params.clone(),
-            read(motion),
-            read(receiver),
-            read(&previous_samples),
-            write(&samples),
-        ];
-        let mut declare = |stage, accesses| {
-            let key = PipelineRole::Ambient(stage as u32).key(self.key);
-            keys.insert(key);
-            graph.declare(
-                PassKey::Ambient(stage),
-                PassBody {
-                    scope: PassScope::View(1),
-                    pipeline: Some(key),
-                    accesses,
-                    external_side_effect: true,
-                },
-            )
-        };
-        let (trace, combined_accesses) = if self.soft_sun.is_some() {
-            (None, trace_accesses)
-        } else {
-            let mut accesses = trace_accesses;
-            accesses.extend([
-                read(depth),
-                Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
-            ]);
-            (Some(declare(Stage::Trace, accesses)), Vec::new())
-        };
-        let filter = declare(Stage::Filter, vec![params, read(&samples), write(&values)]);
-        Ok(AmbientPasses {
-            trace,
-            filter,
-            combined_accesses,
-        })
-    }
+        )
+    };
+    let (trace, combined_accesses) = if combined {
+        (None, trace_accesses)
+    } else {
+        let mut accesses = trace_accesses;
+        accesses.extend([
+            read(depth),
+            Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
+        ]);
+        (Some(declare(Stage::Trace, accesses)), Vec::new())
+    };
+    let filter = declare(Stage::Filter, vec![params, read(&samples), write(&values)]);
+    Ok(AmbientPasses {
+        trace,
+        filter,
+        combined_accesses,
+    })
 }
 
-impl OffscreenTarget {
-    pub(in crate::synthetic) fn share_ambient_history(
+impl Target {
+    #[cfg(feature = "creation-counters")]
+    pub(in crate::synthetic) fn samples(&self, side: usize) -> &wgpu::Texture {
+        self.history.samples[side].texture()
+    }
+
+    pub(in crate::synthetic) fn share_history(
         &mut self,
-        prepared: &SyntheticTargetInputs,
         first: &Self,
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        motion: &wgpu::TextureView,
+        receiver: &wgpu::TextureView,
     ) {
-        if let Some((((target, first), pipelines), receiver)) = self
-            .ambient
-            .as_mut()
-            .zip(first.ambient.as_ref())
-            .zip(prepared.ambient.as_ref())
-            .zip(self.ambient_receiver_view.as_ref())
-        {
-            target.history.clone_from(&first.history);
-            // Lighting and compute both sampled the old image pair.
-            target.lights.invalidate();
-            target.groups = pipelines.bind_inputs(
-                &self.device,
-                &target.uniform,
-                &target.history,
-                &self.motion_view,
-                receiver,
-            );
-        }
+        self.history.clone_from(&first.history);
+        // Lighting and compute both sampled the old image pair.
+        self.lights.invalidate();
+        self.groups = pipelines.bind_inputs(device, &self.uniform, &self.history, motion, receiver);
     }
 }
 
-impl PreparedSynthetic {
-    /// Raw per-receiver ambient ray history from the last submitted frame.
-    #[cfg(feature = "creation-counters")]
-    #[must_use]
-    pub fn ambient_ray_samples_for_probe<'a>(
+impl Ambient {
+    pub(in crate::synthetic) fn enabled(&self) -> bool {
+        self.stride().is_some()
+    }
+
+    pub(in crate::synthetic) fn encode(
         &self,
-        target: &'a OffscreenTarget,
-    ) -> Option<&'a wgpu::Texture> {
-        if self.check_owner(target).is_err() {
-            return None;
-        }
-        Some(target.ambient.as_ref()?.history.samples[1 - self.history.write_side()].texture())
-    }
-
-    /// Requested and prepared ambient occlusion, including any fallback reason.
-    pub fn ambient_occlusion_selection(&self) -> crate::capabilities::AmbientOcclusionSelection {
-        self.ambient_selection
-    }
-
-    /// Runtime controls for the prepared ambient visibility effect.
-    pub fn ambient_occlusion_quality(&self) -> &[QualityKnob] {
-        if let Some(screen) = &self.screen_occlusion {
-            return screen.settings.knobs();
-        }
-        self.ambient
-            .as_ref()
-            .map_or(&[], |ambient| ambient.settings.knobs())
-    }
-
-    pub(crate) fn set_ambient_quality(
-        &mut self,
-        name: &str,
-        value: u32,
-    ) -> Option<Result<(), QualityError>> {
-        let settings = if let Some(screen) = &mut self.screen_occlusion {
-            &mut screen.settings
-        } else {
-            &mut self.ambient.as_mut()?.settings
-        };
-        settings
-            .knobs()
-            .iter()
-            .any(|knob| knob.name == name)
-            .then(|| settings.set(name, value))
-    }
-
-    pub(crate) fn commit_ambient_quality(&mut self) {
-        if let Some(screen) = &mut self.screen_occlusion {
-            screen.settings.commit();
-        }
-        if let Some(ambient) = &mut self.ambient
-            && ambient.settings.commit() != QualityInvalidation::None
-        {
-            ambient.submitted = None;
-        }
-    }
-
-    /// Apply the runtime ambient extent control to a standalone renderer.
-    /// # Errors
-    /// Refuses an unprepared effect or extent outside 0 (off), 1 (half), 2 (full).
-    #[cfg(feature = "creation-counters")]
-    pub fn set_ambient_extent_for_probe(&mut self, extent: u32) -> Result<(), QualityError> {
-        self.set_ambient_quality(Ambient::EXTENT, extent)
-            .ok_or(QualityError::NoContribution)??;
-        self.commit_ambient_quality();
-        Ok(())
-    }
-}
-
-impl SceneContext<'_> {
-    pub(in crate::synthetic) fn ambient_receiver(
-        &mut self,
-        compiled: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        use super::super::forward::CameraDraw;
-        use crate::graph::{GraphColorAttachment, GraphDepthAttachment};
-
-        let ambient = self
-            .prepared
-            .ambient
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        if ambient.stride().is_none() {
-            return Ok(());
-        }
-        let target = self.target;
-        let (resource, view) = self
-            .graph_ids
-            .ambient_receiver
-            .as_ref()
-            .zip(target.ambient_receiver_view.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let owners = self.timings.as_ref().map(|_| {
-            self.prepared.contribution_owners().resolve_fused(
-                crate::timing::FusedPassRole::AmbientReceiver,
-                self.prepared.has_synthetic_geometry(),
-                false,
-                self.contribution.is_some(),
-            )
-        });
-        let mut pass = compiled
-            .begin_render_with_owners(
-                self.encoder,
-                [Some(GraphColorAttachment {
-                    resource,
-                    range: 0..1,
-                    view,
-                    clear: wgpu::Color::TRANSPARENT,
-                })],
-                Some(GraphDepthAttachment {
-                    resource: &self.graph_ids.depth,
-                    range: 0..1,
-                    view: target.forward_depth_for(self.observation.is_some()),
-                    clear: 0.0,
-                    renewed: false,
-                }),
-                self.generation,
-                self.timings.as_deref_mut(),
-                owners.as_ref(),
-            )?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        target.set_drawn_viewport(&mut pass);
-        self.prepared.bind_forward(
-            &mut pass,
-            target,
-            &target.view_bind_group,
-            self.exposure_side,
-            CameraDraw::AmbientReceiver,
-        )?;
-        self.prepared
-            .draw_camera(&mut pass, target, CameraDraw::AmbientReceiver)?;
-        if let Some(contribution) = self.contribution.as_deref() {
-            contribution.draw_ambient_receivers(&mut pass);
-        }
-        Ok(())
-    }
-
-    pub(in crate::synthetic) fn ambient_visibility(
-        &mut self,
+        target: &Target,
         stage: Stage,
-        compiled: &CompiledPass,
+        read: usize,
+        drawn: [u32; 2],
+        structure: Option<&wgpu::BindGroup>,
+        recording: PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let (ambient, target) = self
-            .prepared
-            .ambient
-            .as_ref()
-            .zip(self.target.ambient.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let Some(stride) = ambient.stride() else {
-            return Ok(());
-        };
-        let structure = (stage == Stage::Trace)
-            .then(|| self.prepared.ambient_structure_group())
-            .transpose()?;
-        let mut pass = compiled
-            .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-            .ok_or(RenderError::GraphPassMismatch)?;
-        pass.set_pipeline(&ambient.pipelines.stages[stage as usize]);
-        let read = 1 - self.prepared.history.write_side();
-        if let Some(structure) = &structure {
-            pass.set_bind_group(0, &target.depth, &[]);
-            pass.set_bind_group(1, structure, &[]);
-            pass.set_bind_group(2, target.trace_group(read), &[]);
-        } else {
-            pass.set_bind_group(0, &target.groups[stage as usize][read], &[]);
+        let stride = self.stride().ok_or(RenderError::GraphPassMismatch)?;
+        let mut pass = recording.compute()?;
+        pass.set_pipeline(&self.pipelines.stages[stage as usize]);
+        match stage {
+            Stage::Trace => {
+                let structure = structure.ok_or(RenderError::GraphPassMismatch)?;
+                pass.set_bind_group(0, &target.depth, &[]);
+                pass.set_bind_group(1, structure, &[]);
+                pass.set_bind_group(2, target.trace_group(read), &[]);
+            }
+            Stage::Filter => {
+                pass.set_bind_group(0, &target.groups[stage as usize][read], &[]);
+            }
         }
-        let [x, y] = self.target.drawn.map(|axis| axis.div_ceil(stride * TILE));
+        let [x, y] = drawn.map(|axis| axis.div_ceil(stride * TILE));
         pass.dispatch_workgroups(x, y, 1);
         Ok(())
     }

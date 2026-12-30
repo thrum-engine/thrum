@@ -339,7 +339,7 @@ impl SceneStructure {
         }
         if let Some(soft) = &scene.soft_sun {
             soft_group.get_or_insert_with(|| {
-                soft.pipelines
+                soft.pipelines()
                     .bind_structure(scene.capabilities.device(), tlas)
             });
         }
@@ -352,7 +352,7 @@ impl SceneStructure {
         if let Some(ambient) = &scene.ambient {
             ambient_group.get_or_insert_with(|| {
                 ambient
-                    .pipelines
+                    .pipelines()
                     .bind_structure(scene.capabilities.device(), tlas)
             });
         }
@@ -639,7 +639,7 @@ impl PreparedSynthetic {
             .ok_or(RenderError::GraphPassMismatch)?;
         Ok(soft_group
             .get_or_insert_with(|| {
-                soft.pipelines
+                soft.pipelines()
                     .bind_structure(self.capabilities.device(), tlas)
             })
             .clone())

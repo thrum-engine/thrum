@@ -96,6 +96,7 @@ pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
 mod readback;
 pub use crate::render_config::scale::RenderScale;
 mod history_images;
+mod receivers;
 mod recording;
 #[cfg(feature = "creation-counters")]
 mod scale_witness;
@@ -978,46 +979,6 @@ impl PreparedSynthetic {
                 .as_ref()
                 .is_some_and(raytrace::ambient::Ambient::last_valid),
         )
-    }
-
-    /// Runtime controls for the prepared Sun penumbra.
-    #[must_use]
-    pub fn sun_penumbra_quality(&self) -> &[crate::resources::quality::QualityKnob] {
-        self.soft_sun
-            .as_ref()
-            .map_or(&[], |soft| soft.settings.knobs())
-    }
-
-    pub(crate) fn set_sun_penumbra_quality(
-        &mut self,
-        name: &str,
-        value: u32,
-    ) -> Option<Result<(), crate::resources::quality::QualityError>> {
-        self.soft_sun
-            .as_mut()
-            .filter(|soft| soft.settings.knobs().iter().any(|knob| knob.name == name))
-            .map(|soft| soft.settings.set(name, value))
-    }
-
-    pub(crate) fn commit_sun_penumbra_quality(&mut self) {
-        if let Some(soft) = self.soft_sun.as_mut() {
-            soft.commit_settings();
-        }
-    }
-
-    /// Update the runtime penumbra control outside a frame host.
-    ///
-    /// # Errors
-    /// Returns an error if soft Sun visibility was not prepared.
-    #[cfg(feature = "creation-counters")]
-    pub fn set_sun_penumbra_for_probe(
-        &mut self,
-        enabled: bool,
-    ) -> Result<(), crate::resources::quality::QualityError> {
-        self.set_sun_penumbra_quality(raytrace::soft::SoftSun::PENUMBRA, u32::from(enabled))
-            .ok_or(crate::resources::quality::QualityError::NoContribution)??;
-        self.commit_sun_penumbra_quality();
-        Ok(())
     }
 
     pub(crate) fn atmosphere_quality(&self) -> &[crate::resources::quality::QualityKnob] {
@@ -2146,26 +2107,33 @@ impl OffscreenTarget {
             ids.refraction.as_ref(),
             &ids.after_opaque_images,
         )?;
-        let soft_sun = prepared.prepare_soft_target(
-            device,
-            &textures,
-            ids.soft_sun.as_ref(),
-            &depth,
-            &motion_view,
-            [width, height],
-        )?;
+        let soft_sun = prepared
+            .soft_sun
+            .as_ref()
+            .zip(ids.soft_sun.as_ref())
+            .map(|(pipelines, ids)| {
+                pipelines.target(
+                    device,
+                    &textures,
+                    ids,
+                    [&depth, &motion_view],
+                    &prepared.directional_buffer,
+                    [width, height],
+                )
+            })
+            .transpose()?;
         let ambient_receiver_view = ids
             .ambient_receiver
             .as_ref()
             .map(texture_view)
             .transpose()?;
-        let ambient = prepared.prepare_ambient_target(
-            device,
-            &depth,
-            &motion_view,
-            ambient_receiver_view.as_ref(),
-            [width, height],
-        );
+        let ambient = prepared
+            .ambient
+            .as_ref()
+            .zip(ambient_receiver_view.as_ref())
+            .map(|(pipelines, receiver)| {
+                pipelines.target(device, &depth, &motion_view, receiver, [width, height])
+            });
         let screen_occlusion = prepared
             .screen_occlusion
             .as_ref()

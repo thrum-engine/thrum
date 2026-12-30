@@ -691,7 +691,9 @@ impl super::SyntheticTargetInputs {
         let mut ambient = ambient_receiver
             .as_ref()
             .map(|(receiver, _)| {
-                self.append_ambient_visibility(
+                super::raytrace::ambient::append(
+                    self.key,
+                    self.soft_sun.is_some(),
                     &mut graph,
                     &mut prepared_keys,
                     &mut accesses,
@@ -701,19 +703,24 @@ impl super::SyntheticTargetInputs {
                 )
             })
             .transpose()?;
-        let soft_sun = self.append_soft_visibility(
-            &mut graph,
-            &mut prepared_keys,
-            &mut accesses,
-            [width, height],
-            &depth,
-            &motion,
-            &light[0],
-            ray_structure.as_ref(),
-            ambient
-                .as_mut()
-                .map(|ambient| std::mem::take(&mut ambient.combined_accesses)),
-        )?;
+        let soft_sun = self
+            .soft_sun
+            .as_ref()
+            .map(|_| {
+                super::raytrace::soft::append(
+                    self.key,
+                    &mut graph,
+                    &mut prepared_keys,
+                    &mut accesses,
+                    [width, height],
+                    [&depth, &motion, &light[0]],
+                    ray_structure.as_ref(),
+                    ambient
+                        .as_mut()
+                        .map(|ambient| std::mem::take(&mut ambient.combined_accesses)),
+                )
+            })
+            .transpose()?;
         let screen_occlusion = self
             .screen_occlusion
             .as_ref()

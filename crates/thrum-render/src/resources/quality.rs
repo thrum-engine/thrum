@@ -122,21 +122,29 @@ impl QualitySettings {
     /// # Errors
     /// Refuses an unknown name or a value outside its declared range.
     pub fn set(&mut self, name: &str, value: u32) -> Result<(), QualityError> {
-        let index = self
-            .knobs
-            .iter()
-            .position(|knob| knob.name == name)
-            .ok_or_else(|| QualityError::UnknownKnob { name: name.into() })?;
+        self.set_if_known(name, value)
+            .ok_or_else(|| QualityError::UnknownKnob { name: name.into() })?
+    }
+
+    /// The frame owner offers each feature a control. An unknown name belongs
+    /// to another feature, while a refused value must stop the search.
+    pub(crate) fn set_if_known(
+        &mut self,
+        name: &str,
+        value: u32,
+    ) -> Option<Result<(), QualityError>> {
+        let index = self.knobs.iter().position(|knob| knob.name == name)?;
         if !self.knobs[index].range.contains(&value) {
-            return Err(QualityError::OutOfRange {
+            return Some(Err(QualityError::OutOfRange {
                 name: name.into(),
                 value,
                 range: self.knobs[index].range.clone(),
-            });
+            }));
         }
         self.pending[index] = Some(value);
-        Ok(())
+        Some(Ok(()))
     }
+
     /// Apply staged changes at the next frame boundary, returning the required reset.
     pub fn commit(&mut self) -> QualityInvalidation {
         let mut invalidation = QualityInvalidation::None;
