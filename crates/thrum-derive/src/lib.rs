@@ -9,6 +9,7 @@ use syn::{
     Data, DeriveInput, Fields, Member, ext::IdentExt as _, parse_macro_input, spanned::Spanned,
 };
 
+mod actions;
 mod bindings;
 mod looks;
 mod rules_dependency;
@@ -182,7 +183,7 @@ fn context(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
 
 /// What a player reads for an action in a menu of controls, and whether it is a button that does its
 /// work for as long as it is held.
-fn action_words(map: &Ident, field: &syn::Field) -> syn::Result<(String, bool)> {
+fn action_words(field: &syn::Field) -> syn::Result<(String, bool)> {
     let name = field.ident.as_ref().expect("named field");
     let mut label = choice::words(&name.to_string());
     let mut holds = false;
@@ -191,14 +192,6 @@ fn action_words(map: &Ident, field: &syn::Field) -> syn::Result<(String, bool)> 
             label = attr.parse_args::<syn::LitStr>()?.value();
         } else if attr.path().is_ident("hold") {
             attr.meta.require_path_only()?;
-            let ty = &field.ty;
-            let written = quote!(#ty).to_string();
-            if written.rsplit("::").next().map(str::trim) != Some("Button") {
-                return Err(syn::Error::new(
-                    field.ty.span(),
-                    format!("T0231: {map}::{name} is not a Button, and only a button is held"),
-                ));
-            }
             holds = true;
         }
     }
@@ -221,19 +214,6 @@ fn action_constant(field: &syn::Field, name: &Ident) -> Tokens {
 
 /// What one action takes in a recorded frame: its name, the identity of its value, its axis bits and
 /// its action bytes.
-fn slot(field: &syn::Field, sent: bool) -> Tokens {
-    let (name, ty) = (&field.ident, &field.ty);
-    let size = if sent {
-        quote!(0, <#ty as ::thrum::Data>::MAX_ENCODED_BYTES)
-    } else {
-        quote! {
-            <#ty as ::thrum::__derive::ActionField>::AXIS_BITS,
-            <#ty as ::thrum::__derive::ActionField>::ACTION_BYTES
-        }
-    };
-    quote!((stringify!(#name), <#ty as ::thrum::Data>::SCHEMA_ID, #size))
-}
-
 /// What binds an action, and what a player's menu calls it.
 fn field_binding(
     field: &syn::Field,
@@ -256,17 +236,25 @@ fn field_binding(
     }
 }
 
+fn control_argument(name: &Ident) -> Tokens {
+    quote! {
+        impl ::thrum::__derive::ControlArgument for #name {
+            fn describe_control(name: &str, list: &mut ::thrum::__derive::ParameterList) {
+                list.control_input::<Self>(name);
+            }
+            fn read_control(context: &::thrum::__derive::ReadContext<'_>) -> ::thrum::Result<Self> {
+                context.control_input::<Self>()
+            }
+        }
+    }
+}
+
 fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
     let name = &input.ident;
     let fields = action_fields(input)?;
     let mut constants = Vec::new();
     let mut defaults = Vec::new();
-    let mut axis_bits = Vec::new();
-    let mut action_bytes = Vec::new();
-    let (mut action_fields, mut action_slots) = (Vec::new(), Vec::new());
-    let (mut sent_fields, mut sent_slots) = (Vec::new(), Vec::new());
-    let (mut former_actions, mut former_sent) = (Vec::new(), Vec::new());
-    let mut wire_roles = Vec::new();
+    let mut wire = actions::Wire::default();
     let mut field_bindings = Vec::new();
     let mut dev_bindings = Vec::new();
     let mut dev_kinds = Vec::new();
@@ -275,77 +263,50 @@ fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
     let mut mouse_look = false;
     let mut looks = looks::Looks::new(name);
     let mut look_fields = Vec::new();
-    let (mut limits, mut zoom_limits) = (Vec::new(), Vec::new());
     let context = context(input, shared)?;
     for field in &fields.named {
         let field_name = field.ident.as_ref().expect("named field");
         let ty = &field.ty;
-        let binding = field.attrs.iter().find(|attr| attr.path().is_ident("bind"));
-        let sent = field.attrs.iter().any(|attr| attr.path().is_ident("sent"));
-        if binding.is_none() && !sent {
-            return Err(syn::Error::new(
-                field_name.span(),
-                format!(
-                    "T0231: action {name}::{field_name} has no input source. Add #[bind(..)] or #[sent]."
-                ),
-            ));
-        }
+        let source = actions::Source::read(name, field, shared)?;
+        let sent = matches!(source, actions::Source::Sent);
         let aim = looks::limits(name, field, sent)?;
         let zoom = looks::zoom_limits(name, field, sent)?;
-        if let Some(bindings) = binding.filter(|_| !sent) {
-            let arguments = bindings.parse_args_with(
-                syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
-            )?;
-            let arguments: Vec<_> = arguments.iter().collect();
-            let sources = arguments
-                .iter()
-                .map(|argument| bindings::spelled(argument))
-                .collect::<syn::Result<Vec<_>>>()?;
-            mouse_look |= sources
-                .iter()
-                .any(|source| source.starts_with("Mouse::look") || source == "Pointer::LOOK");
-            looks.field(field, &arguments, &sources);
-            look_fields.push(field_name);
-            for argument in &arguments {
-                if let Some(binding) = touch_binding_tokens(argument) {
-                    touch_controls.push(binding);
+        match source {
+            actions::Source::Bound(arguments) => {
+                let arguments: Vec<_> = arguments.iter().collect();
+                let sources = arguments
+                    .iter()
+                    .map(|argument| bindings::spelled(argument))
+                    .collect::<syn::Result<Vec<_>>>()?;
+                mouse_look |= sources
+                    .iter()
+                    .any(|source| source.starts_with("Mouse::look") || source == "Pointer::LOOK");
+                let words = action_words(field)?;
+                looks.field(field, &arguments, &sources, words.1);
+                look_fields.push(field_name);
+                for argument in &arguments {
+                    if let Some(binding) = touch_binding_tokens(argument) {
+                        touch_controls.push(binding);
+                    }
                 }
+                dev_kinds.push(quote! {
+                    (stringify!(#field_name), <#ty as ::thrum::__derive::ActionField>::DEV_KIND)
+                });
+                dev_bindings.push(dev_binding(field_name, &sources));
+                field_bindings.push(quote! {
+                    input.sample_field::<Self, _>(
+                        &mut self.#field_name,
+                        stringify!(#field_name),
+                        &[#(#sources),*],
+                    );
+                });
+                field_table.push(field_binding(field, &sources, [&aim, &zoom], words));
+                wire.bind(field_name, ty, aim, zoom);
             }
-            dev_kinds.push(quote! {
-                (stringify!(#field_name), <#ty as ::thrum::__derive::ActionField>::DEV_KIND)
-            });
-            dev_bindings.push(dev_binding(field_name, &sources));
-            field_bindings.push(quote! {
-                input.sample_field::<Self, _>(
-                    &mut self.#field_name,
-                    stringify!(#field_name),
-                    &[#(#sources),*],
-                );
-            });
-            field_table.push(field_binding(
-                field,
-                &sources,
-                [&aim, &zoom],
-                action_words(name, field)?,
-            ));
+            actions::Source::Sent => wire.send(field_name, ty),
         }
         constants.push(action_constant(field, field_name));
         defaults.push(quote!(#field_name: ::core::default::Default::default()));
-        wire_roles.push(u128::from(sent));
-        if sent {
-            action_bytes.push(quote!(<#ty as ::thrum::Data>::MAX_ENCODED_BYTES));
-            sent_slots.push(slot(field, sent));
-            former_sent.push(quote!(<#ty as ::thrum::Data>::FORMER_SCHEMA_ID));
-            sent_fields.push(field_name);
-        } else {
-            axis_bits.push(quote!(<#ty as ::thrum::__derive::ActionField>::AXIS_BITS));
-            action_bytes.push(quote!(<#ty as ::thrum::__derive::ActionField>::ACTION_BYTES));
-            action_slots.push(slot(field, sent));
-            former_actions.push(quote!(<#ty as ::thrum::Data>::FORMER_SCHEMA_ID));
-            action_fields.push(field_name);
-            limits.push(aim);
-            zoom_limits.push(zoom);
-        }
     }
     let (edit, device) = if dev_bindings.is_empty() {
         (format_ident!("_edit"), format_ident!("_device"))
@@ -353,18 +314,7 @@ fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
         (format_ident!("edit"), format_ident!("device"))
     };
     let implementation = if shared {
-        quote! {
-            impl ::thrum::Actions for #name {
-                const WIRE_SCHEMA: u128 = ::thrum::__derive::schema_id(
-                    "action wire", &[<Self as ::thrum::Data>::SCHEMA_ID, #(#wire_roles),*],
-                );
-                const AXIS_BITS: usize = 0_usize #(.saturating_add(#axis_bits))*;
-                const ACTION_BYTES: usize = 0_usize #(.saturating_add(#action_bytes))*;
-                const SLOTS: &'static [(&'static str, u128, usize, usize)] =
-                    &[#(#action_slots,)* #(#sent_slots),*];
-                const FORMER_VALUES: &'static [u128] =
-                    &[#(#former_actions,)* #(#former_sent),*];
-
+        wire.implementation(name, &quote! {
                 ::thrum::__derive::dev_fields! {
                     fn dev_kinds() -> &'static [(&'static str, &'static str)] {
                         &[#(#dev_kinds),*]
@@ -382,52 +332,11 @@ fn expand_actions(input: &DeriveInput, shared: bool) -> syn::Result<Tokens> {
                         }
                     }
                 }
-                fn pack(&self, output: &mut ::thrum::__derive::InputCursor<'_>) {
-                    #(::thrum::__derive::ActionField::pack(&self.#action_fields, output);)*
-                    #(output.put_sent(&self.#sent_fields);)*
-                }
-                fn unpack(&mut self, input: &mut ::thrum::__derive::InputCursor<'_>) {
-                    #(::thrum::__derive::ActionField::unpack(&mut self.#action_fields, input);)*
-                    #(self.#sent_fields = input.take_sent();)*
-                }
-                fn admit(&mut self, sample: &Self, last: &mut Self, admission: ::thrum::__derive::InputAdmission) {
-                    #(::thrum::__derive::ActionField::admit(&mut self.#action_fields, &sample.#action_fields, &mut last.#action_fields, admission);)*
-                    #(::thrum::__derive::ActionField::limit(&mut self.#action_fields, #limits);)*
-                    #(::thrum::__derive::ActionField::limit_zoom(&mut self.#action_fields, #zoom_limits);)*
-                    if matches!(admission, ::thrum::__derive::InputAdmission::Sample | ::thrum::__derive::InputAdmission::Bot) {
-                        #(::core::clone::Clone::clone_from(&mut self.#sent_fields, &sample.#sent_fields);)*
-                    }
-                }
-                fn finish_sample(&mut self) {
-                    #(::thrum::__derive::ActionField::finish_sample(&mut self.#action_fields);)*
-                }
-                fn resume_sample(&mut self, admitted: &Self, last: &Self) {
-                    #(::thrum::__derive::ActionField::resume_sample(&mut self.#action_fields, &admitted.#action_fields, &last.#action_fields);)*
-                    #(::core::clone::Clone::clone_from(&mut self.#sent_fields, &admitted.#sent_fields);)*
-                }
-                fn combine_controls(&mut self, controls: &Self) {
-                    #(::thrum::__derive::ActionField::combine_controls(&mut self.#action_fields, &controls.#action_fields);)*
-                }
-                fn changed_by_a_press(&self) -> bool {
-                    false #(|| ::thrum::__derive::ActionField::changed_by_a_press(&self.#action_fields))*
-                }
-            }
-        }
+        })
     } else {
         quote! { impl ::thrum::LocalActions for #name {} }
     };
-    let control = shared.then(|| {
-        quote! {
-            impl ::thrum::__derive::ControlArgument for #name {
-            fn describe_control(name: &str, list: &mut ::thrum::__derive::ParameterList) {
-                list.control_input::<Self>(name);
-            }
-            fn read_control(context: &::thrum::__derive::ReadContext<'_>) -> ::thrum::Result<Self> {
-                context.control_input::<Self>()
-            }
-            }
-        }
-    });
+    let control = shared.then(|| control_argument(name));
     let data = if shared {
         Some(expand_data(input, None)?)
     } else {

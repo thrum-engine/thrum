@@ -85,7 +85,8 @@ fn the_listen_barrier_admits_one_press_then_holds_without_repeating_it() {
             .session
             .controls()
             .sampler
-            .frames(&game.session.world().state().players.roster)[0],
+            .frame(&game.session.world().state().players.roster, 0)
+            .unwrap(),
     );
     let settings = Settings {
         held_expiry: 2,

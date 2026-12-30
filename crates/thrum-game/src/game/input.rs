@@ -38,25 +38,29 @@ impl Sampler {
         }
     }
 
-    pub(super) fn frames(&self, roster: &Roster) -> [OfferedFrame; SEAT_COUNT] {
-        std::array::from_fn(|seat| self.frame(roster, seat))
+    pub(super) fn frames(&self, roster: &Roster) -> crate::Result<[OfferedFrame; SEAT_COUNT]> {
+        let mut frames = [OfferedFrame::Neutral; SEAT_COUNT];
+        for (seat, slot) in frames.iter_mut().enumerate() {
+            *slot = self.frame(roster, seat)?;
+        }
+        Ok(frames)
     }
 
     /// A peer authors just its own seat. A replacement in the same seat
     /// starts with fresh input, even during a simulated loss.
-    pub(super) fn frame(&self, roster: &Roster, seat: usize) -> OfferedFrame {
+    pub(super) fn frame(&self, roster: &Roster, seat: usize) -> crate::Result<OfferedFrame> {
         let Some(occupant) = roster.occupant(seat) else {
-            return OfferedFrame::Neutral;
+            return Ok(OfferedFrame::Neutral);
         };
         let player = occupant.player;
         let loss = self.losses[seat];
-        if loss.player != Some(player) || loss.remaining == 0 {
-            OfferedFrame::Sample(self.maps.capture(player))
+        Ok(if loss.player != Some(player) || loss.remaining == 0 {
+            OfferedFrame::Sample(self.maps.capture(player)?)
         } else if loss.repeated {
             OfferedFrame::Neutral
         } else {
             OfferedFrame::Repeat
-        }
+        })
     }
 
     /// Sample one player's devices.

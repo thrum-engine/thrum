@@ -898,7 +898,7 @@ impl Playback {
     fn translate(&mut self, world: &crate::run::WorldRun, tick: u64, input: &mut Input) -> Result {
         if let Some((carry, before)) = &mut self.carry {
             let maps = &world.state().players.input;
-            let gone = before.carry(carry, &mut input.frames, maps);
+            let gone = before.carry(carry, &mut input.frames, maps)?;
             if let Some(gone) = gone.first() {
                 return Err(Error::invalid(
                     "recording",

@@ -12,7 +12,7 @@ use thrum_core::profile::{Digest, StateReader};
 
 use super::actions::Actions;
 pub(crate) use super::packet::{ACTION_BYTES, OfferedFrame, RecordedFrame};
-use super::packet::{AXIS_BITS, Admission, Cursor, Frame};
+use super::packet::{AXIS_BITS, Admission, Cursor, Frame, OriginalField, Width};
 use crate::{
     Data, Error, Player, Players, Result,
     names::registered,
@@ -31,6 +31,7 @@ pub(crate) struct Map {
     bytes: usize,
     slots: &'static [(&'static str, u128, usize, usize)],
     former_values: &'static [u128],
+    original: &'static [OriginalField],
     #[cfg(feature = "multiplayer")]
     schema: u128,
     allocate: fn() -> Box<dyn MapValues>,
@@ -60,6 +61,7 @@ impl Map {
             bytes: A::ACTION_BYTES,
             slots: A::SLOTS,
             former_values: A::FORMER_VALUES,
+            original: A::ORIGINAL_FIELDS,
             allocate: || Box::new(Values::<A>::default()),
             capture: (A::CONTEXT, A::MOUSE_LOOK),
             touch: (A::CONTEXT, A::TOUCH_CONTROLS),
@@ -71,7 +73,8 @@ impl Map {
 /// The same type-erased maps hold sampled and admitted input. Values stay in typed arrays.
 #[derive(Default)]
 pub(crate) struct Maps {
-    maps: Vec<(Map, Box<dyn MapValues>)>,
+    width: Width,
+    entries: Vec<(Map, Box<dyn MapValues>)>,
     players: [Option<Player>; SEAT_COUNT],
 }
 
@@ -83,14 +86,15 @@ impl Clone for Maps {
     }
 
     fn clone_from(&mut self, source: &Self) {
-        if self.maps.len() != source.maps.len() {
-            self.maps = source
-                .maps
+        if self.entries.len() != source.entries.len() || self.width != source.width {
+            self.width = source.width;
+            self.entries = source
+                .entries
                 .iter()
                 .map(|(map, _)| (*map, (map.allocate)()))
                 .collect();
         }
-        for ((_, target), (_, origin)) in self.maps.iter_mut().zip(&source.maps) {
+        for ((_, target), (_, origin)) in self.entries.iter_mut().zip(&source.entries) {
             target.copy_from(origin.as_ref());
         }
         self.players = source.players;
@@ -99,12 +103,13 @@ impl Clone for Maps {
 
 impl PartialEq for Maps {
     fn eq(&self, other: &Self) -> bool {
-        self.players == other.players
-            && self.maps.len() == other.maps.len()
+        self.width == other.width
+            && self.players == other.players
+            && self.entries.len() == other.entries.len()
             && self
-                .maps
+                .entries
                 .iter()
-                .zip(&other.maps)
+                .zip(&other.entries)
                 .all(|((_, this), (_, other))| this.equals(other.as_ref()))
     }
 }
@@ -113,7 +118,7 @@ impl Maps {
     /// Whether the game itself puts an action on this source, such as `Key::F2`.
     #[cfg(all(feature = "dev", thrum_play))]
     pub(crate) fn binds(&self, source: &str) -> bool {
-        self.maps.iter().any(|(_, values)| {
+        self.entries.iter().any(|(_, values)| {
             let actions = values.actions();
             let mut actions = actions.as_array().into_iter().flatten();
             actions.any(|action| {
@@ -134,7 +139,7 @@ impl Maps {
         matches: impl Fn(&str) -> bool,
     ) -> Vec<serde_json::Value> {
         let mut rows = Vec::new();
-        for (map, values) in &self.maps {
+        for (map, values) in &self.entries {
             values.bindings(screen, &mut |field, source| {
                 if matches(source) {
                     let (active,enabled)=screen.sample_context(map.capture.0);
@@ -151,7 +156,7 @@ impl Maps {
     #[cfg(feature = "dev")]
     pub(crate) fn trace_fields(&self) -> serde_json::Value {
         let mut rows = serde_json::Map::new();
-        for (map, values) in &self.maps {
+        for (map, values) in &self.entries {
             for (seat, player) in self.players.iter().enumerate() {
                 if player.is_some() {
                     rows.insert(
@@ -178,11 +183,11 @@ impl Maps {
     #[cfg(feature = "multiplayer")]
     pub(crate) fn controller_matches(&self, other: &Self, seat: usize) -> bool {
         self.players[seat] == other.players[seat]
-            && self.maps.len() == other.maps.len()
+            && self.entries.len() == other.entries.len()
             && self
-                .maps
+                .entries
                 .iter()
-                .zip(&other.maps)
+                .zip(&other.entries)
                 .all(|((_, this), (_, that))| this.seat_matches(that.as_ref(), seat))
     }
 
@@ -190,28 +195,28 @@ impl Maps {
     pub(crate) fn wire_layout(
         &self,
     ) -> impl ExactSizeIterator<Item = (&'static str, u128, usize, usize)> + '_ {
-        self.maps
+        self.entries
             .iter()
             .map(|(map, _)| (map.name, map.schema, map.bits, map.bytes))
     }
 
     /// The action maps that rules read.
     pub(crate) fn read_by_rules(&self) -> impl Iterator<Item = &Map> {
-        self.maps.iter().map(|(map, _)| map)
+        self.entries.iter().map(|(map, _)| map)
     }
 
     pub(crate) fn capture_bindings(&self) -> impl Iterator<Item = (Option<InputContext>, bool)> {
-        self.maps.iter().map(|(map, _)| map.capture)
+        self.entries.iter().map(|(map, _)| map.capture)
     }
 
     pub(crate) fn touch_bindings(
         &self,
     ) -> impl Iterator<Item = (Option<InputContext>, &'static [TouchBinding])> {
-        self.maps.iter().map(|(map, _)| map.touch)
+        self.entries.iter().map(|(map, _)| map.touch)
     }
 
     pub(crate) fn actions(&self) -> impl Iterator<Item = ActionMap> {
-        self.maps.iter().map(|(map, _)| map.actions)
+        self.entries.iter().map(|(map, _)| map.actions)
     }
 
     /// The heading or aim this player holds in a map.
@@ -219,7 +224,7 @@ impl Maps {
         if self.players[player.seat()] != Some(player) {
             return None;
         }
-        let (_, values) = self.maps.iter().find(|(known, _)| known.name == map)?;
+        let (_, values) = self.entries.iter().find(|(known, _)| known.name == map)?;
         values.look(player.seat(), field)
     }
 
@@ -236,7 +241,7 @@ impl Maps {
             self.reset_seat(seat, Some(player));
         }
         let held = controls.players[seat] == Some(player);
-        for ((_, map), (_, controls)) in self.maps.iter_mut().zip(&controls.maps) {
+        for ((_, map), (_, controls)) in self.entries.iter_mut().zip(&controls.entries) {
             map.poll_devices(seat, input, held.then_some(controls.as_ref()));
         }
     }
@@ -253,10 +258,28 @@ impl Maps {
             .iter()
             .map(|map| map.bits)
             .fold(1_usize, usize::saturating_add);
-        let action = unique
-            .iter()
-            .map(|map| map.bytes)
-            .fold(0_usize, usize::saturating_add);
+        let total = |maps: &[Map]| {
+            maps.iter()
+                .map(|map| map.bytes)
+                .fold(0_usize, usize::saturating_add)
+        };
+        let mut action = total(&unique);
+        let mut width = Width::Full;
+        if action > ACTION_BYTES {
+            // Before refusing a game that fit the original frame, use its
+            // old field boundaries. The actual sample must still fit each one.
+            width = Width::Original;
+            for map in &mut unique {
+                if !map.original.is_empty() {
+                    map.bytes = map
+                        .original
+                        .iter()
+                        .map(|field| field.bytes)
+                        .fold(0_usize, usize::saturating_add);
+                }
+            }
+            action = total(&unique);
+        }
         if bits > AXIS_BITS || action > ACTION_BYTES {
             let names = unique
                 .iter()
@@ -273,7 +296,8 @@ impl Maps {
             ));
         }
         Ok(Self {
-            maps: unique
+            width,
+            entries: unique
                 .into_iter()
                 .map(|map| (map, (map.allocate)()))
                 .collect(),
@@ -282,7 +306,7 @@ impl Maps {
     }
 
     pub(crate) fn synchronize(&mut self, roster: &Roster) {
-        if self.maps.is_empty() {
+        if self.entries.is_empty() {
             return;
         }
         let mut players = [None; SEAT_COUNT];
@@ -297,7 +321,7 @@ impl Maps {
     }
 
     pub(crate) fn reset_seat(&mut self, seat: usize, player: Option<Player>) {
-        for (_, values) in &mut self.maps {
+        for (_, values) in &mut self.entries {
             values.clear(seat);
         }
         self.players[seat] = player;
@@ -305,7 +329,7 @@ impl Maps {
 
     pub(crate) fn read<A: Actions>(&self, seat: usize) -> Option<&A> {
         let values = self
-            .maps
+            .entries
             .iter()
             .find_map(|(_, values)| values.any().downcast_ref::<Values<A>>())?;
         Some(&values.admitted[seat])
@@ -317,7 +341,7 @@ impl Maps {
             self.reset_seat(seat, Some(player));
         }
         let values = self
-            .maps
+            .entries
             .iter_mut()
             .find_map(|(_, values)| values.any_mut().downcast_mut::<Values<A>>())?;
         values.uses(seat);
@@ -340,9 +364,9 @@ impl Maps {
         if self.players[seat] != Some(player) {
             self.reset_seat(seat, Some(player));
         }
-        let names: Vec<_> = self.maps.iter().map(|(map, _)| map.name).collect();
+        let names: Vec<_> = self.entries.iter().map(|(map, _)| map.name).collect();
         let mut maps = self
-            .maps
+            .entries
             .iter_mut()
             .filter(|(map, _)| crate::ids::value::names_match(map.name, &action.map));
         let (map, values) = maps
@@ -358,32 +382,33 @@ impl Maps {
     /// Every action map with its bound fields, for the catalogue of a running game.
     #[cfg(feature = "dev")]
     pub(crate) fn dev_actions(&self) -> serde_json::Value {
-        self.maps
+        self.entries
             .iter()
             .map(|(map, values)| serde_json::json!({"map": crate::names::presented(map.name), "fields": values.actions()}))
             .collect()
     }
-    pub(crate) fn capture(&self, player: Player) -> Frame {
+    pub(crate) fn capture(&self, player: Player) -> Result<Frame> {
         let seat = player.seat();
         let mut frame = Frame::default();
-        let mut cursor = Cursor::at(&mut frame, 0, 0);
+        let mut cursor = Cursor::at(&mut frame, 0, self.width);
         cursor.put_bits(1, 1);
         let has_sample = self.players[seat] == Some(player);
-        for (_, map) in &self.maps {
+        for (_, map) in &self.entries {
             map.pack(seat, has_sample, &mut cursor);
         }
-        frame
+        cursor.finish()?;
+        Ok(frame)
     }
 
     pub(crate) fn finish_sample(&mut self) {
-        for (_, values) in &mut self.maps {
+        for (_, values) in &mut self.entries {
             values.finish_sample();
         }
     }
 
     pub(crate) fn resume_samples(&mut self, authority: &Self) {
         self.players = authority.players;
-        for ((_, samples), (_, committed)) in self.maps.iter_mut().zip(&authority.maps) {
+        for ((_, samples), (_, committed)) in self.entries.iter_mut().zip(&authority.entries) {
             samples.resume_samples(committed.as_ref());
         }
     }
@@ -400,15 +425,15 @@ impl Maps {
                 OfferedFrame::Neutral => (Admission::Neutral, Frame::default()),
             }
         };
-        let mut cursor = Cursor::at(&mut frame, 1, 0);
-        for (_, map) in &mut self.maps {
+        let mut cursor = Cursor::at(&mut frame, 1, self.width);
+        for (_, map) in &mut self.entries {
             map.admit(player.seat(), &mut cursor, admission, is_bot);
         }
     }
 
     pub(crate) fn bot<A: Actions>(&mut self, player: Player, input: &A) {
         if let Some(values) = self
-            .maps
+            .entries
             .iter_mut()
             .find_map(|(_, values)| values.any_mut().downcast_mut::<Values<A>>())
         {
@@ -426,7 +451,7 @@ impl Maps {
         for player in &self.players[..seats(wide)] {
             player.write(&mut writer);
         }
-        for (_, values) in &self.maps {
+        for (_, values) in &self.entries {
             values.encode(digest, wide);
         }
     }
@@ -450,14 +475,14 @@ impl Maps {
                 return Err(StateDecodeError::Invalid);
             }
         }
-        let count = layout.maps.len();
+        let count = layout.entries.len();
         reader.0.charge_allocation(
             count
                 .checked_mul(size_of::<(Map, Box<dyn MapValues>)>())
                 .ok_or(StateDecodeError::Limit)?,
         )?;
         let mut maps = Vec::with_capacity(count);
-        for (map, template) in &layout.maps {
+        for (map, template) in &layout.entries {
             reader.0.charge_allocation(size_of_val(template.as_ref()))?;
             let mut values = (map.allocate)();
             values
@@ -465,11 +490,15 @@ impl Maps {
                 .map_err(|_| StateDecodeError::Invalid)?;
             maps.push((*map, values));
         }
-        Ok(Self { maps, players })
+        Ok(Self {
+            entries: maps,
+            players,
+            width: layout.width,
+        })
     }
 
     pub(crate) fn encode(&self, digest: &mut Digest<'_>, wide: bool) {
-        for (map, values) in &self.maps {
+        for (map, values) in &self.entries {
             digest.bytes(crate::names::presented(map.name).as_bytes());
             values.encode(digest, wide);
         }
@@ -758,7 +787,8 @@ impl<A: Actions> MapValues for Values<A> {
 impl fmt::Debug for Maps {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt.debug_struct("Maps")
-            .field("count", &self.maps.len())
+            .field("width", &self.width)
+            .field("count", &self.entries.len())
             .field("players", &self.players)
             .finish()
     }

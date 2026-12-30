@@ -1,5 +1,5 @@
 //! Contracts for generated action maps, shared or local to a screen.
-use super::packet::{Admission, Cursor};
+use super::packet::{Admission, Cursor, OriginalField};
 use crate::Data;
 #[cfg(feature = "dev")]
 use crate::Result;
@@ -43,6 +43,12 @@ pub trait Actions: Data + super::device::ScreenActions + Default {
     /// fn former<A: ::thrum::Actions>() -> usize { A::FORMER_VALUES.len() }
     /// ```
     const FORMER_VALUES: &'static [u128] = &[];
+    /// Room for each field before materials acquired shader parameters.
+    /// ```
+    /// fn rooms<A: ::thrum::Actions>() -> usize { A::ORIGINAL_FIELDS.len() }
+    /// ```
+    #[doc(hidden)]
+    const ORIGINAL_FIELDS: &'static [OriginalField] = &[];
     /// Each bound field and what it is: `button`, `axis`, `stick` or `heading`.
     #[cfg(feature = "dev")]
     #[doc(hidden)]

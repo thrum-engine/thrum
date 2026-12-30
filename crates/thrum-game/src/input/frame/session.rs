@@ -636,7 +636,7 @@ mod baseline_tests {
         let sample = device.sample::<Buttons>(player).unwrap();
         sample.jump.held = true;
         sample.jump.presses = 1;
-        let pressed = OfferedFrame::Sample(device.capture(player));
+        let pressed = OfferedFrame::Sample(device.capture(player).unwrap());
         host.admit(player, &pressed, false);
         assert!(host.read::<Buttons>(0).unwrap().jump.pressed);
 

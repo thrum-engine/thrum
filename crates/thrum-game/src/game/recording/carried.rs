@@ -127,7 +127,7 @@ impl Carried {
         at: usize,
         tick: u64,
         maps: &Maps,
-    ) -> (Input, Option<DevEdit>) {
+    ) -> crate::Result<(Input, Option<DevEdit>)> {
         let mut input = self.entries[at].input.clone();
         if self.before.0 != at {
             // The world was rewound, so the samples before this tick are read again.
@@ -138,7 +138,7 @@ impl Carried {
             self.before = (at, before);
         }
         let (next, before) = &mut self.before;
-        let gone = before.carry(&self.carry, &mut input.frames, maps);
+        let gone = before.carry(&self.carry, &mut input.frames, maps)?;
         *next += 1;
         let gone = gone.iter();
         self.leave(
@@ -147,7 +147,7 @@ impl Carried {
         );
 
         let edit = input.edit.clone();
-        (input, edit)
+        Ok((input, edit))
     }
     pub(in crate::game) fn observe(&mut self, at: usize, tick: u64, digest: u64) -> Option<bool> {
         if self.entries[at].digest != digest {

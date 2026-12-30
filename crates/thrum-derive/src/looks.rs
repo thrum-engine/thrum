@@ -178,7 +178,13 @@ impl<'a> Looks<'a> {
         }
     }
 
-    pub(super) fn field(&mut self, field: &'a Field, bindings: &[&syn::Expr], sources: &[String]) {
+    pub(super) fn field(
+        &mut self,
+        field: &'a Field,
+        bindings: &[&syn::Expr],
+        sources: &[String],
+        held: bool,
+    ) {
         let map = self.map;
         let name = field.ident.as_ref().expect("named field");
         let ty = &field.ty;
@@ -190,6 +196,14 @@ impl<'a> Looks<'a> {
             let ty = &field.ty;
             quote!(<#ty as ::thrum::__derive::BoundField>::AIMS)
         };
+        if held {
+            self.check(
+                ty.span(),
+                &quote!(<#ty as ::thrum::__derive::BoundField>::KIND
+                    == <::thrum::Button as ::thrum::__derive::BoundField>::KIND),
+                &format!("T0231: {map}::{name} needs a Button for #[hold]. Remove #[hold] or use a Button."),
+            );
+        }
         let this_aims = aims(field);
         if field.attrs.iter().any(|attr| attr.path().is_ident("aim")) {
             self.check(
@@ -268,7 +282,7 @@ impl<'a> Looks<'a> {
 }
 
 fn assertion(span: proc_macro2::Span, holds: &Tokens, problem: &str) -> Tokens {
-    quote_spanned!(span=> const _: () = ::core::assert!(#holds, #problem);)
+    quote_spanned!(span=> const _: () = ::core::assert!(#holds, "{}", #problem);)
 }
 
 impl ToTokens for Looks<'_> {

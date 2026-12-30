@@ -618,7 +618,9 @@ pub mod __derive {
     #[cfg(not(thrum_flat))]
     pub use crate::ids::scenery::ScenerySource;
     pub use crate::input::aim::AimLimits;
-    pub use crate::input::packet::{Admission as InputAdmission, Cursor as InputCursor};
+    pub use crate::input::packet::{
+        Admission as InputAdmission, Cursor as InputCursor, OriginalField,
+    };
     pub use crate::input::zoom::ZoomLimits;
     pub use crate::input::{ActionField, command::CommandRead, offer::OfferScratch};
     pub use crate::prefab::{MultipleInputs, SpawnInput};

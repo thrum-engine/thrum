@@ -46,6 +46,10 @@ struct FieldLayout {
     /// cannot grant itself permission to reinterpret an action.
     #[serde(skip)]
     former: Option<u128>,
+    #[serde(skip)]
+    other_width: Option<usize>,
+    #[serde(skip)]
+    reads: Option<fn(&[u8]) -> bool>,
     bits: usize,
     bytes: usize,
 }
@@ -54,7 +58,7 @@ impl FieldLayout {
     fn accepts(&self, recorded: &Self) -> bool {
         self.name == recorded.name
             && self.bits == recorded.bits
-            && self.bytes == recorded.bytes
+            && (self.bytes == recorded.bytes || self.other_width == Some(recorded.bytes))
             && (self.value == recorded.value || self.former == Some(recorded.value))
     }
 }
@@ -66,6 +70,7 @@ struct Room {
     bits: usize,
     action: usize,
     bytes: usize,
+    reads: Option<fn(&[u8]) -> bool>,
 }
 
 /// One recorded action, and where the running rules keep the same one.
@@ -92,6 +97,16 @@ impl Layout {
     }
 
     pub(crate) fn fits_current(&self, current: &Self) -> bool {
+        self.same_fields(current)
+            && self
+                .rooms()
+                .zip(current.rooms())
+                .all(|((_, old, _), (_, new, _))| old.bytes == new.bytes)
+    }
+
+    // World images hold typed values, without padding between fields. A
+    // wider slot needs a packet translation but no change to that image.
+    fn same_fields(&self, current: &Self) -> bool {
         self.0.len() == current.0.len()
             && self.0.iter().zip(&current.0).all(|(old, now)| {
                 old.name == now.name
@@ -104,12 +119,12 @@ impl Layout {
             })
     }
 
-    pub(super) fn add(
+    fn add(
         &mut self,
         name: &str,
         slots: &[(&str, u128, usize, usize)],
         former: &[u128],
-    ) {
+    ) -> &mut MapLayout {
         self.0.push(MapLayout {
             name: name.to_owned(),
             fields: slots
@@ -117,6 +132,8 @@ impl Layout {
                 .enumerate()
                 .map(|(index, &(name, value, bits, bytes))| FieldLayout {
                     former: former.get(index).copied(),
+                    other_width: None,
+                    reads: None,
                     name: name.to_owned(),
                     value,
                     bits,
@@ -124,6 +141,7 @@ impl Layout {
                 })
                 .collect(),
         });
+        self.0.last_mut().expect("the map just added")
     }
 
     /// Every action and its room. The first bit says that the frame is a sample.
@@ -138,6 +156,7 @@ impl Layout {
                     bits: field.bits,
                     action,
                     bytes: field.bytes,
+                    reads: field.reads,
                 };
                 axis += field.bits;
                 action += field.bytes;
@@ -224,7 +243,7 @@ impl Carry {
     ///
     /// A button counts its presses, so what a tick pressed is the difference from the sample
     /// `before` it, and that is added to what this world `last` admitted.
-    fn frame(&self, sample: &Frame, before: &Frame, last: &Frame) -> Frame {
+    fn frame(&self, sample: &Frame, before: &Frame, last: &Frame) -> crate::Result<Frame> {
         let mut frame = Frame {
             axes: sample.axes & 1,
             ..Frame::default()
@@ -237,9 +256,22 @@ impl Carry {
                 value = value & 1 | presses << 1;
             }
             frame.axes |= value << to.axis;
-            frame.action[to.action..to.action + to.bytes].copy_from_slice(bytes(sample, step.from));
+            // Copy each field from its own recorded position. Only a
+            // narrower destination needs to inspect the encoded value.
+            let source = bytes(sample, step.from);
+            let take = source.len().min(to.bytes);
+            let (value, padding) = source.split_at(take);
+            if !padding.is_empty()
+                && (padding.iter().any(|&b| b != 0) || !to.reads.is_some_and(|fits| fits(value)))
+            {
+                return Err(crate::Error::invalid(
+                    "recorded input",
+                    format!("{} exceeds its room in the current input frame", step.name),
+                ));
+            }
+            frame.action[to.action..][..take].copy_from_slice(value);
         }
-        frame
+        Ok(frame)
     }
 
     /// The actions worked in `sample` that these rules do not have.
@@ -291,7 +323,7 @@ impl Before {
         carry: &Carry,
         frames: &mut [RecordedFrame],
         maps: &Maps,
-    ) -> Vec<String> {
+    ) -> crate::Result<Vec<String>> {
         let mut gone = Vec::new();
         for (seat, frame) in frames.iter_mut().enumerate().take(SEAT_COUNT) {
             let Some(sample) = frame.sample() else {
@@ -303,10 +335,11 @@ impl Before {
                     gone.push(name.to_owned());
                 }
             }
-            *frame = OfferedFrame::Sample(carry.frame(&sample, before, &maps.last(seat))).record();
+            *frame =
+                OfferedFrame::Sample(carry.frame(&sample, before, &maps.last(seat)?)?).record();
             *before = sample;
         }
-        gone
+        Ok(gone)
     }
 }
 
@@ -321,21 +354,21 @@ pub(crate) struct Part {
 }
 
 impl Part {
-    pub(crate) fn of(maps: &Maps, roster: &Roster) -> Self {
+    pub(crate) fn of(maps: &Maps, roster: &Roster) -> crate::Result<Self> {
         let wide = roster.is_wide();
         let mut image = StateBytes::new(usize::MAX);
         image.record(|sink| maps.write_image(sink, wide));
-        Self {
+        Ok(Self {
             layout: maps.frame_layout(),
             bytes: image.len(),
             last: (0..super::seats(wide))
-                .map(|seat| OfferedFrame::Sample(maps.last(seat)).record())
-                .collect(),
-        }
+                .map(|seat| Ok(OfferedFrame::Sample(maps.last(seat)?).record()))
+                .collect::<crate::Result<_>>()?,
+        })
     }
 
     pub(crate) fn fits(&self, maps: &Maps) -> bool {
-        self.layout.fits_current(&maps.frame_layout())
+        self.layout.same_fields(&maps.frame_layout())
     }
 
     /// Read past this part, and keep the actions that `maps` declare too as they were held.
@@ -352,7 +385,15 @@ impl Part {
             for player in Players(roster).iter() {
                 if let Some(last) = self.last.get(player.seat()).and_then(RecordedFrame::sample) {
                     // Nothing was pressed since the sample itself.
-                    let frame = carry.frame(&last, &last, &maps.last(player.seat()));
+                    let frame = carry
+                        .frame(
+                            &last,
+                            &last,
+                            &maps
+                                .last(player.seat())
+                                .map_err(|_| StateDecodeError::Invalid)?,
+                        )
+                        .map_err(|_| StateDecodeError::Invalid)?;
                     maps.admit(player, &OfferedFrame::Sample(frame), false);
                 }
             }
@@ -374,25 +415,39 @@ impl Maps {
     /// Where each action sits in a frame of these maps.
     pub(crate) fn frame_layout(&self) -> Layout {
         let mut layout = Layout::default();
-        for (map, _) in &self.maps {
-            layout.add(
+        for (map, _) in &self.entries {
+            let added = layout.add(
                 &crate::names::presented(map.name),
                 map.slots,
                 map.former_values,
             );
+            for (field, original) in added.fields.iter_mut().zip(map.original) {
+                if original.bytes < field.bytes {
+                    // Adding another map can move an existing sent field back
+                    // to its smaller room. Both widths come from this game.
+                    if self.width == super::Width::Original {
+                        field.other_width = Some(field.bytes);
+                        field.bytes = original.bytes;
+                        field.reads = original.fits;
+                    } else {
+                        field.other_width = Some(original.bytes);
+                    }
+                }
+            }
         }
         layout
     }
 
     /// The last sample this seat admitted, as a frame.
-    fn last(&self, seat: usize) -> Frame {
+    fn last(&self, seat: usize) -> crate::Result<Frame> {
         let mut frame = Frame::default();
-        let mut cursor = Cursor::at(&mut frame, 0, 0);
+        let mut cursor = Cursor::at(&mut frame, 0, self.width);
         cursor.put_bits(1, 1);
-        for (_, map) in &self.maps {
+        for (_, map) in &self.entries {
             map.pack_last(seat, &mut cursor);
         }
-        frame
+        cursor.finish()?;
+        Ok(frame)
     }
 
     /// Put a recorded frame where this player's devices would have sampled.
@@ -408,8 +463,8 @@ impl Maps {
             OfferedFrame::Repeat => return,
             OfferedFrame::Neutral => Frame::default(),
         };
-        let mut cursor = Cursor::at(&mut frame, 1, 0);
-        for (_, map) in &mut self.maps {
+        let mut cursor = Cursor::at(&mut frame, 1, self.width);
+        for (_, map) in &mut self.entries {
             map.unpack(seat, &mut cursor);
         }
     }
@@ -428,6 +483,217 @@ mod tests {
         let mut layout = Layout::default();
         layout.add("game::rules::Steer", &slots, &[]);
         layout
+    }
+
+    #[test]
+    fn a_wider_material_leaves_the_following_sent_field_in_its_own_room() -> crate::Result {
+        use crate::{Actions, Color, Material, Player, ShaderAsset, input::frame::Map};
+
+        #[derive(Actions)]
+        struct Paint {
+            #[sent]
+            colour: Option<Material>,
+            #[sent]
+            after: u32,
+        }
+
+        let mut maps = Maps::layout(std::iter::once(Map::of::<Paint>()))?;
+        let player = Player::FIRST;
+        let sample = maps.sample::<Paint>(player).unwrap();
+        sample.colour = Some(Material::wood(Color::RED));
+        sample.after = 37;
+        let now = maps.frame_layout();
+        let mut old = now.clone();
+        let fields = &mut old.0[0].fields;
+        assert_eq!(fields[0].bytes, 111);
+        fields[0].bytes = 75;
+        for field in fields {
+            field.value = field.former.unwrap();
+        }
+        let old: Layout = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(!old.fits_current(&now));
+        assert!(old.same_fields(&now));
+        let current = maps.capture(player)?;
+        let mut recorded = current;
+        recorded.action[75..].fill(0);
+        recorded.action[75..79].copy_from_slice(&37_u32.to_le_bytes());
+        let next = Carry::between(&old, &now).unwrap().frame(
+            &recorded,
+            &Frame::default(),
+            &Frame::default(),
+        )?;
+        assert!(next == current);
+        let mut wrong = old;
+        wrong.0[0].fields[0].bytes = 74;
+        assert!(!wrong.same_fields(&now));
+        let shaded = Material::wood(Color::RED).shaded(ShaderAsset::new("grain"));
+        maps.sample::<Paint>(player).unwrap().colour = Some(shaded);
+        let full = maps.capture(player)?;
+        maps.admit(player, &OfferedFrame::Sample(full), false);
+        assert_eq!(
+            maps.read::<Paint>(player.seat()).unwrap().colour,
+            Some(shaded)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn adding_another_map_only_removes_padding_from_a_sent_field() -> crate::Result {
+        use crate::{Actions, Color, Material, Player, ShaderAsset, input::frame::Map};
+
+        #[derive(Actions)]
+        struct Paint {
+            #[sent]
+            colour: Option<Material>,
+            #[sent]
+            after: u32,
+        }
+
+        #[derive(Actions)]
+        struct Spare {
+            #[sent]
+            also: Option<[Material; 2]>,
+        }
+
+        let mut wide = Maps::layout(std::iter::once(Map::of::<Paint>()))?;
+        let mut small = Maps::layout([Map::of::<Paint>(), Map::of::<Spare>()].into_iter())?;
+        let player = Player::FIRST;
+        let plain = Material::wood(Color::RED);
+        let sample = wide.sample::<Paint>(player).unwrap();
+        sample.colour = Some(plain);
+        sample.after = 37;
+        let recorded: Layout =
+            serde_json::from_slice(&serde_json::to_vec(&wide.frame_layout()).unwrap()).unwrap();
+        let now = small.frame_layout();
+        assert_eq!(
+            (recorded.0[0].fields[0].bytes, now.0[0].fields[0].bytes),
+            (111, 75)
+        );
+        let carry = Carry::between(&recorded, &now).unwrap();
+        let zero = Frame::default();
+        let translated = carry.frame(&wide.capture(player)?, &zero, &zero)?;
+        small.admit(player, &OfferedFrame::Sample(translated), false);
+        let read = small.read::<Paint>(player.seat()).unwrap();
+        assert_eq!((read.colour, read.after), (Some(plain), 37));
+
+        wide.sample::<Paint>(player).unwrap().colour =
+            Some(plain.shaded(ShaderAsset::new("grain")));
+        let mut full = wide.capture(player)?;
+        assert!(carry.frame(&full, &zero, &zero).is_err());
+        // A zero suffix alone cannot prove that the typed value ends in its room.
+        full.action[75..111].fill(0);
+        assert!(carry.frame(&full, &zero, &zero).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_formerly_full_map_checks_the_actual_material_before_sending() -> crate::Result {
+        use crate::{Actions, Color, Material, Player, ShaderAsset, input::frame::Map};
+
+        #[derive(Actions)]
+        struct Palette {
+            #[sent]
+            colours: Option<[Material; 3]>,
+            #[sent]
+            after: u32,
+        }
+
+        let mut maps = Maps::layout(std::iter::once(Map::of::<Palette>()))?;
+        let player = Player::FIRST;
+        assert_eq!(maps.frame_layout().0[0].fields[0].bytes, 223);
+        let full = Material::wood(Color::RED).shaded(ShaderAsset::new("grain"));
+        let sample = maps.sample::<Palette>(player).unwrap();
+        sample.colours = Some([full; 3]);
+        sample.after = 37;
+        assert!(maps.capture(player).is_err());
+        let plain = Some([Material::wood(Color::RED); 3]);
+        maps.sample::<Palette>(player).unwrap().colours = plain;
+        let frame = maps.capture(player)?;
+        maps.admit(player, &OfferedFrame::Sample(frame), false);
+        let read = maps.read::<Palette>(player.seat()).unwrap();
+        assert_eq!((read.colours, read.after), (plain, 37));
+        Ok(())
+    }
+
+    #[test]
+    fn interleaved_writers_keep_the_schema_and_the_packet_in_their_own_orders() -> crate::Result {
+        use crate::{__derive::schema_id, Actions, Angle, Heading, input::packet::Width};
+
+        #[derive(Actions)]
+        struct Pilot {
+            #[sent]
+            mark: u16,
+            #[bind(Key::Space)]
+            boost: Button,
+            #[sent]
+            colour: u32,
+            #[bind(Keys::A_D)]
+            yaw: Axis,
+            #[bind(Mouse::look_x())]
+            facing: Heading,
+        }
+
+        // A replay's identity follows what the author wrote.
+        assert_eq!(
+            Pilot::WIRE_SCHEMA,
+            schema_id("action wire", &[Pilot::SCHEMA_ID, 1, 0, 1, 0, 0])
+        );
+        // Both readers see device fields first, then the sent values in declaration order.
+        assert_eq!(
+            Pilot::SLOTS,
+            &[
+                ("boost", Button::SCHEMA_ID, 3, 0),
+                ("yaw", Axis::SCHEMA_ID, 16, 0),
+                ("facing", Heading::SCHEMA_ID, 0, 4),
+                ("mark", u16::SCHEMA_ID, 0, 2),
+                ("colour", u32::SCHEMA_ID, 0, 4),
+            ]
+        );
+        assert_eq!(
+            Pilot::FORMER_VALUES,
+            &[
+                Button::FORMER_SCHEMA_ID,
+                Axis::FORMER_SCHEMA_ID,
+                Heading::FORMER_SCHEMA_ID,
+                u16::FORMER_SCHEMA_ID,
+                u32::FORMER_SCHEMA_ID,
+            ]
+        );
+        let original: Vec<_> = Pilot::ORIGINAL_FIELDS
+            .iter()
+            .map(|field| (field.bytes, field.fits.is_some()))
+            .collect();
+        assert_eq!(
+            original,
+            [(0, false), (0, false), (4, false), (2, true), (4, true)]
+        );
+        let sample = Pilot {
+            mark: 0x0201,
+            boost: Button::held(true),
+            colour: 0x0605_0403,
+            yaw: Axis::of(1),
+            facing: Heading::of(Angle::degrees(90)),
+        };
+        for width in [Width::Full, Width::Original] {
+            let mut frame = Frame::default();
+            let mut write = Cursor::at(&mut frame, 0, width);
+            sample.pack(&mut write);
+            write.finish()?;
+            assert_eq!(frame.axes & 1, 1);
+            // A quarter turn uses the same byte stream as the two sent values.
+            assert_eq!(&frame.action[..4], &[0, 0, 128, 62]);
+            assert_eq!(&frame.action[4..10], &[1, 2, 3, 4, 5, 6]);
+            let mut decoded = Pilot::default();
+            let mut read = Cursor::at(&mut frame, 0, width);
+            decoded.unpack(&mut read);
+            read.finish()?;
+            assert!(decoded.boost.held);
+            assert_eq!(decoded.yaw, sample.yaw);
+            assert_eq!(decoded.facing, sample.facing);
+            assert_eq!(decoded.mark, sample.mark);
+            assert_eq!(decoded.colour, sample.colour);
+        }
+        Ok(())
     }
 
     #[test]
@@ -487,7 +753,7 @@ mod tests {
             axes: 1 | (4 << 1),
             ..Frame::default()
         };
-        let sent = carry.frame(&sent, &Frame::default(), &last);
+        let sent = carry.frame(&sent, &Frame::default(), &last).unwrap();
         assert_eq!(sent.axes, 1 | (7 << 1));
         assert_eq!(&sent.action[..4], &[1, 2, 3, 4]);
         current.0[0].fields[1].bytes += 1;
@@ -522,7 +788,7 @@ mod tests {
             axes: 1 | 0b110 << 20,
             ..Frame::default()
         };
-        let frame = carry.frame(&sample, &before, &last);
+        let frame = carry.frame(&sample, &before, &last).unwrap();
         assert_eq!(frame.axes, 1 | 0x1234 << 1 | 0b001 << 20);
         let gone = |sample, before| {
             carry
@@ -562,13 +828,16 @@ mod tests {
             ..Frame::default()
         };
         let lost = Carry::between(&both, &right).unwrap();
-        assert_eq!(lost.frame(&press, &zero, &zero).axes, 1);
+        assert_eq!(lost.frame(&press, &zero, &zero).unwrap().axes, 1);
         assert_eq!(lost.gone(&press, &zero).collect::<Vec<_>>(), ["Steer.jump"]);
-        assert_eq!(lost.frame(&other, &zero, &zero).axes, press.axes);
+        assert_eq!(lost.frame(&other, &zero, &zero).unwrap().axes, press.axes);
         let ambiguous = Carry::between(&moved, &both).unwrap();
-        assert_eq!(ambiguous.frame(&press, &zero, &zero).axes, 1);
+        assert_eq!(ambiguous.frame(&press, &zero, &zero).unwrap().axes, 1);
         let renamed = Carry::between(&right, &moved).unwrap();
-        assert_eq!(renamed.frame(&press, &zero, &zero).axes, press.axes);
+        assert_eq!(
+            renamed.frame(&press, &zero, &zero).unwrap().axes,
+            press.axes
+        );
     }
 
     #[test]

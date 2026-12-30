@@ -478,7 +478,7 @@ impl Screen {
                 self.routes.extend(routes?);
             }
             self.picture(game)?;
-            Self::inject(game, input, prior_replies);
+            Self::inject(game, input, prior_replies)?;
             "probe"
         } else if recorded.is_empty() {
             "admitted_recording"
@@ -579,7 +579,7 @@ impl Screen {
         }
     }
 
-    fn inject(game: &mut TestGame, input: &mut TickInputs, prior_replies: usize) {
+    fn inject(game: &mut TestGame, input: &mut TickInputs, prior_replies: usize) -> Result {
         if game.screens.active().primary().input.physical
             && (input.time_step
                 || !game.session.world().state().paused_after(
@@ -599,7 +599,7 @@ impl Screen {
                 .session
                 .controls()
                 .sampler
-                .frame(&game.input_roster(), first.seat());
+                .frame(&game.input_roster(), first.seat())?;
         }
         let mut roster = game.session.world().state().players.roster.clone();
         for change in &input.roster {
@@ -644,6 +644,7 @@ impl Screen {
         {
             input.scene = Some(scene.target);
         }
+        Ok(())
     }
 }
 

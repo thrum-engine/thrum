@@ -145,7 +145,7 @@ impl TestGame {
         let root = Some(crate::input::frame::carry::Part::of(
             &self.session.world().state().players.input,
             &self.session.world().state().players.roster,
-        ));
+        )?);
         let tick = self.session.world().tick();
         self.session.record_mut().carried = Some(Carried::new(Turn {
             entries,
@@ -259,7 +259,8 @@ impl TestGame {
 
     fn admit_recorded(&mut self, carried: &mut Carried, at: usize) -> Result {
         let tick = self.session.world().tick() + 1;
-        let (sample, edit) = carried.sample(at, tick, &self.session.world().state().players.input);
+        let (sample, edit) =
+            carried.sample(at, tick, &self.session.world().state().players.input)?;
         let mut left = Vec::new();
         let mut input = sample.decode_on(self, Terms(Some(&mut left)))?;
         carried.leave(tick, left);

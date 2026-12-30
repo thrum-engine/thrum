@@ -330,13 +330,6 @@ fn screen_orders(game: &mut TestGame, max_orders: usize) -> Result<Vec<Sample>> 
 
 /// Keep the same duration and edge rules for the local host and guests.
 /// Advance them only after the network has accepted the sampled frame.
-#[cfg_attr(
-    not(feature = "dev"),
-    expect(
-        clippy::unnecessary_wraps,
-        reason = "only a linked input can refuse a local sample"
-    )
-)]
 fn local_controls(
     world: &mut MatchWorld,
     seat: Option<usize>,
@@ -359,18 +352,17 @@ fn local_controls(
             .sampler
             .poll_devices(player, &game.screens.active().primary().input);
     }
-    let frame = seat.map_or_else(
-        || Controls::axes([0.0; 3]),
-        |seat| {
-            controls(
-                &game
-                    .session
-                    .controls()
-                    .sampler
-                    .frame(&game.session.world().state().players.roster, seat),
-            )
-        },
-    );
+    let frame = if let Some(seat) = seat {
+        controls(
+            &game
+                .session
+                .controls()
+                .sampler
+                .frame(&game.session.world().state().players.roster, seat)?,
+        )
+    } else {
+        Controls::axes([0.0; 3])
+    };
     Ok((frame, move |world: &mut MatchWorld| {
         let game = &mut world.game;
         if devices {

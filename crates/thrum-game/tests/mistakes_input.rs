@@ -10,6 +10,93 @@ fn text(error: &Error, expected: &[&str]) {
 }
 
 #[test]
+fn the_compiler_refuses_a_second_writer_for_an_action() {
+    for (derive, source, remedy) in [
+        ("Actions", "#[bind(Key::D)] #[bind(Key::F)]", "one #[bind"),
+        ("Actions", "#[sent] #[bind(Key::D)]", "either #[bind"),
+        ("Actions", "#[bind(Key::D)] #[sent]", "either #[bind"),
+        ("Actions", "#[bind()]", "at least one"),
+        ("Actions", "#[sent] #[sent]", "one #[sent]"),
+        ("Actions", "#[sent(Key::D)]", "takes no arguments"),
+        ("LocalActions", "#[sent]", "LocalActions"),
+    ] {
+        let code = format!(
+            "use thrum::prelude::*; #[derive({derive})] struct Flight {{ {source} flap: Button }} fn main() {{}}"
+        );
+        let output = check_game(&code);
+        assert!(
+            !output.status.success(),
+            "compiled silently {derive} {source}"
+        );
+        let message = String::from_utf8_lossy(&output.stderr);
+        for diagnostic in ["T0231", "Flight::flap", remedy] {
+            assert!(
+                message.contains(diagnostic),
+                "missing {diagnostic} for {source} in {message}"
+            );
+        }
+    }
+    for derive in ["Actions", "LocalActions"] {
+        let code = format!(
+            "use thrum::prelude::*; #[derive({derive})] struct Flight {{ #[bind(Key::D, Key::F)] flap: Button }} fn main() {{}}"
+        );
+        let output = check_game(&code);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn action_kinds_follow_rust_types_and_touch_labels_stay_literal() {
+    let output = check_game(
+        r#"
+        use thrum::prelude::*;
+        type Switch = Button;
+        #[derive(Actions)]
+        struct Pilot {
+            #[hold]
+            #[bind(Touch::button("Use {item}"))]
+            fire: Switch,
+            #[bind(Touch::button("{"))]
+            flap: Button,
+        }
+        fn main() {}
+    "#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    for (field, fault, message) in [
+        (
+            "#[hold] #[bind(Keys::A_D)] yaw: other::Button",
+            "T0231",
+            "Pilot::yaw",
+        ),
+        (
+            r#"#[bind(Touch::button("Use {item}"))] yaw: Axis"#,
+            "T0244",
+            "Use {item}",
+        ),
+    ] {
+        let output = check_game(&format!(
+            "use thrum::prelude::*; mod other {{ pub type Button = thrum::Axis; }}
+             #[derive(Actions)] struct Pilot {{ {field} }} fn main() {{}}"
+        ));
+        assert!(!output.status.success(), "accepted {field}");
+        let report = String::from_utf8_lossy(&output.stderr);
+        for expected in [fault, message] {
+            assert!(report.contains(expected), "missing {expected} in {report}");
+        }
+    }
+}
+
+#[test]
 fn compile_time_input_mistakes_name_the_cause_and_repair() {
     let cases: &[(&str, &[&str])] = &[
         (

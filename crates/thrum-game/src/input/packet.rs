@@ -54,6 +54,64 @@ impl Default for Frame {
     }
 }
 
+/// Keep full room for each value whenever the maps fit together. A game
+/// whose declarations only fit before shaders retains its original slots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Width {
+    #[default]
+    Full,
+    Original,
+}
+
+impl Width {
+    const fn bytes<T: Data>(self) -> usize {
+        match self {
+            Self::Full => T::MAX_ENCODED_BYTES,
+            Self::Original => T::__INPUT_BYTES,
+        }
+    }
+}
+
+/// A live declaration supplies the original slot size and the reader
+/// needed to tell padding from a value that would be cut short.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct OriginalField {
+    pub(super) bytes: usize,
+    pub(super) fits: Option<fn(&[u8]) -> bool>,
+}
+
+impl OriginalField {
+    /// A physical binding has a fixed layout.
+    ///
+    /// ```
+    /// let _slot = thrum::__derive::OriginalField::bound(0);
+    /// ```
+    pub const fn bound(bytes: usize) -> Self {
+        Self { bytes, fits: None }
+    }
+
+    /// The original room for a typed sent field.
+    ///
+    /// ```
+    /// let _slot = thrum::__derive::OriginalField::sent::<u32>();
+    /// ```
+    pub const fn sent<T: Data>() -> Self {
+        Self {
+            bytes: T::__INPUT_BYTES,
+            fits: Some(Self::reads::<T>),
+        }
+    }
+
+    fn reads<T: Data>(prefix: &[u8]) -> bool {
+        let Ok(mut reader) = StateReader::new(prefix, ACTION_BYTES) else {
+            return false;
+        };
+        T::read(&mut crate::data::DataReader::new(&mut reader)).is_ok()
+            && reader.unread().iter().all(|&b| b == 0)
+    }
+}
+
 /// The cursor used by the generated action-map codecs.
 #[doc(hidden)]
 ///
@@ -65,15 +123,31 @@ pub struct Cursor<'a> {
     frame: &'a mut Frame,
     axis: usize,
     action: usize,
+    width: Width,
+    overflow: bool,
 }
 
 impl<'a> Cursor<'a> {
-    pub(super) fn at(frame: &'a mut Frame, axis: usize, action: usize) -> Self {
+    pub(super) fn at(frame: &'a mut Frame, axis: usize, width: Width) -> Self {
         Self {
             frame,
             axis,
-            action,
+            action: 0,
+            width,
+            overflow: false,
         }
+    }
+
+    pub(super) fn finish(self) -> Result {
+        if self.overflow {
+            return Err(Error::refused(
+                "T0233",
+                "sent input",
+                "a sent field exceeds its room in the input frame",
+                "Use fewer shader parameters or send a smaller value.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn put_bits(&mut self, count: usize, value: u64) {
@@ -102,19 +176,21 @@ impl<'a> Cursor<'a> {
 
     /// Write an authored sent field into its bounded position in the shared action.
     ///
-    /// # Panics
-    /// A custom data codec exceeded the size it declared.
+    /// Admission refuses the sample if a field exceeds its room.
     ///
     /// ```
     /// use thrum::__derive::InputCursor;
     /// fn put(cursor: &mut InputCursor<'_>) { cursor.put_sent(&42_u32); }
     /// ```
     pub fn put_sent<T: Data>(&mut self, value: &T) {
-        let size = T::MAX_ENCODED_BYTES;
+        let size = self.width.bytes::<T>();
         let mut output = StateBytes::new(size);
         output.record(|digest| value.write(&mut crate::data::DataWriter::new(digest)));
-        let bytes = output.into_bytes().expect("declared bounded data encoding");
-        self.frame.action[self.action..][..bytes.len()].copy_from_slice(&bytes);
+        if let Some(bytes) = output.into_bytes() {
+            self.frame.action[self.action..][..bytes.len()].copy_from_slice(&bytes);
+        } else {
+            self.overflow = true;
+        }
         self.action += size;
     }
 
@@ -128,7 +204,7 @@ impl<'a> Cursor<'a> {
     /// fn take(cursor: &mut InputCursor<'_>) -> u32 { cursor.take_sent() }
     /// ```
     pub fn take_sent<T: Data + Default>(&mut self) -> T {
-        let size = T::MAX_ENCODED_BYTES;
+        let size = self.width.bytes::<T>();
         let bytes = &self.frame.action[self.action..][..size];
         self.action += size;
         let mut reader = StateReader::new(bytes, ACTION_BYTES).expect("checked action layout");
@@ -211,7 +287,7 @@ mod tests {
     #[test]
     fn mixed_controls_keep_their_recorded_bit_positions() {
         let mut frame = Frame::default();
-        let mut cursor = Cursor::at(&mut frame, 0, 0);
+        let mut cursor = Cursor::at(&mut frame, 0, super::Width::Full);
         cursor.put_bits(1, 1);
         Button {
             held: true,

@@ -327,7 +327,7 @@ impl TestGame {
             input: Some(crate::input::frame::carry::Part::of(
                 &self.session.world().state().players.input,
                 &self.session.world().state().players.roster,
-            )),
+            )?),
             #[cfg(feature = "dev")]
             made: {
                 let pool = self.session.world().candidate().edit_pool.lock();

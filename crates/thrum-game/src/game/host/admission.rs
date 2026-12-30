@@ -111,12 +111,14 @@ impl TestGame {
             .cloned()
     }
 
-    fn admit_controls(&mut self) -> Option<ScreenAdmission> {
+    fn admit_controls(&mut self) -> Result<Option<ScreenAdmission>> {
         let roster = self.input_roster();
-        self.session.controls_mut().stage_commands(&roster);
         *self.session.controls_mut().inputs.frames =
-            self.session.controls_mut().sampler.frames(&roster);
-        self.screens.get()?;
+            self.session.controls().sampler.frames(&roster)?;
+        self.session.controls_mut().stage_commands(&roster);
+        if self.screens.get().is_none() {
+            return Ok(None);
+        }
         self.retire_requests(&roster);
         let command = Self::ready_command(
             self.screens
@@ -143,7 +145,7 @@ impl TestGame {
         #[cfg(feature = "multiplayer")]
         self.admit_solo_lobby_setup();
         self.admit_save_input();
-        Some(ScreenAdmission { command, replies })
+        Ok(Some(ScreenAdmission { command, replies }))
     }
 
     /// Advance once and distinguish a refused tick from an output failure
@@ -222,7 +224,7 @@ impl TestGame {
         } else {
             None
         };
-        let screen = self.admit_controls();
+        let screen = self.admit_controls()?;
         let recording = self.session.record().recording.is_some();
         let recorded_attempt = if recording {
             Some(recording::Input::capture(&self.session.controls().inputs)?)
