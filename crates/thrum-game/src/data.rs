@@ -231,6 +231,20 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[doc(hidden)]
     const TRACKS_PLAYERS: bool = false;
 
+    /// Return true only if synchronizing would do nothing. By default a
+    /// tracked value gets every callback, even when the roster is unchanged.
+    ///
+    /// ```
+    /// use thrum::{Data, PerPlayer, Players};
+    /// fn current(scores: &PerPlayer<u32>, roster: Players<'_>) -> bool {
+    ///     scores.__players_current(roster, true)
+    /// }
+    /// ```
+    #[doc(hidden)]
+    fn __players_current(&self, _players: impl PlayerSeats, _new_tick: bool) -> bool {
+        false
+    }
+
     /// Synchronize seat-indexed resource fields with the current roster.
     #[doc(hidden)]
     ///

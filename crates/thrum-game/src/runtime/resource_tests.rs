@@ -12,7 +12,7 @@ use crate::{
     data::{DataReader, DataWriter, InvalidData},
 };
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 struct Counted(u64);
 
 static ENCODED: AtomicUsize = AtomicUsize::new(0);
@@ -131,7 +131,74 @@ fn shared_values_are_only_copied_for_writes_and_retired_slots_recycle() -> Resul
     eprintln!("already checked resource validations at commit {rechecked}");
     assert_eq!(writes.1, 512, "one scratch loan per write");
     assert_eq!(rechecked, 0, "a verified value needs no second scan");
+
+    let mut seats = Game::new("Seats")
+        .resource(crate::PerPlayer::<Counted>::default())
+        .scene(|_: &mut Scene| {})
+        .test()?;
+    seats.step()?;
+    CREATED.store(0, Relaxed);
+    COPIES.store(0, Relaxed);
+    seats.step_ticks(128)?;
+    assert_eq!(CREATED.load(Relaxed) + COPIES.load(Relaxed), 0);
+
     Ok(())
+}
+
+#[test]
+fn a_new_stay_resets_the_seat_and_keeps_departures_for_one_tick() {
+    use crate::{PerPlayer, Player, player::Roster};
+    type Scores = PerPlayer<u32>;
+    let mut roster = Roster::default();
+    let mut resources = super::Resources::default();
+    resources.install(&Scores::default(), false);
+    resources.update_players(&roster, true);
+    resources.get_mut::<Scores>().unwrap()[Player::FIRST] = 17;
+
+    roster.leave(Player::FIRST).unwrap();
+    let next = roster.enter(0, false);
+    resources.update_players(&roster, false);
+    resources.update_players(&roster, false);
+    let scores = resources.get::<Scores>().unwrap();
+    assert_eq!(scores.get(next), Some(&0));
+    assert_eq!(scores.departed(Player::FIRST), Some(&17));
+    resources.update_players(&roster, true);
+    assert_eq!(
+        resources.get::<Scores>().unwrap().departed(Player::FIRST),
+        None
+    );
+}
+
+#[test]
+fn tracked_callbacks_can_change_values_without_a_new_occupant() {
+    #[derive(Debug, Clone, PartialEq)]
+    struct Calls(u32);
+    impl Data for Calls {
+        const SCHEMA: &'static str = "Calls(u32)";
+        const MAX_ENCODED_BYTES: usize = 4;
+        const TRACKS_PLAYERS: bool = true;
+
+        fn same_encoding(&self, other: &Self) -> bool {
+            self == other
+        }
+        fn write(&self, writer: &mut DataWriter<'_, '_>) {
+            self.0.write(writer);
+        }
+        fn read(reader: &mut DataReader<'_, '_>) -> std::result::Result<Self, InvalidData> {
+            u32::read(reader).map(Self)
+        }
+        fn update_players(&mut self, _: impl crate::data::PlayerSeats, new_tick: bool) {
+            self.0 = 10 * self.0 + if new_tick { 1 } else { 2 };
+        }
+    }
+
+    let roster = crate::player::Roster::default();
+    let mut resources = super::Resources::default();
+    resources.install(&Calls(0), false);
+    for new_tick in [true, false, false, true] {
+        resources.update_players(&roster, new_tick);
+    }
+    assert_eq!(resources.get::<Calls>(), Some(&Calls(1221)));
 }
 
 #[test]

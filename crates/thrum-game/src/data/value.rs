@@ -46,7 +46,7 @@ pub(crate) trait Value: Any + Send + Sync {
     fn any_mut(&mut self) -> &mut dyn Any;
     fn copy_box(&self) -> Box<dyn Value>;
     fn copy_arc(&self) -> ValueRef;
-    fn tracks_players(&self) -> bool;
+    fn needs_player_update(&self, players: crate::Players<'_>, new_tick: bool) -> bool;
     fn read_image_value(
         &self,
         reader: &mut StateReader<'_>,
@@ -128,8 +128,8 @@ impl<T: Data> Value for T {
     fn copy_arc(&self) -> ValueRef {
         Arc::new(self.clone())
     }
-    fn tracks_players(&self) -> bool {
-        T::TRACKS_PLAYERS
+    fn needs_player_update(&self, players: crate::Players<'_>, new_tick: bool) -> bool {
+        T::TRACKS_PLAYERS && !self.__players_current(players, new_tick)
     }
     fn copy_box(&self) -> Box<dyn Value> {
         Box::new(self.clone())

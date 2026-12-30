@@ -296,10 +296,10 @@ impl Resources {
     }
 
     pub(crate) fn update_players(&mut self, roster: &crate::player::Roster, new_tick: bool) {
+        let players = crate::Players(roster);
         for slot in &mut self.0 {
-            if slot.active && slot.value().tracks_players() {
-                slot.edit(None)
-                    .update_players(crate::Players(roster), new_tick);
+            if slot.active && slot.value().needs_player_update(players, new_tick) {
+                slot.edit(None).update_players(players, new_tick);
             }
         }
     }

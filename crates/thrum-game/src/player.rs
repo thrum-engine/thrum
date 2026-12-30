@@ -734,7 +734,7 @@ pub struct PerPlayer<T: Data> {
 /// Set on the count of departed values when further seats than the first four follow it.
 const FURTHER: u64 = 1 << 63;
 
-// Every tick copies the world's resources, and a copy that has the room allocates none.
+// A writer can reuse the storage from a retired snapshot.
 impl<T: Data> Clone for PerPlayer<T> {
     fn clone(&self) -> Self {
         Self {
@@ -924,6 +924,18 @@ impl<T: Data + Default> Data for PerPlayer<T> {
     fn dev_shape() -> crate::ids::FieldValue {
         let row = || crate::dev::fields_value([("value", T::dev_shape())]);
         crate::dev::fields_value([("<seat>", row()), ("departed", serde_json::json!([row()]))])
+    }
+
+    fn __players_current(&self, players: impl crate::data::PlayerSeats, new_tick: bool) -> bool {
+        // A later edit in this tick retains earlier departures. Compare the
+        // full identity in each seat so a new stay starts with a fresh value.
+        (!new_tick || self.departed.len() == 0)
+            && self.seats.len() == players.seated().max(FIRST_SEATS)
+            && self
+                .seats
+                .iter()
+                .enumerate()
+                .all(|(seat, (holder, _))| *holder == players.player_at(seat))
     }
 
     fn update_players(&mut self, players: impl crate::data::PlayerSeats, new_tick: bool) {
