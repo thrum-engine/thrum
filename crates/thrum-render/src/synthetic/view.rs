@@ -1150,6 +1150,9 @@ mod temporal_tests {
 
     #[test]
     fn continuous_halton_values_and_exact_record_layout() {
+        use bytemuck::bytes_of;
+        use thrum_test_support::records::packed;
+
         let x = [
             0, -16, 16, -24, 8, -8, 24, -28, 4, -12, 20, -20, 12, -4, 28, -30, 2, -14, 18, -22, 10,
             -6, 26, -26, 6, -10, 22, -18, 14, -2, 30, -31,
@@ -1166,77 +1169,74 @@ mod temporal_tests {
             assert_ne!(sample, [0.0; 2]);
         }
         let previous = SyntheticView::default();
-        assert_eq!(
-            previous.view_record(&previous, 1.0).mip_bias.to_bits(),
-            (-1.0_f32).to_bits()
-        );
-        let current = previous
-            .with_reconstruction(true)
-            .with_jitter_phase(7, [64, 32]);
-        let record = current.pack_view(&previous, 1.0);
-        let mut expected = [0_u8; 240];
-        let mut matrix = previous.view_proj;
-        matrix.w_axis.x = -0.875 / 64.0;
-        matrix.w_axis.y = -(8.0 / 9.0 - 0.5) * 2.0 / 32.0;
-        for (offset, values) in [
-            (0, matrix.to_cols_array()),
-            (64, previous.view_proj.to_cols_array()),
-            (160, previous.view_proj.to_cols_array()),
-        ] {
-            for (i, value) in values.into_iter().enumerate() {
-                expected[offset + i * 4..offset + i * 4 + 4].copy_from_slice(&value.to_le_bytes());
-            }
-        }
-        for (offset, value) in [
-            (128, 0.0_f32),
-            (132, 0.0),
-            (136, -3.0),
-            (144, PRE_EXPOSURE),
-            (148, 1.0),
-            (152, -0.4375),
-            (156, 8.0 / 9.0 - 0.5),
-            (224, -1.0),
-        ] {
-            expected[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        expected[228..232].copy_from_slice(&7_u32.to_le_bytes());
-        expected[236..240].copy_from_slice(&1_u32.to_le_bytes());
-        assert_eq!(record, expected);
+        let current = SyntheticView::perspective(
+            [3.0, 5.0, 7.0],
+            [1.0, 2.0, 0.0],
+            [0.0, 1.0, 0.0],
+            1.0,
+            2.0,
+            0.125,
+            150.0,
+        )
+        .unwrap()
+        .with_hand(0.375)
+        .with_reconstruction(true)
+        .with_jitter_phase(7, [64, 32]);
+        // The eighth sample shifts clip coordinates by twice the pixel
+        // fraction, with the vertical direction reversed.
+        let shift = Mat4::from_translation(Vec3::new(
+            -0.875 / 64.0,
+            -(8.0 / 9.0 - 0.5) * 2.0 / 32.0,
+            0.0,
+        ));
+        let expected = shift * current.view_proj;
+        assert_ne!(current.view_proj, previous.view_proj);
         let source = super::super::scene_source::fixtures::compose(false, false, false);
-        let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();
-        for (name, span, offsets) in [
-            (
-                "ViewRecord",
-                240,
-                &[0, 64, 128, 144, 160, 224, 228, 232, 236][..],
-            ),
-            ("ViewAuxRecord", 144, &[0, 64, 80, 96, 112, 128][..]),
-        ] {
-            let ty = module
-                .types
-                .iter()
-                .find(|(_, ty)| ty.name.as_deref() == Some(name))
-                .unwrap()
-                .1;
-            let wgpu::naga::TypeInner::Struct {
-                members,
-                span: actual,
-            } = &ty.inner
-            else {
-                panic!("record");
-            };
-            assert_eq!(*actual, span);
-            assert_eq!(
-                members
-                    .iter()
-                    .map(|member| member.offset)
-                    .collect::<Vec<_>>(),
-                offsets
-            );
-        }
+        let record = current.pack_view(&previous, 0.5);
+        packed(
+            "ViewRecord",
+            &source,
+            &record,
+            &[
+                ("view_proj", bytes_of(&expected.to_cols_array())),
+                (
+                    "previous_view_proj",
+                    bytes_of(&previous.view_proj.to_cols_array()),
+                ),
+                ("camera_xyz_time", bytes_of(&[3.0_f32, 5.0, 7.0, 0.0])),
+                (
+                    "pre_exposure_inv_exposure_jitter",
+                    bytes_of(&[PRE_EXPOSURE, 2.0, -0.4375, 8.0 / 9.0 - 0.5]),
+                ),
+                (
+                    "unjittered_view_proj",
+                    bytes_of(&current.view_proj.to_cols_array()),
+                ),
+                ("mip_bias", bytes_of(&-1.0_f32)),
+                ("jitter_phase", bytes_of(&7_u32)),
+                ("hand", bytes_of(&0.375_f32)),
+                ("audience", bytes_of(&1_u32)),
+            ],
+        );
         let aux = current.pack_aux(64, 32);
-        assert_eq!(&aux[128..136], &[0; 8]);
-        assert_eq!(&aux[136..140], &64.0_f32.to_le_bytes());
-        assert_eq!(&aux[140..144], &32.0_f32.to_le_bytes());
+        packed(
+            "ViewAuxRecord",
+            &source,
+            &aux,
+            &[
+                (
+                    "inverse_view_proj",
+                    bytes_of(&current.view_proj.inverse().to_cols_array()),
+                ),
+                (
+                    "viewport_inv_viewport",
+                    bytes_of(&[64.0_f32, 32.0, 1.0 / 64.0, 1.0 / 32.0]),
+                ),
+                ("near_far", bytes_of(&[0.125_f32, 150.0, 0.0, 0.0])),
+                ("time", bytes_of(&[0.0_f32; 4])),
+                ("flags", bytes_of(&[1_u32, 0, 0, 0])),
+                ("subrectangle", bytes_of(&[0.0_f32, 0.0, 64.0, 32.0])),
+            ],
+        );
     }
 }

@@ -281,15 +281,7 @@ impl VisibilityPrepared {
         )
     }
 
-    fn build(
-        device: &crate::device::PipelineDevice,
-        queue: &wgpu::Queue,
-        key: PipelineKey,
-        (capacity, active): (u32, u32),
-        meshes: &[MeshRecord],
-        mode: CullMode,
-        shape: Option<MemberShape>,
-    ) -> Self {
+    fn entries(members: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         let stages = wgpu::ShaderStages::COMPUTE;
         let entry = |binding, ty| binding::buffer(binding, stages, ty, 0);
         // Bindings 0 and 4 take a dynamic offset, so they keep a literal.
@@ -326,11 +318,24 @@ impl VisibilityPrepared {
         ];
         // WebGPU allows 8 storage buffers per stage: the member path trades
         // the mask buffer for its member list and reads its table as a uniform.
-        if shape.is_some() {
+        if members {
             entries.extend([entry(12, read), entry(13, uniform)]);
         } else {
             entries.push(entry(8, write));
         }
+        entries
+    }
+
+    fn build(
+        device: &crate::device::PipelineDevice,
+        queue: &wgpu::Queue,
+        key: PipelineKey,
+        (capacity, active): (u32, u32),
+        meshes: &[MeshRecord],
+        mode: CullMode,
+        shape: Option<MemberShape>,
+    ) -> Self {
+        let entries = Self::entries(shape.is_some());
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera visibility"),
             entries: &entries,

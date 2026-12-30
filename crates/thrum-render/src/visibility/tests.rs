@@ -45,25 +45,16 @@ struct Instance {
     hidden: bool,
 }
 
-fn instance_bytes((slot, instance): (u32, &Instance)) -> Vec<u8> {
+fn instance_row((slot, instance): (u32, &Instance)) -> crate::abi::InstanceRecord {
     let mut previous = instance.current;
     previous.w_axis = instance.previous.extend(1.0);
-    let mut floats = Vec::with_capacity(48);
-    floats.extend(instance.current.to_cols_array());
-    floats.extend(previous.to_cols_array());
-    floats.extend([0.0; 12]);
-    let mut bytes: Vec<u8> = floats
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect();
     let mut row = crate::abi::InstanceRecord::identity(slot, 0);
+    row.current = instance.current.to_cols_array_2d();
+    row.previous = previous.to_cols_array_2d();
     if instance.hidden {
         row.deactivate();
     }
-    for id in row.ids {
-        bytes.extend(id.to_le_bytes());
-    }
-    bytes
+    row
 }
 
 /// Corners of the instance's interpolated cube, in clip space.
@@ -145,25 +136,6 @@ fn surely_outside(corners: &[Vec4; 8]) -> bool {
     })
 }
 
-fn view_bytes(view_proj: Mat4) -> Vec<u8> {
-    let mut floats = Vec::with_capacity(40);
-    floats.extend(view_proj.to_cols_array());
-    floats.extend(view_proj.to_cols_array());
-    floats.extend([0.0; 8]);
-    floats
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect()
-}
-
-fn serial_bytes(alpha: f32) -> Vec<u8> {
-    let mut bytes = vec![0; 16];
-    bytes.extend(alpha.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
-    bytes.extend([0; 8]);
-    bytes
-}
-
 /// The portable test device, with the empty feature mask.
 fn open_device(test: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
     let crate::test_device::Opened {
@@ -221,7 +193,7 @@ impl Fixture {
             })
         };
         let view = uniform("test view", VIEW_BYTES);
-        let serials = uniform("test serials", 32);
+        let serials = uniform("test serials", size_of::<crate::records::Serials>() as u64);
         let instances = storage(
             &device,
             "test instances",
@@ -266,13 +238,48 @@ impl Fixture {
     }
 
     fn upload(&mut self, view_proj: Mat4, instances: &[Instance], alpha: f32) {
-        let bytes: Vec<u8> = (0_u32..).zip(instances).flat_map(instance_bytes).collect();
-        self.queue.write_buffer(&self.instances, 0, &bytes);
+        let rows: Vec<_> = (0_u32..).zip(instances).map(instance_row).collect();
+        self.upload_rows(view_proj, &rows, alpha, 1);
+    }
+
+    fn upload_rows(
+        &mut self,
+        camera: Mat4,
+        rows: &[crate::abi::InstanceRecord],
+        alpha: f32,
+        audience: u32,
+    ) {
+        use crate::records::{Serials, ViewRecord};
+
+        let active = u32::try_from(rows.len()).expect("test count");
+        let view_proj = camera.to_cols_array_2d();
+        let view = ViewRecord {
+            view_proj,
+            previous_view_proj: view_proj,
+            camera_xyz_time: [0.0; 4],
+            pre_exposure_inv_exposure_jitter: [1.0, 1.0, 0.0, 0.0],
+            unjittered_view_proj: view_proj,
+            mip_bias: 0.0,
+            jitter_phase: 0,
+            hand: 0.0,
+            audience,
+        };
+        let serials = Serials {
+            previous_lo: 0,
+            previous_hi: 0,
+            current_lo: 0,
+            current_hi: 0,
+            presentation_alpha: alpha,
+            audience,
+            canonical_count: active,
+            gap: 0,
+        };
         self.queue
-            .write_buffer(&self.view, 0, &view_bytes(view_proj));
+            .write_buffer(&self.instances, 0, bytemuck::cast_slice(rows));
         self.queue
-            .write_buffer(&self.serials, 0, &serial_bytes(alpha));
-        let active = u32::try_from(instances.len()).expect("test count");
+            .write_buffer(&self.view, 0, bytemuck::bytes_of(&view));
+        self.queue
+            .write_buffer(&self.serials, 0, bytemuck::bytes_of(&serials));
         self.prepared.set_active(&self.queue, active);
     }
 
@@ -402,6 +409,15 @@ fn compaction_matches_reference_across_changed_cameras() {
     assert!(kept[0] > 5_000, "wide view keeps most: {kept:?}");
     assert!(kept[1] < 5_000, "interior view culls many: {kept:?}");
     assert_eq!(kept[3], 0, "empty view draws nothing: {kept:?}");
+
+    // Three identical cubes share the frustum. Only their audience differs.
+    let mut rows = [0, 1, 2].map(|slot| crate::abi::InstanceRecord::identity(slot, 0));
+    rows[0].set_audience(1, true);
+    rows[1].set_audience(2, true);
+    for (eye, expected) in [(1, [0, 2]), (2, [1, 2])] {
+        fixture.upload_rows(cameras[0], &rows, 1.0, eye);
+        assert_eq!(fixture.compact(&fixture.target), expected);
+    }
 }
 
 #[test]
@@ -1070,48 +1086,114 @@ fn member_indexed_buckets_match_the_flat_list() {
     assert_eq!(args[11], 0, "the empty bucket draws nothing");
 }
 
+/// Count whole layouts as WebGPU does, including bindings unused by a
+/// particular entry point. Check each shader against the slots it can see.
+#[test]
+fn visibility_layouts_fit_the_portable_stage_limits() {
+    use crate::features::programs::Shader;
+    let secondary = secondary::SecondaryVisibility::record_entries();
+    for members in [false, true] {
+        let world = VisibilityPrepared::entries(members);
+        let names = if members {
+            ["count_members", "offsets_members", "scatter_members"]
+        } else {
+            ["count", "offsets", "scatter"]
+        };
+        check_layout(Shader::Visibility, &[&world], &names);
+        check_layout(Shader::SecondaryVisibility, &[&world, &secondary], &names);
+    }
+    check_layout(
+        Shader::Casters,
+        &[&casters::CasterCulling::entries()],
+        &["count_casters", "offsets_members", "scatter_members"],
+    );
+    for (sample, entry) in [
+        (wgpu::TextureSampleType::Depth, "pyramid_mip0"),
+        (
+            wgpu::TextureSampleType::Float { filterable: false },
+            "pyramid_down",
+        ),
+    ] {
+        check_layout(
+            Shader::Pyramid,
+            &[&pyramid::PyramidPrepared::entries(sample)],
+            &[entry],
+        );
+    }
+}
+
+fn check_layout(
+    shader: crate::features::programs::Shader,
+    groups: &[&[wgpu::BindGroupLayoutEntry]],
+    entries: &[&str],
+) {
+    use wgpu::{
+        BindingType, BufferBindingType,
+        naga::{self, AddressSpace},
+    };
+    assert!(
+        binding::StageBindings::portable(groups),
+        "{entries:?} exceed portable limits"
+    );
+    let source = shader.source();
+    let module = naga::front::wgsl::parse_str(&source).expect("visibility program");
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .expect("valid visibility program");
+    for &name in entries {
+        let index = module
+            .entry_points
+            .iter()
+            .position(|entry| entry.name == name)
+            .expect("visibility kernel");
+        let used = info.get_entry_point(index);
+        for (handle, variable) in module.global_variables.iter() {
+            let Some(slot) = &variable.binding else {
+                continue;
+            };
+            if used[handle].is_empty() {
+                continue;
+            }
+            let entry = groups[slot.group as usize]
+                .iter()
+                .find(|entry| entry.binding == slot.binding)
+                .unwrap_or_else(|| panic!("{name} has no layout entry at {slot:?}"));
+            assert!(entry.visibility.contains(wgpu::ShaderStages::COMPUTE));
+            assert!(
+                matches!(
+                    (variable.space, entry.ty),
+                    (
+                        AddressSpace::Uniform,
+                        BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            ..
+                        }
+                    ) | (
+                        AddressSpace::Storage { .. },
+                        BindingType::Buffer {
+                            ty: BufferBindingType::Storage { .. },
+                            ..
+                        }
+                    ) | (
+                        AddressSpace::Handle,
+                        BindingType::Texture { .. } | BindingType::StorageTexture { .. }
+                    )
+                ),
+                "{name} uses the wrong binding kind at {slot:?}"
+            );
+        }
+    }
+}
+
 /// The member-indexed entry points under a layout of at most 8 storage
 /// buffers (binding 8 unbound, binding 13 a uniform bucket table).
 fn member_pipelines(device: &wgpu::Device) -> (wgpu::BindGroupLayout, [wgpu::ComputePipeline; 3]) {
-    let entry = |binding, ty, dynamic| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: dynamic,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let read_only = wgpu::BufferBindingType::Storage { read_only: true };
-    let write = wgpu::BufferBindingType::Storage { read_only: false };
-    let uniform = wgpu::BufferBindingType::Uniform;
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("test member visibility"),
-        entries: &[
-            entry(0, uniform, true),
-            entry(1, read_only, false),
-            entry(2, uniform, false),
-            entry(3, read_only, false),
-            entry(4, uniform, true),
-            entry(5, write, false),
-            entry(6, write, false),
-            entry(7, write, false),
-            entry(9, read_only, false),
-            entry(11, write, false),
-            entry(12, read_only, false),
-            entry(13, uniform, false),
-            wgpu::BindGroupLayoutEntry {
-                binding: 10,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-        ],
+        entries: &VisibilityPrepared::entries(true),
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("test member visibility"),

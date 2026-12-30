@@ -467,15 +467,27 @@ def check_excerpt(root, page, lines, start, stop):
     return [f"{where}: Rust excerpt differs from {source}. Copy the current lines or update the example."]
 
 
+def contributor_pages(root):
+    return sorted((root / ".agents/skills/thrum-engineering").rglob("*.md"))
+
+
+def changed_links(root, paths, files, known):
+    """A heading can change or a destination disappear while the contributor keeps its link."""
+    pages = {root / path for path in files if path.endswith(".md")}
+    if not pages and len(files) == len(paths):
+        return []
+    pages.update(contributor_pages(root))
+    return check_links(root, sorted(pages), known)[0]
+
+
 def check_contributor_examples(root):
     """Check current guidance even when a code move leaves all Markdown unchanged.
 
     Normal links miss backticked filenames and the examples inside code fences.
     Keep historical evidence outside the current skill and Markdown guide checks.
     """
-    folder = root / ".agents/skills/thrum-engineering"
     errors = []
-    for path in sorted(folder.rglob("*.md")):
+    for path in contributor_pages(root):
         source = path.read_text(encoding="utf-8")
         errors.extend(retired_examples(path.relative_to(root), source))
         lines = source.splitlines()
@@ -1230,9 +1242,8 @@ def only(paths):
     """The checks that need nothing but the named files, and the crate policy when one of them decides it.
     A path may be of a file the change deleted."""
     files = [path for path in paths if (ROOT / path).is_file()]
-    markdown = [ROOT / path for path in files if path.endswith(".md")]
     known = shape_rules.files_in(ROOT)
-    errors = check_links(ROOT, markdown, known)[0] if markdown else []
+    errors = changed_links(ROOT, paths, files, known)
     sources = rust_imports.Sources(ROOT)
     errors += shape_rules.check_files(ROOT, paths, known, sources)
     errors += check_skills(ROOT)

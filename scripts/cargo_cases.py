@@ -84,6 +84,7 @@ ISOLATED_TESTS = (
 
 SECONDARY_TESTS = "synthetic::secondary::tests::limits::"
 LIGHT_TESTS = "synthetic::preparation::light_group_binding::"
+FORWARD_TESTS = "synthetic::forward_observation::tests::"
 WATER_TESTS = "prepare::portable::tests::"
 # Include the producers a named case reads outside its own Rust module.
 # Folder inputs cover assembled and removed shader fragments.
@@ -92,6 +93,11 @@ WATER = "crates/thrum-water/src/"
 CHECKER = "crates/thrum-shader-check/src/"
 WEIGHT_INPUTS = (CHECKER + "weight.rs", CHECKER + "check.rs", "crates/thrum-test-support/examples/weigh_shader.rs",
                  "site/shader_weights.mjs", "site/first_visit.mjs")
+FORWARD_INPUTS = tuple(RENDER + source for source in (
+    "graph.rs", "graph/", "resources/native.rs", "features/metalfx.rs", "features/observation.rs",
+    "render_config.rs", "synthetic/scene_graph.rs", "synthetic/scene_graph/", "synthetic/forward_observation.rs",
+    "synthetic/forward_observation/", "synthetic/after_opaque.rs", "synthetic/taau.rs", "synthetic/native_witness.rs",
+))
 STAGE_INPUTS = (RENDER + "binding.rs", RENDER + "capabilities/device.rs", RENDER + "features/surface.rs",
                 RENDER + "synthetic/preparation.rs", RENDER + "synthetic/preparation/",
                 RENDER + "synthetic/secondary.rs",
@@ -99,10 +105,15 @@ STAGE_INPUTS = (RENDER + "binding.rs", RENDER + "capabilities/device.rs", RENDER
                 WATER + "caustics/shafts.rs")
 LIGHT_INPUTS = STAGE_INPUTS + (RENDER + "features/programs.rs", RENDER + "shaders.rs", RENDER + "shaders/",
                                RENDER + "abi/light.rs", RENDER + "atmosphere/", RENDER + "synthetic/",
-                               RENDER + "light_group.rs")
+                               RENDER + "light_group.rs", RENDER + "sun_path.rs", RENDER + "wetness.rs")
 HOOK_INPUTS = (CHECKER + "reserved.rs", CHECKER + "picture.rs", CHECKER + "sprite.rs", CHECKER + "check.rs",
                RENDER + "shaders/display.rs", RENDER + "sprite.rs", RENDER + "sprite/")
 WATER_INPUTS = STAGE_INPUTS + (WATER, RENDER + "synthetic/forward/")
+
+
+RECORD_INPUTS = (RENDER + "abi.rs", RENDER + "records.rs", "crates/thrum-test-support/src/records.rs")
+MATERIAL_INPUTS = RECORD_INPUTS + (RENDER + "records/material.wgsl",)
+ENVIRONMENT_INPUTS = RECORD_INPUTS + (RENDER + "abi/light.rs", RENDER + "environment_light.wgsl")
 
 
 STAGE_BUDGETS = (
@@ -112,16 +123,37 @@ STAGE_BUDGETS = (
          inputs=WEIGHT_INPUTS),
     Case("thrum-shader-check", "", "tests::the_fragment_cost_limit_follows_every_expanded_call_and_saturates",
          inputs=WEIGHT_INPUTS),
+    Case("thrum-render", "", "visibility::tests::visibility_layouts_fit_the_portable_stage_limits",
+         inputs=tuple(RENDER + path for path in (
+             "binding.rs", "visibility.wgsl", "visibility/", "shaders.rs", "shaders/text.rs",
+             "features/programs.rs", "shader_constants.rs", "records/view.wgsl", "records/instance.wgsl",
+             "records/serials.wgsl", "records/presented_instance.wgsl", "records/shadow_view.wgsl",
+             "contribution/views/record.wgsl"))),
     Case("thrum-render", "", "binding::tests::the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays",
          inputs=STAGE_INPUTS),
     Case("thrum-render", "", "abi::light::tests::the_sky_and_weather_have_disjoint_lanes_in_one_binding",
-         inputs=(RENDER + "abi/light/",)),
+         inputs=ENVIRONMENT_INPUTS + (RENDER + "abi/light/",)),
+    Case("thrum-render", "", "synthetic::view::temporal_tests::continuous_halton_values_and_exact_record_layout",
+         inputs=RECORD_INPUTS + (RENDER + "records/view.wgsl", RENDER + "records/view_aux.wgsl")),
+    Case("thrum-render", "", "synthetic::shadow::tests::rained::"
+         "the_fitted_weather_reaches_each_shader_field_without_changing_the_sky",
+         inputs=ENVIRONMENT_INPUTS + (RENDER + "synthetic/shadow/rained.rs", RENDER + "synthetic/rain.rs")),
+    Case("thrum-render", "", "contracts::abi_encodes_semantic_offsets_and_rejects_wrong_references",
+         integration="it", inputs=MATERIAL_INPUTS + (RENDER + "records/instance.wgsl",)),
+    Case("thrum-asset-gpu", "", "draw::model::tests::"
+         "cooked_materials_fill_the_shader_fields_for_placements_and_model_copies",
+         inputs=MATERIAL_INPUTS + ("crates/thrum-asset-gpu/src/records.rs", "crates/thrum-asset-gpu/src/placement.rs",
+                                   "crates/thrum-asset/src/material.rs")),
     Case("thrum-render", "", "graph::tests::environment_reads_require_every_byte_and_only_the_producers_they_use",
          inputs=(RENDER + "graph/", RENDER + "graph_record.rs", RENDER + "graph_record/")),
     Case("thrum-render", "", "hook::tests::the_checker_reserves_the_display_and_sprite_globals",
          inputs=HOOK_INPUTS),
     Case("thrum-render", "", "hook::tests::the_native_checker_and_the_composed_fragment_use_the_same_interface",
          inputs=HOOK_INPUTS),
+    Case("thrum-render", "", FORWARD_TESTS + "forward_observation_graph_identity_with_after_opaque_early_stars_simulate_and_taau",
+         inputs=FORWARD_INPUTS),
+    Case("thrum-render", "", FORWARD_TESTS + "forward_observation_graph_none_and_colour_only_preserve_original_passes_and_usages",
+         inputs=FORWARD_INPUTS),
     Case("thrum-render", "", "synthetic::scene_source::ambient_occlusion_selection::"
          "webgpu_directives_precede_chart_declarations_on_primary_and_mirror_draws",
          inputs=LIGHT_INPUTS),
@@ -131,9 +163,15 @@ STAGE_BUDGETS = (
          inputs=LIGHT_INPUTS),
     Case("thrum-render", "", LIGHT_TESTS + "view_volume_with_all_providers_stays_within_webgpu_texture_limit",
          inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "the_look_gives_way_where_a_device_reads_no_more_images",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "cooked_draws_fit_the_selected_sky_for_every_camera_layout",
+         inputs=LIGHT_INPUTS),
     Case("thrum-render", "", LIGHT_TESTS + "connected_front_fits_the_same_layout_on_wet_dry_and_mirror_draws",
          inputs=LIGHT_INPUTS),
     Case("thrum-render", "", LIGHT_TESTS + "layout_and_shaders_match_table",
+         inputs=LIGHT_INPUTS),
+    Case("thrum-render", "", LIGHT_TESTS + "the_light_plan_owns_both_the_last_slot_and_the_last_sampler",
          inputs=LIGHT_INPUTS),
     Case("thrum-render", "", LIGHT_TESTS + "a_page_has_room_for_its_ground_whatever_the_weather",
          inputs=LIGHT_INPUTS),

@@ -79,6 +79,92 @@ fn a_roof_of_the_level_keeps_the_rain_off_and_a_walker_does_not_gpu() {
 }
 
 #[test]
+fn the_fitted_weather_reaches_each_shader_field_without_changing_the_sky() {
+    use crate::abi::{ENVIRONMENT_LIGHT_WGSL, light::EnvironmentLight};
+    use bytemuck::bytes_of;
+    use thrum_test_support::records::packed;
+
+    let storm = Rain {
+        from: [0.4, 1.0, -0.2],
+        wet: 0.11,
+        falling: 0.22,
+        seconds: 47.0,
+        temperature: -3.0,
+        snow: 0.33,
+        ice: 0.44,
+        melt: 0.55,
+        dust: 0.66,
+        detail: 2.0,
+        wind: [7.0, -8.0],
+        travel: [19.0, 20.0],
+        flash: [21.0, 22.0, 23.0, 0.77],
+        shelter_active: true,
+    };
+    let view = SyntheticView::default().with_rain(Some(storm)).unwrap();
+    let mut inputs = fit_inputs(&view, (&[], None), Vec3::Y);
+    inputs.rain = Some(Rained {
+        standing: Standing::new(&STANDING),
+        now: view.rain(),
+    });
+    let weather = inputs.fit(None).unwrap().weather;
+
+    // The atmosphere writes the prefix on the GPU. Give each coefficient a
+    // different value before applying the same CPU upload as a rainy frame.
+    let mut next = 30.0_f32;
+    let sky = EnvironmentLight {
+        horizontal_irradiance: [101.0, 102.0, 103.0, 1.0],
+        sky_diffuse: std::array::from_fn(|_| {
+            std::array::from_fn(|_| {
+                next += 1.0;
+                next
+            })
+        }),
+        weather: bytemuck::Zeroable::zeroed(),
+    };
+    let mut frame = sky;
+    bytemuck::bytes_of_mut(&mut frame)[usize::try_from(crate::abi::light::SKY_BYTES).unwrap()..]
+        .copy_from_slice(bytes_of(&weather));
+    packed(
+        "EnvironmentLight",
+        ENVIRONMENT_LIGHT_WGSL,
+        bytes_of(&frame),
+        &[
+            (
+                "horizontal_irradiance",
+                bytes_of(&sky.horizontal_irradiance),
+            ),
+            ("sky_diffuse", bytes_of(&sky.sky_diffuse)),
+            ("weather", bytes_of(&weather)),
+        ],
+    );
+
+    let toward = storm.toward();
+    let shelter = Raster {
+        size: SHADOW_RAIN_SIZE,
+        ..Raster::cascade(0, 32.0)
+    }
+    .fit(inputs.receivers.shelter.center, toward, None, inputs.store)
+    .unwrap();
+    packed(
+        "WeatherFrame",
+        ENVIRONMENT_LIGHT_WGSL,
+        bytes_of(&frame.weather),
+        &[
+            ("rain_view_proj", bytes_of(&shelter.matrix.to_cols_array())),
+            (
+                "rain_metrics",
+                bytes_of(&shelter.metrics(32.0, inputs.store)),
+            ),
+            ("rain_from", bytes_of(&toward.extend(0.66).to_array())),
+            ("rain_state", bytes_of(&[0.11_f32, 0.22, 47.0, -3.0])),
+            ("weather_surface", bytes_of(&[0.33_f32, 0.44, 0.55, 2.0])),
+            ("weather_wind", bytes_of(&[7.0_f32, -8.0, 19.0, 20.0])),
+            ("weather_flash", bytes_of(&storm.flash)),
+        ],
+    );
+}
+
+#[test]
 fn a_scene_draws_what_stands_in_the_rain_only_while_it_is_wet() {
     let wet = yard(0.4);
     let fit = |view: &SyntheticView| {

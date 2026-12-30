@@ -16,6 +16,14 @@ pub(crate) struct SecondaryVisibility {
 }
 
 impl SecondaryVisibility {
+    pub(super) const fn record_entries() -> [wgpu::BindGroupLayoutEntry; 1] {
+        [binding::uniform(
+            0,
+            wgpu::ShaderStages::COMPUTE,
+            size_of::<crate::records::secondary::SecondaryViewRecord>() as u64,
+        )]
+    }
+
     pub(crate) fn new(
         world: &VisibilityPrepared,
         device: &crate::device::PipelineDevice,
@@ -23,11 +31,7 @@ impl SecondaryVisibility {
     ) -> Self {
         let record_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(PASS),
-            entries: &[binding::uniform(
-                0,
-                wgpu::ShaderStages::COMPUTE,
-                size_of::<crate::records::secondary::SecondaryViewRecord>() as u64,
-            )],
+            entries: &Self::record_entries(),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(PASS),

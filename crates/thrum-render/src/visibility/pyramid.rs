@@ -30,26 +30,28 @@ pub(crate) fn previous_pow2(n: u32) -> u32 {
 }
 
 impl PyramidPrepared {
+    pub(super) const fn entries(
+        sample_type: wgpu::TextureSampleType,
+    ) -> [wgpu::BindGroupLayoutEntry; 2] {
+        let stage = wgpu::ShaderStages::COMPUTE;
+        let view = wgpu::TextureViewDimension::D2;
+        [
+            binding::texture(0, stage, sample_type, view),
+            binding::storage_texture(
+                1,
+                stage,
+                wgpu::StorageTextureAccess::WriteOnly,
+                PYRAMID_FORMAT,
+                view,
+            ),
+        ]
+    }
+
     pub(crate) fn new(device: &crate::device::PipelineDevice) -> Self {
-        let storage = binding::storage_texture(
-            1,
-            wgpu::ShaderStages::COMPUTE,
-            wgpu::StorageTextureAccess::WriteOnly,
-            PYRAMID_FORMAT,
-            wgpu::TextureViewDimension::D2,
-        );
-        let source = |sample_type| {
-            binding::texture(
-                0,
-                wgpu::ShaderStages::COMPUTE,
-                sample_type,
-                wgpu::TextureViewDimension::D2,
-            )
-        };
         let layout = |label, sample_type| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(label),
-                entries: &[source(sample_type), storage],
+                entries: &Self::entries(sample_type),
             })
         };
         let first_layout = layout("depth pyramid mip 0", wgpu::TextureSampleType::Depth);

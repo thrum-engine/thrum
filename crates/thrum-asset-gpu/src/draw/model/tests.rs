@@ -5,6 +5,88 @@ use wgpu::naga;
 use super::{CASTER, FORWARD, SECONDARY, SURFACE, joined};
 use crate::skin::draw as skin;
 
+#[test]
+fn cooked_materials_fill_the_shader_fields_for_placements_and_model_copies() {
+    use crate::{CookedMaterial, InstanceLook, MeshPlacement, SkinnedPlacement};
+    use bytemuck::bytes_of;
+    use thrum_asset::{AlphaMode, ModelMaterial};
+    use thrum_render::abi::{MATERIAL_RECORD_WGSL, MaterialRecord};
+
+    let check = |actual: crate::records::Material, expected: MaterialRecord| {
+        thrum_test_support::records::packed(
+            "MaterialRecord",
+            MATERIAL_RECORD_WGSL,
+            bytes_of(&actual),
+            &[
+                ("base", bytes_of(&expected.base_rgba)),
+                ("emissive_cutoff", bytes_of(&expected.emissive_cutoff)),
+                ("surface", bytes_of(&expected.surface)),
+                ("flags", bytes_of(&expected.flags)),
+                ("texture_layers", bytes_of(&expected.texture_layers)),
+                ("transmission", bytes_of(&expected.transmission)),
+            ],
+        );
+    };
+    let rock = MeshPlacement::new("rock", "stone")
+        .material(CookedMaterial {
+            base_colour: [0.125, 0.25, 0.5, 0.75],
+            roughness: 0.625,
+            metalness: 0.875,
+        })
+        .occlusion(0.375)
+        .transmission(0.4, [0.1, 0.2, 0.3]);
+    let detail = rock
+        .clone()
+        .occlusion_texture("stone_ao")
+        .detail_normal("strata")
+        .detail_relief(4.0, 0.9);
+    let placed = MaterialRecord {
+        base_rgba: [0.125, 0.25, 0.5, 0.75],
+        surface: [0.375, 0.625, 0.875, 0.9],
+        flags: [1, 4.0_f32.to_bits(), 0, 0],
+        transmission: [0.1, 0.2, 0.3, 0.4],
+        ..MaterialRecord::default()
+    };
+    check(super::super::material_record(&detail), placed);
+    let skin = SkinnedPlacement::new(rock.clone(), "skeleton", "walk");
+    check(
+        super::super::skin_material_record(&skin),
+        MaterialRecord {
+            surface: [0.375, 0.625, 0.875, 1.0],
+            flags: [0; 4],
+            ..placed
+        },
+    );
+
+    let model = ModelMaterial {
+        base_colour: [0.5, 0.75, 0.625, 0.875],
+        emissive: [5.0, 6.0, 7.0],
+        alpha: AlphaMode::Mask { cutoff: 0.35 },
+        roughness: 0.5,
+        metalness: 0.25,
+        normal_map: Some("#0.normal".into()),
+        normal_scale: 1.5,
+        ..ModelMaterial::default()
+    };
+    let own = MaterialRecord {
+        base_rgba: [0.0625, 0.1875, 0.3125, 0.65625],
+        surface: [0.375, 0.3125, 0.21875, 1.5],
+        emissive_cutoff: [5.0, 6.0, 7.0, 0.35],
+        flags: [0; 4],
+        ..placed
+    };
+    check(super::record(&rock, &model), own);
+    check(
+        super::look_record(&model, InstanceLook::Own([0.875, 0.5, 0.25])),
+        MaterialRecord {
+            base_rgba: [0.4375, 0.375, 0.15625, 0.875],
+            surface: [1.0, 0.5, 0.25, 1.5],
+            transmission: [1.0, 1.0, 1.0, 0.0],
+            ..own
+        },
+    );
+}
+
 /// Rigid, then skinned from a palette, once per frame and from pose rows: `(textured,
 /// preskinned)`.
 const SKINS: [Option<(bool, bool)>; 4] = [

@@ -402,6 +402,29 @@ class RepositoryChecks(unittest.TestCase):
             source.write_text("impl crate::Game { fn compile<T>(&self) {} }")
             self.assertEqual(owners.check(root, routes), [])
 
+    def test_changed_destination_checks_the_unchanged_contributor_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            skill = root / ".agents/skills/thrum-engineering"
+            page = skill / "references/patterns.md"
+            page.parent.mkdir(parents=True)
+            index = skill / "SKILL.md"
+            index.write_text("[Tests](references/patterns.md#tests)\n")
+            target = page.relative_to(root).as_posix()
+            known = [index.relative_to(root).as_posix(), target]
+
+            def changed():
+                remaining = [target] if page.is_file() else []
+                return repo_check.changed_links(root, [target], remaining, known)
+
+            page.write_text("## Tests\n")
+            self.assertEqual(changed(), [])
+            page.write_text("## Testing\n")
+            self.assertIn("missing anchor", " ".join(changed()))
+            page.rename(page.with_name("idioms.md"))
+            self.assertIn("missing/outside local link", " ".join(changed()))
+            self.assertEqual(repo_check.changed_links(root, ["lib.rs"], ["lib.rs"], known), [])
+
     def test_worked_rust_excerpt_tracks_code_changes_without_counting_indentation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -965,13 +988,37 @@ async def read(value):
 
         names = {case.name for case in cargo_cases.STAGE_BUDGETS}
         for path, prefix in [
+            ("crates/thrum-render/src/synthetic/scene_graph/attachment.rs", cargo_cases.FORWARD_TESTS),
+            ("crates/thrum-render/src/features/metalfx.rs", cargo_cases.FORWARD_TESTS),
+            ("crates/thrum-render/src/synthetic/taau.rs", cargo_cases.FORWARD_TESTS),
+            ("crates/thrum-render/src/resources/native.rs", cargo_cases.FORWARD_TESTS),
             ("crates/thrum-render/src/binding.rs", "binding::tests::"),
+            ("crates/thrum-render/src/visibility.rs", "visibility::tests::"),
+            ("crates/thrum-render/src/visibility.wgsl", "visibility::tests::"),
+            ("crates/thrum-render/src/visibility/secondary.rs", "visibility::tests::"),
+            ("crates/thrum-render/src/visibility/casters.rs", "visibility::tests::"),
+            ("crates/thrum-render/src/records/view.wgsl", "synthetic::view::temporal_tests::"),
+            ("crates/thrum-render/src/records/view_aux.wgsl", "synthetic::view::temporal_tests::"),
+            ("crates/thrum-render/src/environment_light.wgsl", "synthetic::shadow::tests::rained::"),
+            ("crates/thrum-render/src/synthetic/shadow/rained.rs", "synthetic::shadow::tests::rained::"),
+            ("crates/thrum-render/src/records/instance.wgsl", "contracts::abi_encodes"),
+            ("crates/thrum-render/src/records/material.wgsl", "contracts::abi_encodes"),
+            ("crates/thrum-render/src/records/material.wgsl", "draw::model::tests::"),
+            ("crates/thrum-asset-gpu/src/draw.rs", "draw::model::tests::"),
+            ("crates/thrum-asset-gpu/src/draw/model.rs", "draw::model::tests::"),
+            ("crates/thrum-render/src/records/serials.wgsl", "visibility::tests::"),
             ("crates/thrum-render/src/capabilities/device.rs", "binding::tests::"),
             ("crates/thrum-render/src/synthetic/preparation/lighting.rs", "binding::tests::"),
+            ("crates/thrum-render/src/synthetic/preparation/lighting.rs",
+             cargo_cases.LIGHT_TESTS + "the_look_gives_way_where_a_device_reads_no_more_images"),
+            ("crates/thrum-water/src/prepare/portable.rs",
+             cargo_cases.LIGHT_TESTS + "cooked_draws_fit_the_selected_sky_for_every_camera_layout"),
             ("crates/thrum-render/src/synthetic/preparation/light_group_binding.rs", cargo_cases.WATER_TESTS),
             ("crates/thrum-render/src/synthetic/secondary_views.rs", cargo_cases.SECONDARY_TESTS),
             ("crates/thrum-render/src/synthetic/monitor_sheet.rs", cargo_cases.SECONDARY_TESTS),
             ("crates/thrum-render/src/synthetic/surfaces.rs", cargo_cases.SECONDARY_TESTS),
+            ("crates/thrum-render/src/sun_path.rs", cargo_cases.LIGHT_TESTS),
+            ("crates/thrum-render/src/wetness.rs", cargo_cases.LIGHT_TESTS),
             ("crates/thrum-render/src/light_group.rs", cargo_cases.LIGHT_TESTS),
             ("crates/thrum-render/src/graph.rs", "graph::tests::"),
             ("crates/thrum-render/src/features/surface.rs", cargo_cases.WATER_TESTS),

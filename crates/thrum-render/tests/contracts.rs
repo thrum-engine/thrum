@@ -391,46 +391,73 @@ fn wrong_graph_bounds_usage_and_unprepared_generations_refuse() {
 
 #[test]
 fn abi_encodes_semantic_offsets_and_rejects_wrong_references() {
-    let textures = TextureClasses::defaults(&wgpu::Limits::default()).expect("valid test fixture");
+    use bytemuck::bytes_of;
+    use thrum_test_support::records::packed;
+
+    let limits = wgpu::Limits::default();
+    let mut arrays = *TextureClasses::defaults(&limits).unwrap().arrays();
+    for array in &mut arrays {
+        array.layers = 5;
+    }
+    let textures = TextureClasses::new(arrays, &limits).unwrap();
     let material = MaterialRecord {
         base_rgba: [0.25, 0.5, 0.75, 1.0],
-        emissive_cutoff: [2.0, 3.0, 4.0, 0.5],
-        surface: [0.8, 0.6, 0.4, 2.0],
+        emissive_cutoff: [2.0, 3.0, 4.0, 0.45],
+        surface: [0.8, 0.6, 0.4, 1.5],
         flags: [11, 22, 33, 44],
-        texture_layers: [0; 4],
-        transmission: [0.3, 0.7, 0.2, 0.5],
+        texture_layers: [1, 2, 3, 4],
+        transmission: [0.3, 0.7, 0.2, 0.9],
     };
-    let bytes = material.pack(&textures).expect("valid test fixture");
+    let bytes = material.pack(&textures).unwrap();
     assert_eq!(bytes.len(), 96);
-    for (offset, expected) in [
-        (0, 0.25_f32),
-        (16, 2.0),
-        (28, 0.5),
-        (32, 0.8),
-        (44, 2.0),
-        (80, 0.3),
-        (92, 0.5),
-    ] {
-        assert_eq!(&bytes[offset..offset + 4], &expected.to_le_bytes());
-    }
-    assert_eq!(&bytes[60..64], &44_u32.to_le_bytes());
+    packed(
+        "MaterialRecord",
+        MATERIAL_RECORD_WGSL,
+        &bytes,
+        &[
+            ("base", bytes_of(&material.base_rgba)),
+            ("emissive_cutoff", bytes_of(&material.emissive_cutoff)),
+            ("surface", bytes_of(&material.surface)),
+            ("flags", bytes_of(&material.flags)),
+            ("texture_layers", bytes_of(&material.texture_layers)),
+            ("transmission", bytes_of(&material.transmission)),
+        ],
+    );
     let mut bad = material;
-    bad.texture_layers[2] = 1;
+    bad.texture_layers[2] = 5;
     assert_eq!(bad.pack(&textures), Err(AbiError::TextureLayer));
     let mut bad = material;
     bad.base_rgba[0] = f32::NAN;
     assert_eq!(bad.pack(&textures), Err(AbiError::InvalidFactor));
+
     let mut instance = InstanceRecord::identity(17, 1);
-    instance.current[3][0] = 3.25;
-    instance.previous[2][2] = 0.75;
+    instance.set_basis([[2.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 8.0]]);
+    instance.current[3] = [3.25, 4.25, 5.25, 1.0];
+    instance.previous[3] = [6.25, 7.25, 8.25, 1.0];
+    instance.set_mesh(Some(51));
     instance.set_generation(29);
-    let bytes = instance.pack(2).expect("valid test fixture");
+    instance.set_audience(0x53, true);
+    instance.set_casts_shadow(false);
+    let bytes = instance.pack(2).unwrap();
     assert_eq!(bytes.len(), 192);
-    assert_eq!(&bytes[48..52], &3.25_f32.to_le_bytes());
-    assert_eq!(&bytes[104..108], &0.75_f32.to_le_bytes());
-    assert_eq!(&bytes[176..180], &17_u32.to_le_bytes());
-    assert_eq!(&bytes[180..184], &1_u32.to_le_bytes());
-    assert_eq!(&bytes[188..192], &0xff80_001d_u32.to_le_bytes());
+    packed(
+        "InstanceRecord",
+        INSTANCE_RECORD_WGSL,
+        &bytes,
+        &[
+            ("current", bytes_of(&instance.current)),
+            ("previous", bytes_of(&instance.previous)),
+            (
+                "normal",
+                bytes_of(&[
+                    [0.5_f32, 0.0, 0.0, -1.0],
+                    [0.0, 0.25, 0.0, 0.0],
+                    [0.0, 0.0, 0.125, 0.0],
+                ]),
+            ),
+            ("ids", bytes_of(&[17_u32, 1, 52, 0xa980_001d])),
+        ],
+    );
     assert_eq!(instance.pack(1), Err(AbiError::MaterialIndex));
     instance.normal[0][0] = f32::INFINITY;
     assert_eq!(instance.pack(2), Err(AbiError::InvalidTransform));

@@ -448,6 +448,33 @@ pub fn named(name: &str, source: &str, layouts: &[RecordLayout]) {
     }
 }
 
+/// Read one real upload using the shader's own member offsets and lengths.
+/// Give the expected bytes of every field in declaration order. Use different
+/// values for adjacent lanes so a swapped or omitted write cannot hide.
+///
+/// # Panics
+/// Fails if the declaration, field list or any of the uploaded bytes disagree.
+pub fn packed(name: &str, source: &str, bytes: &[u8], expected: &[(&str, &[u8])]) {
+    let module = parse(name, source);
+    let layout = layouter(&module);
+    let (_, record) = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("missing WGSL record {name}"));
+    let TypeInner::Struct { members, span } = &record.inner else {
+        panic!("{name} is not a WGSL struct")
+    };
+    assert_eq!(bytes.len(), *span as usize, "{name} size");
+    assert_eq!(members.len(), expected.len(), "{name} member count");
+    for (field, &(key, value)) in members.iter().zip(expected) {
+        assert_eq!(field.name.as_deref(), Some(key), "{name} member name");
+        let start = field.offset as usize;
+        let size = layout[field.ty].size as usize;
+        assert_eq!(&bytes[start..start + size], value, "{name}.{key}");
+    }
+}
+
 fn layouter(module: &Module) -> Layouter {
     let mut layouter = Layouter::default();
     layouter.update(module.to_ctx()).expect("WGSL type layout");

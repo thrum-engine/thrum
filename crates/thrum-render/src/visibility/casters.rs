@@ -60,6 +60,24 @@ impl CasterCulling {
         let bytes: Vec<u8> = meshes.iter().flat_map(|mesh| mesh.pack()).collect();
         queue.write_buffer(&self.meshes, 0, &bytes);
     }
+    pub(super) fn entries() -> [wgpu::BindGroupLayoutEntry; 9] {
+        let entry = |binding, ty| binding::buffer(binding, wgpu::ShaderStages::COMPUTE, ty, 0);
+        let read = wgpu::BufferBindingType::Storage { read_only: true };
+        let write = wgpu::BufferBindingType::Storage { read_only: false };
+        let uniform = wgpu::BufferBindingType::Uniform;
+        [
+            entry(1, read),
+            entry(2, uniform),
+            entry(3, read),
+            entry(5, write),
+            entry(6, write),
+            entry(7, write),
+            entry(12, read),
+            entry(13, uniform),
+            entry(14, uniform),
+        ]
+    }
+
     /// Prepare one list per caster view over the route's member list.
     pub(crate) fn new(
         device: &crate::device::PipelineDevice,
@@ -68,23 +86,9 @@ impl CasterCulling {
         shape: MemberShape,
         inputs: &CasterInputs<'_>,
     ) -> Self {
-        let entry = |binding, ty| binding::buffer(binding, wgpu::ShaderStages::COMPUTE, ty, 0);
-        let read = wgpu::BufferBindingType::Storage { read_only: true };
-        let write = wgpu::BufferBindingType::Storage { read_only: false };
-        let uniform = wgpu::BufferBindingType::Uniform;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Sun caster cull"),
-            entries: &[
-                entry(1, read),
-                entry(2, uniform),
-                entry(3, read),
-                entry(5, write),
-                entry(6, write),
-                entry(7, write),
-                entry(12, read),
-                entry(13, uniform),
-                entry(14, uniform),
-            ],
+            entries: &Self::entries(),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Sun caster cull"),
