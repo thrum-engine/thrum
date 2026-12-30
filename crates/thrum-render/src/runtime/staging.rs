@@ -218,7 +218,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         next.active
             .retired_slots
             .extend(self.active.slots.drain(..).filter(FrameSlot::is_pending));
-        std::mem::swap(&mut self.active.pick, &mut next.active.pick);
         self.install_prepared_for_display(next.prepared);
         self.active = next.active;
         self.panes = next.panes;

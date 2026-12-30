@@ -24,12 +24,38 @@ pub(crate) struct Place {
     pub(crate) camera: RasterCamera,
 }
 
+/// Position of the submitted pane on the picture the caller asked about.
+#[derive(Clone, Copy)]
+pub(crate) struct Window {
+    pub(crate) origin: [u32; 2],
+    pub(crate) extent: [u32; 2],
+}
+
+impl Window {
+    pub(crate) fn place(self, picked: &mut Picked) {
+        for (coordinate, offset) in picked.ask.pixel.iter_mut().zip(self.origin) {
+            *coordinate += offset;
+        }
+        picked.extent = self.extent;
+        for bounds in picked
+            .things
+            .iter_mut()
+            .filter_map(|thing| thing.bounds.as_mut())
+        {
+            for (coordinate, offset) in bounds.iter_mut().zip(self.origin.into_iter().cycle()) {
+                *coordinate += offset as f32;
+            }
+        }
+    }
+}
+
 /// One pick on its way back from the GPU.
 pub(crate) struct Taken {
     pub(crate) ask: PickAsk,
     pub(crate) source: SourceTick,
     pub(crate) submission: u64,
     pub(crate) extent: [u32; 2],
+    pub(crate) window: Option<Window>,
     /// Everything in front of the solid things, the front one first.
     pub(crate) layers: Vec<Layer>,
     pub(crate) solids: Option<Solids>,

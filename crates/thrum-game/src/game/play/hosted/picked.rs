@@ -53,8 +53,8 @@ pub(super) struct Names {
     #[cfg(thrum_ui)]
     pub(super) interface: Vec<(usize, super::interface::Painted)>,
     pub(super) lamps: Vec<Lamp>,
-    /// The middle of a 2D picture in the world, and its pixels to a unit.
-    pub(super) view: Option<([f64; 2], f64)>,
+    /// The requested pixel in the selected player's 2D world.
+    pub(super) flat: Option<[f32; 3]>,
 }
 
 impl Names {

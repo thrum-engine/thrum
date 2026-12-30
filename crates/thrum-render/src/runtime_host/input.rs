@@ -159,11 +159,17 @@ pub trait SceneSource<P> {
     /// without waiting for a tick.
     fn sample_rows(&self, _source: SourceTick, _alpha: f32, _rows: &mut PictureRows<'_>) {}
 
-    /// The pixel somebody asks about, of the picture that was just submitted. The question is
-    /// taken, and its answer comes to [`Self::picked`] a few pictures later. The source still
-    /// holds what that picture was drawn from, so it can note here what its things are.
+    /// Ask about a pixel in the whole window once, after its first player view is submitted.
+    /// The answer comes to [`Self::picked`] a few pictures later.
     fn pick_asked(&mut self) -> Option<crate::pick::PickAsk> {
         None
+    }
+
+    /// Note the rows of the view that actually drew the requested pixel. The question and
+    /// extent here are local to the selected pane. Return the number of interface rows that
+    /// belong to the game, or `None` to include every row. The answer uses window coordinates.
+    fn pick_view(&mut self, local: crate::pick::PickAsk, _extent: [u32; 2]) -> Option<u32> {
+        local.interface
     }
 
     /// An answer to [`Self::pick_asked`], or why there is none. One that is not the source's own

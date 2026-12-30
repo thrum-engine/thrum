@@ -629,6 +629,8 @@ pub(super) fn solid() -> Outcome {
 }
 
 pub(super) fn pick_identity() -> Outcome {
+    use thrum_render::runtime::SceneSource as _;
+
     let device = device()?;
     let mut shown = Shown::new(flat_game().start()?, &device)?;
     let source = shown.host.host_mut().source_mut();
@@ -644,7 +646,9 @@ pub(super) fn pick_identity() -> Outcome {
             .pointing
             .ask(at(1.0, 0.0), by)
     );
-    let ask = source.next_pick().expect("pixel of a completed frame");
+    let ask = source.pick_asked().expect("pixel of a completed frame");
+    assert!(source.asked.is_none(), "no pane has claimed the request");
+    let _rows = source.pick_view(ask, EXTENT);
     assert!(source.asked.is_some());
     let refused = || Err(thrum_render::error::RenderError::TargetExtent);
     assert!(

@@ -1,10 +1,10 @@
-//! One view's pick readback. A later request can wait for the next
+//! One window's pick readback. A later request can wait for the next
 //! submission while the current readback is still in flight.
 
 use super::{
     PickAsk, Picked,
     probe::{Probes, Scratch},
-    taken::Taken,
+    taken::{Taken, Window},
 };
 use crate::error::RenderError;
 
@@ -15,6 +15,8 @@ const KEEP: u32 = 120;
 #[derive(Default)]
 pub(crate) struct Desk {
     asked: Option<PickAsk>,
+    /// The one question for the picture, held until its pane is drawn.
+    routed: Option<(PickAsk, bool)>,
     flying: Option<Box<Taken>>,
     landed: Option<Result<Picked, RenderError>>,
     scratch: Vec<Scratch>,
@@ -24,7 +26,8 @@ pub(crate) struct Desk {
 
 pub(crate) struct Answer {
     pub(crate) id: u64,
-    pub(crate) solids: bool,
+    pub(crate) view_proj: Option<[[f32; 4]; 4]>,
+    pub(crate) window: Option<Window>,
     pub(crate) result: Result<Picked, RenderError>,
 }
 
@@ -34,10 +37,28 @@ impl Desk {
     }
 
     pub(crate) fn pending(&self) -> bool {
-        self.asked.is_some() || self.busy()
+        self.asked.is_some() || self.routed.is_some() || self.busy()
     }
     pub(crate) fn busy(&self) -> bool {
         self.flying.is_some()
+    }
+
+    /// One visit per window, even while a pick waits for a later pane.
+    pub(crate) fn begin(&mut self, generation: u64, source: impl FnOnce() -> Option<PickAsk>) {
+        if self.busy() || self.routed.is_some() {
+            return;
+        }
+        let source = source();
+        self.routed = self
+            .next(source, generation)
+            .map(|ask| (ask, source.is_some()));
+    }
+
+    pub(crate) fn for_view(
+        &mut self,
+        owns: impl FnOnce([u32; 2]) -> bool,
+    ) -> Option<(PickAsk, bool)> {
+        self.routed.take_if(|(ask, _)| owns(ask.pixel))
     }
 
     /// A source's own request takes priority. The tool can still use the following frame.
@@ -77,7 +98,8 @@ impl Desk {
         let taken = self.flying.take().expect("a pick is on its way");
         Some(Answer {
             id: taken.ask.id,
-            solids: taken.view_proj.is_some(),
+            view_proj: taken.view_proj,
+            window: taken.window,
             result: bytes
                 .map_err(|()| RenderError::Readback)
                 .map(|bytes| taken.answer(&bytes)),

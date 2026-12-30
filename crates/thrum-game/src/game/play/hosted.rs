@@ -1341,6 +1341,11 @@ impl SceneSource<Arc<PublicationPage>> for Source {
     }
 
     #[cfg(feature = "dev")]
+    fn pick_view(&mut self, local: thrum_render::pick::PickAsk, extent: [u32; 2]) -> Option<u32> {
+        self.name_pick(local.pixel, extent)
+    }
+
+    #[cfg(feature = "dev")]
     fn picked(
         &mut self,
         id: u64,

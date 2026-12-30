@@ -5,25 +5,37 @@ use crate::{
     contribution::FeatureEntry,
     error::RenderError,
     extract::SourceTick,
-    pick::{PickAsk, Picked, Thing, across, taken::Taken},
+    pick::{
+        PickAsk, Picked, Thing, across,
+        taken::{Taken, Window},
+    },
 };
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Ask what draws a pixel of the next picture. A later question replaces one that no picture
     /// has answered yet.
     pub fn ask_pick(&mut self, ask: PickAsk) {
-        self.active.pick.ask(ask);
+        self.pick.ask(ask);
     }
 
     /// The answer to the last question, once it is back from the GPU.
     pub fn take_pick(&mut self) -> Option<Result<Picked, RenderError>> {
         self.land_pick();
-        self.active.pick.take()
+        self.pick.take()
     }
 
     /// The box in pixels that a thing fills on the last picture of its size, if it was drawn.
     #[must_use]
     pub fn thing_box(&self, thing: &Thing, extent: [u32; 2]) -> Option<[f32; 4]> {
+        self.project_box(thing, extent, None)
+    }
+
+    fn project_box(
+        &self,
+        thing: &Thing,
+        extent: [u32; 2],
+        projection: Option<[[f32; 4]; 4]>,
+    ) -> Option<[f32; 4]> {
         if let Thing::Interface(row) = thing {
             let interface = self.active.interface.as_ref()?;
             let [across, down] = interface.drawn_extent()?;
@@ -36,7 +48,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         match (&self.prepared, &self.active.slots.first()?.target) {
             (PreparedRenderer::ThreeD(scene), _) => {
-                scene.thing_box(self.contribution.as_deref(), thing, extent)
+                scene.thing_box(self.contribution.as_deref(), thing, extent, projection)
             }
             (PreparedRenderer::TwoD(scene), FrameTarget::TwoD(target)) => {
                 scene.thing_box(target, thing)
@@ -47,49 +59,72 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// Give a finished pick to whoever asked.
     pub(super) fn land_pick(&mut self) {
-        let Some(landed) = self.active.pick.collect() else {
+        let Some(landed) = self.pick.collect() else {
             return;
         };
         let answer = landed.result.map(|mut picked| {
-            if landed.solids {
-                self.box_solids(&mut picked);
+            if let Some(view_proj) = landed.view_proj {
+                self.box_solids(&mut picked, view_proj);
+            }
+            if let Some(window) = landed.window {
+                window.place(&mut picked);
             }
             picked.hold_pixel();
             picked
         });
         if let Some(answer) = self.source.picked(landed.id, answer) {
-            self.active.pick.deliver(answer);
+            self.pick.deliver(answer);
         }
     }
 
     /// The solid thing of a 3D picture is only known now, so its box is found last.
-    fn box_solids(&self, picked: &mut Picked) {
+    fn box_solids(&self, picked: &mut Picked, view_proj: [[f32; 4]; 4]) {
         for index in 0..picked.things.len() {
             if picked.things[index].bounds.is_none() {
-                let found = self.thing_box(&picked.things[index].thing, picked.extent);
+                let found =
+                    self.project_box(&picked.things[index].thing, picked.extent, Some(view_proj));
                 picked.things[index].bounds = found;
             }
         }
     }
 
     /// Record a pick over the frame that was just submitted, when somebody asked for one.
-    pub(super) fn record_pick(&mut self, slot: usize, source: SourceTick, submission: u64) {
-        self.land_pick();
-        if self.active.pick.busy() || !self.gate.permitted() {
+    pub(super) fn record_pick(
+        &mut self,
+        slot: usize,
+        source: SourceTick,
+        submission: u64,
+        first: bool,
+    ) {
+        if first {
+            self.land_pick();
+        }
+        if !self.gate.permitted() {
             return;
         }
-        let Some(ask) = self
-            .active
-            .pick
-            .next(self.source.pick_asked(), self.generation)
-        else {
+        if first {
+            self.pick
+                .begin(self.generation, || self.source.pick_asked());
+        }
+        let pane = self.active.pane;
+        let extent = self.active.render_extent;
+        let Some((ask, from_source)) = self.pick.for_view(|pixel| {
+            pane.is_none_or(|pane| {
+                pixel[0] >= extent[0]
+                    || pixel[1] >= extent[1]
+                    || (0..2).all(|axis| {
+                        (pane.origin[axis]..pane.origin[axis] + pane.extent[axis])
+                            .contains(&pixel[axis])
+                    })
+            })
+        }) else {
             return;
         };
-        match self.record_ask(slot, ask, source, submission) {
-            Ok(taken) => self.active.pick.submitted(taken),
+        match self.record_ask(slot, ask, source, submission, from_source) {
+            Ok(taken) => self.pick.submitted(taken),
             Err(error) => {
                 if let Some(answer) = self.source.picked(ask.id, Err(error)) {
-                    self.active.pick.deliver(answer);
+                    self.pick.deliver(answer);
                 }
             }
         }
@@ -98,9 +133,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     fn record_ask(
         &mut self,
         slot: usize,
-        ask: PickAsk,
+        mut ask: PickAsk,
         source: SourceTick,
         submission: u64,
+        from_source: bool,
     ) -> Result<Taken, RenderError> {
         let target = &self.active.slots[slot].target;
         let extent = match target {
@@ -110,18 +146,29 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 [texture.width(), texture.height()]
             }
         };
-        if ask.pixel[0] >= extent[0] || ask.pixel[1] >= extent[1] {
+        let window = self.active.pane.map(|pane| Window {
+            origin: pane.origin,
+            extent: self.active.render_extent,
+        });
+        let whole = window.map_or(extent, |window| window.extent);
+        if ask.pixel[0] >= whole[0] || ask.pixel[1] >= whole[1] {
             return Err(RenderError::NoSuchPixel {
                 pixel: ask.pixel,
-                extent,
+                extent: whole,
             });
+        }
+        if let Some(window) = window {
+            ask.pixel = std::array::from_fn(|axis| ask.pixel[axis] - window.origin[axis]);
+        }
+        if from_source {
+            ask.interface = self.source.pick_view(ask, extent);
         }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("pick"),
             });
-        let mut probes = self.active.pick.probes(&self.device, &mut encoder);
+        let mut probes = self.pick.probes(&self.device, &mut encoder);
         let mut cut = false;
         if let Some(interface) = &self.active.interface
             && let Some(over) = interface.drawn_extent()
@@ -161,6 +208,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             source,
             submission,
             extent,
+            window,
             layers,
             solids,
             cut,

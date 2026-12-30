@@ -145,7 +145,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if self.numbered_frame_timing
             || self.captures.accepting()
             || self.monitors.as_ref().is_some_and(|bank| bank.visible)
-            || view.pick.pending()
+            || self.pick.pending()
             || view.last_submitted_frame_id.is_none()
             || view.history_reset_pending != ViewDiscontinuity::None
             || self.scene.needs_upload()
@@ -284,7 +284,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 interface: None,
                 slots: targets,
                 retired_slots: Vec::new(),
-                pick: crate::pick::desk::Desk::default(),
             },
             camera,
         })
@@ -472,7 +471,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut frame = frame;
         for (seat, other) in (1_u8..).zip(&mut grid.others) {
             self.set_other(other, seat)?;
-            let result = self.render_pane(slot, report, frame, Some(&grid.output[slot]));
+            let result =
+                self.render_pane(slot, report, frame, Some((&grid.output[slot], seat == 1)));
             self.set_other(other, 0)?;
             result?;
             frame.reused_source = true;
@@ -485,7 +485,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         slot: usize,
         report: &mut DriveReport,
         frame: SubmitFrame,
-        canvas: Option<&wgpu::Texture>,
+        canvas: Option<(&wgpu::Texture, bool)>,
     ) -> Result<(), FrameError> {
         let Some(mut sample) = self.prepare_eye(slot, report, frame)? else {
             return Err(FrameError::InvalidState("stale player view"));
@@ -508,7 +508,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .active
                 .pane
                 .ok_or(FrameError::InvalidState("missing viewport"))?;
-            let canvas = canvas.ok_or(FrameError::InvalidState("missing window"))?;
+            let (canvas, _) = canvas.ok_or(FrameError::InvalidState("missing window"))?;
             pane.copy(&mut rendered.encoder, target.pane_texture(), canvas)?;
         }
         if !Self::submit_segments(
@@ -532,6 +532,13 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
             scene.submit_mesh_rows();
+        }
+        // Probe a local eye before committing its camera and switching its
+        // scene rows to the next player. Monitors never own window pixels.
+        if let Some((_, first)) = canvas {
+            self.record_pick(slot, frame.source, self.next_submission_order, first);
+        }
+        if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
             scene.commit_frame();
         }
         if let Some(feature) = &mut self.contribution {

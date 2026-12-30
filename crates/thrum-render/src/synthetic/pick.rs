@@ -514,13 +514,18 @@ impl PreparedSynthetic {
         contribution: Option<&dyn FeatureEntry>,
         thing: &Thing,
         extent: [u32; 2],
+        projection: Option<[[f32; 4]; 4]>,
     ) -> Option<[f32; 4]> {
         let filled = match thing {
             Thing::Instance(slot) => self.row_box(*slot),
             _ => contribution?.thing_bounds(thing),
         }?;
         let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-        let flat = screen_box(view.view_proj_columns(), box_corners(filled), extent)?;
+        let flat = screen_box(
+            projection.unwrap_or_else(|| view.view_proj_columns()),
+            box_corners(filled),
+            extent,
+        )?;
         Some(LensPicture::box_before(self.display.bend(), flat, extent))
     }
 }

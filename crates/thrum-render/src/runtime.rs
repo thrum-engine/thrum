@@ -225,7 +225,7 @@ struct ReadyFrame<'a, W: FrameWorld, V: SceneSource<W::Page>> {
     recorded: RecordedScene,
 }
 
-/// Camera-local controls, interface, pick readbacks and the in-flight target ring. The scene
+/// Camera-local controls, interface and the in-flight target ring. The scene
 /// and its world tick remain with the shared renderer when the active camera changes.
 pub struct RenderView {
     monitor: Option<(u32, crate::monitor::Monitor)>,
@@ -242,7 +242,6 @@ pub struct RenderView {
     interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     slots: Vec<FrameSlot>,
     retired_slots: Vec<FrameSlot>,
-    pick: crate::pick::desk::Desk,
 }
 
 /// History belongs to the eye. A failed encoder cannot make it settle.
@@ -278,6 +277,8 @@ struct SplitViews {
 /// prepared presentation pass; the host never owns the surface lifecycle.
 pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     active: RenderView,
+    // One question about the composited window may be in flight, across all panes.
+    pick: crate::pick::desk::Desk,
     panes: Option<SplitViews>,
     monitors: Option<Box<MonitorViews>>,
     device: wgpu::Device,
@@ -861,6 +862,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     ) -> Self {
         Self {
+            pick: crate::pick::desk::Desk::default(),
             panes: None,
             monitors: None,
             active: RenderView {
@@ -878,7 +880,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 interface,
                 slots: gpu.slots,
                 retired_slots: Vec::with_capacity(IN_FLIGHT),
-                pick: crate::pick::desk::Desk::default(),
             },
             device: wgpu::Device::clone(capabilities.device()),
             queue: queue.clone(),
@@ -1719,7 +1720,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
             scene.submit_mesh_rows();
         }
-        self.record_pick(slot_index, source, sample.submission_order);
+        self.record_pick(
+            slot_index,
+            source,
+            sample.submission_order,
+            self.active.pane.is_none(),
+        );
         self.follow_marks(slot_index);
         let slot = &mut self.active.slots[slot_index];
         if let Some(contribution) = self.contribution.as_mut() {

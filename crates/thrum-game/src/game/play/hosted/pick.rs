@@ -51,10 +51,10 @@ fn at_row<T>(runs: &[(usize, T)], row: u32) -> Option<&T> {
 
 impl Source {
     /// Note what the picture that was just drawn is made of.
-    fn names(&self, game: &TestGame) -> Option<Names> {
+    fn names(&self, game: &TestGame, pixel: [u32; 2], extent: [u32; 2]) -> Option<Names> {
         let page = game.session.world().latest()?;
         let state = game.session.world().state();
-        let looks = game.screens.active().primary().looks.borrow();
+        let looks = game.screens.active().eye().looks.borrow();
         let on = |spot: crate::Spot3d| match spot.0 {
             crate::frame::spot::Spot::On(entity, _) => Some(entity),
             crate::frame::spot::Spot::At(_) => None,
@@ -124,9 +124,17 @@ impl Source {
             #[cfg(thrum_ui)]
             interface: self.interface_of(game),
             lamps,
-            view: picture.map(|picture| {
-                let view = picture.view;
-                (view.centre, f64::from(view.pixels_per_unit))
+            flat: picture.map(|picture| {
+                let centre = picture.view.centre;
+                let density = f64::from(picture.view.pixels_per_unit);
+                #[expect(clippy::cast_possible_truncation, reason = "a place in the world")]
+                [
+                    (centre[0] + (f64::from(pixel[0]) + 0.5 - f64::from(extent[0]) / 2.0) / density)
+                        as f32,
+                    (centre[1] - (f64::from(pixel[1]) + 0.5 - f64::from(extent[1]) / 2.0) / density)
+                        as f32,
+                    0.0,
+                ]
             }),
         })
     }
@@ -136,7 +144,7 @@ impl Source {
         let Some(interface) = &self.interface else {
             return Vec::new();
         };
-        let said = game.screens.active().primary().interface.borrow();
+        let said = game.screens.active().eye().interface.borrow();
         // A replay that stands still shows what its own display laid out.
         match game.trace_display().filter(|_| game.frozen_trace()) {
             Some(display) => display.painted(&said.submitted),
@@ -226,12 +234,18 @@ impl Source {
         let pointing = &mut game.tools.link_mut().as_mut()?.pointing;
         let loading = self.assets.loading.as_ref();
         let ask = pointing.next(loading.is_none_or(|loading| !loading.borrow_mut().waits()))?;
-        self.asked = self.names(&game);
         Some(PickAsk {
             id: ask.id,
             pixel: ask.pixel,
-            interface: self.asked.as_ref().and_then(Names::interface_rows),
+            interface: None,
         })
+    }
+
+    /// The selected player has just drawn this pane. Another player may
+    /// replace its rows and camera before the GPU returns the answer.
+    pub(super) fn name_pick(&mut self, pixel: [u32; 2], extent: [u32; 2]) -> Option<u32> {
+        self.asked = self.names(&self.game.borrow_mut(), pixel, extent);
+        self.asked.as_ref().and_then(Names::interface_rows)
     }
 
     /// Say what a pixel's things are to the game, and give the answer to whoever asked.
@@ -292,18 +306,7 @@ impl Source {
             #[expect(clippy::cast_possible_truncation, reason = "a place in the world")]
             at.map(|axis| axis as f32)
         });
-        let flat = names.view.map(|(centre, density)| {
-            #[expect(clippy::cast_possible_truncation, reason = "a place in the world")]
-            [
-                (centre[0]
-                    + (f64::from(picked.ask.pixel[0]) + 0.5 - f64::from(picked.extent[0]) / 2.0)
-                        / density) as f32,
-                (centre[1]
-                    - (f64::from(picked.ask.pixel[1]) + 0.5 - f64::from(picked.extent[1]) / 2.0)
-                        / density) as f32,
-                0.0,
-            ]
-        });
+        let flat = names.flat;
         if let Some([x, y, _]) = flat {
             answer["at"] = json!([x, y]);
         }
