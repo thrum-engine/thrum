@@ -139,3 +139,83 @@ fn same_named_kinds_keep_their_own_records_and_runtime_columns() -> Result {
     ));
     Ok(())
 }
+
+#[test]
+fn the_first_confirmation_upgrades_path_bound_progress_through_a_conversion() -> Result {
+    use crate::SaveType;
+
+    #[derive(Save, Default)]
+    #[save(version = 2, from = first::Progress)]
+    struct Converted {
+        items: List<Option<first::Selection>, 3>,
+        visits: u32,
+    }
+
+    impl From<first::Progress> for Converted {
+        fn from(old: first::Progress) -> Self {
+            Self {
+                items: old.items,
+                visits: 7,
+            }
+        }
+    }
+
+    #[derive(Save)]
+    #[save(version = 2)]
+    struct Relocated {
+        items: List<Option<moved::Selection>, 3>,
+        visits: u32,
+    }
+
+    let mut items = List::new();
+    assert!(items.push(Some(first::Selection(test_id("bat")))));
+    let progress = first::Progress { items };
+    let current = SlotBytes::encode(&progress)?;
+    let legacy = super::former(&progress);
+    let mut dated = current.clone();
+    dated.0[12..28].copy_from_slice(&first::Progress::LAYOUT_WITH_CONTENT_PATHS.to_le_bytes());
+    let checksum = check_bytes(&dated.0[..28], &dated.0[36..]);
+    dated.0[28..36].copy_from_slice(&checksum.to_le_bytes());
+    let mut damaged = dated.clone();
+    damaged.0[28] ^= 1;
+    let converted = SlotBytes::encode(&Converted::from(progress))?;
+    let slot = Slot::new("visits");
+    for profile in [false, true] {
+        for (start, expected) in [
+            (&dated, &converted),
+            (&legacy, &converted),
+            (&current, &current),
+            (&damaged, &damaged),
+        ] {
+            let game = Game::new("Visits").scene(|_: &mut Scene| {});
+            let mut game = if profile {
+                game.profile::<Converted>(slot)
+            } else {
+                game.saved::<Converted>(slot)
+            }
+            .test_setup()
+            .with_content("bat", first::Enemy { hp: 11 })
+            .with_save_bytes(slot, start.0.clone())
+            .start()?;
+            assert_eq!(game.save_bytes(slot)?.as_ref(), Some(&start.0));
+            game.step()?;
+            let confirmed = game.save_bytes(slot)?.expect("progress");
+            assert_eq!(confirmed, expected.0);
+            if expected == &converted {
+                let read = Game::new("Visits")
+                    .scene(|_: &mut Scene| {})
+                    .test_setup()
+                    .with_content("bat", moved::Enemy { hp: 23 })
+                    .with_save_bytes(slot, confirmed)
+                    .start()?;
+                let mut items = List::new();
+                assert!(items.push(Some(moved::Selection(test_id("bat")))));
+                assert_eq!(
+                    read.slot::<Relocated>(slot),
+                    Loaded::Ready(Relocated { items, visits: 7 })
+                );
+            }
+        }
+    }
+    Ok(())
+}

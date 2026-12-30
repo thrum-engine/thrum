@@ -55,6 +55,13 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         },
     );
     let validate = validate.map_or_else(|| quote!(Ok(())), |f| quote!(#f(self)));
+    let former_conversion = from.as_ref().map(|old| {
+        quote! {
+            fn __former_conversion(header: ::thrum::__derive::SaveHeader) -> bool {
+                header.is_former::<#old>()
+            }
+        }
+    });
     let previous_spatial = from
         .as_ref()
         .map(|old| quote!(|| <#old as ::thrum::SaveType>::__SPATIAL));
@@ -76,6 +83,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             const LAYOUT: u128 = #layout;
             const LAYOUT_WITH_CONTENT_PATHS: u128 = #with_paths;
             const FORMER_LAYOUT: u128 = #former;
+            #former_conversion
             fn __validate(&self) -> ::thrum::Result { #validate }
 
             fn __decode(

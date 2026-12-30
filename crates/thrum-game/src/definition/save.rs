@@ -115,6 +115,18 @@ pub trait SaveType: Clone + std::fmt::Debug + PartialEq + Send + Sync + 'static 
     /// ```
     #[doc(hidden)]
     const LAYOUT_WITH_CONTENT_PATHS: u128 = Self::LAYOUT;
+
+    #[doc(hidden)]
+    /// Ask an earlier version whether this header still depends on a declaration path.
+    /// ```
+    /// fn earlier<T: thrum::SaveType>(header: thrum::__derive::SaveHeader) -> bool {
+    ///     T::__former_conversion(header)
+    /// }
+    /// ```
+    fn __former_conversion(_: SaveHeader) -> bool {
+        false
+    }
+
     #[doc(hidden)]
     /// Encode this version’s payload.
     /// ```
@@ -219,6 +231,34 @@ pub struct SaveHeader {
     schema: u128,
 }
 
+impl SaveHeader {
+    fn read(bytes: &[u8]) -> Self {
+        Self {
+            version: u32::from_le_bytes(bytes[8..12].try_into().expect("header version")),
+            schema: u128::from_le_bytes(bytes[12..28].try_into().expect("header layout")),
+        }
+    }
+
+    fn known<T: SaveType>(self) -> bool {
+        [T::LAYOUT, T::LAYOUT_WITH_CONTENT_PATHS, T::FORMER_LAYOUT].contains(&self.schema)
+    }
+
+    #[doc(hidden)]
+    /// Follow the same version chain as the successful decode, without reading the payload again.
+    /// ```
+    /// fn former<T: thrum::SaveType>(header: thrum::__derive::SaveHeader) -> bool {
+    ///     header.is_former::<T>()
+    /// }
+    /// ```
+    pub fn is_former<T: SaveType>(self) -> bool {
+        if self.version == T::VERSION {
+            self.schema != T::LAYOUT && self.known::<T>()
+        } else {
+            self.version < T::VERSION && T::__former_conversion(self)
+        }
+    }
+}
+
 const MAGIC: &[u8; 8] = b"THRUMSV1";
 pub(crate) const HEADER_BYTES: usize = 8 + 4 + 16 + 8;
 // Read by the native slot backend and the browser's; the cfg is the union of theirs.
@@ -239,16 +279,11 @@ impl SlotBytes {
         self.0.starts_with(MAGIC)
     }
 
-    /// Whether the slot names the version this build writes by the layout older builds gave it.
+    /// Whether a successfully read slot still names a path-dependent layout.
     pub(crate) fn is_former<T: SaveType>(&self) -> bool {
-        let Some(header) = self.0.get(8..28) else {
-            return false;
-        };
-        let (version, stored) = header.split_at(4);
-        version == T::VERSION.to_le_bytes()
-            && [T::LAYOUT_WITH_CONTENT_PATHS, T::FORMER_LAYOUT]
-                .into_iter()
-                .any(|layout| layout != T::LAYOUT && stored == layout.to_le_bytes())
+        self.0
+            .get(..28)
+            .is_some_and(|bytes| SaveHeader::read(bytes).is_former::<T>())
     }
 
     pub(crate) fn read<T: SaveType>(&self, content: &crate::content::Catalog) -> Loaded<T> {
@@ -265,8 +300,7 @@ impl SlotBytes {
         let Some((header, payload)) = bytes.split_at_checked(HEADER_BYTES) else {
             return Loaded::Failed("save header is truncated".into());
         };
-        let version = u32::from_le_bytes(header[8..12].try_into().expect("header version"));
-        let schema = u128::from_le_bytes(header[12..28].try_into().expect("header layout"));
+        let stored = SaveHeader::read(header);
         let checksum = u64::from_le_bytes(header[28..36].try_into().expect("header digest"));
         if &header[..8] != MAGIC || check_bytes(&header[..28], payload) != checksum {
             return Loaded::Failed("save header or checksum does not match".into());
@@ -274,8 +308,10 @@ impl SlotBytes {
         if payload.len() > T::MAX_BYTES {
             return Loaded::Failed(format!("save exceeds its {}-byte limit", T::MAX_BYTES));
         }
-        if version > T::VERSION {
-            return Loaded::Newer { version };
+        if stored.version > T::VERSION {
+            return Loaded::Newer {
+                version: stored.version,
+            };
         }
         let Ok(mut encoded) = StateReader::new(payload, T::MAX_BYTES.saturating_mul(4)) else {
             return Loaded::Failed("save payload exceeds its limit".into());
@@ -285,7 +321,7 @@ impl SlotBytes {
             number: tick.number.0,
             rate: tick.rate,
         });
-        match T::__decode(SaveHeader { version, schema }, payload, &mut reader).and_then(|value| {
+        match T::__decode(stored, payload, &mut reader).and_then(|value| {
             value.__validate()?;
             value.__check(&SaveCheck { content, prefabs })?;
             Ok(value)
@@ -370,9 +406,7 @@ pub fn read_saved<T: SaveType>(
     read: impl FnOnce(&mut DataReader<'_, '_>) -> Result<T>,
 ) -> Result<T> {
     let invalid = |why| Error::invalid(crate::names::type_name::<T>(), why);
-    if ![T::LAYOUT, T::LAYOUT_WITH_CONTENT_PATHS, T::FORMER_LAYOUT].contains(&header.schema)
-        || bytes.len() > T::MAX_BYTES
-    {
+    if !header.known::<T>() || bytes.len() > T::MAX_BYTES {
         return Err(invalid("save layout or limit does not match its version"));
     }
     let value = read(reader)?;
