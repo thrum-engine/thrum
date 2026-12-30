@@ -12,6 +12,7 @@ import gc
 import hashlib
 import json
 import os
+from operator import itemgetter
 from pathlib import Path
 import posixpath
 import re
@@ -477,7 +478,7 @@ class Crate:
                 dest = ids.setdefault((target, file), len(ids))
                 edges.append((source, dest, line, text))
         if reused:
-            edges.sort(key=lambda row: row[0])
+            edges.sort(key=itemgetter(0))
         return list(ids), roots, globs, edges
 
     def graph(self):
@@ -611,7 +612,7 @@ class Crate:
 
 
 def check_graph(rows, bindings):
-    """Check both direction and strongly connected components on every run."""
+    """Check direction and strongly connected components of both graphs."""
     locations, roots, globs, references = bindings
     rank = layers(rows)
     modules = [tuple(owner) for owner, _ in locations]
@@ -757,7 +758,9 @@ def parse(sources, version):
 
 
 def cache_bytes(version, records):
-    body = json.dumps(records, separators=(",", ":")).encode()
+    # These are JSON trees. Even cyclic dependencies are stored as integer
+    # edges, never as Python containers referring to one another.
+    body = json.dumps(records, separators=(",", ":"), check_circular=False).encode()
     return version.encode() + b"\n" + hashlib.sha256(body).hexdigest().encode() + b"\n" + body
 
 
@@ -918,11 +921,32 @@ def crates(root, prefix, selected, sources):
     yield Crate(prefix, parsed)
 
 
-def compact(facts):
+def same_routes(before, after):
+    """Reuse a clean direction and cycle result only for the same two graphs.
+
+    Cached arrays decode as lists. Compare each logical module and physical file
+    at the same index, then the root and reference indices. Lines and spellings
+    only locate diagnostics, so they cannot affect a previously clean result.
+    """
+    places, roots, globs, edges = before
+    current, starts, exports, references = after
+    if globs or exports or len(places) != len(current) or len(roots) != len(starts) or len(edges) != len(references):
+        return False
+    if any(path != file or tuple(owner) != tuple(current_owner)
+           for (owner, path), (current_owner, file) in zip(places, current)):
+        return False
+    if any(old[0] != new[0] for old, new in zip(roots, starts)):
+        return False
+    return all(old is new or (old[0] == new[0] and old[1] == new[1]) for old, new in zip(edges, references))
+
+
+def compact(facts, previous_clean=None):
     """Keep enough for the unchanged path, without decoding every dependency edge."""
-    return {"prefix": facts["prefix"], "test_only": facts["test_only"], "owners": sorted(map(tuple, facts["owners"])),
-            "graph": [r[:3] for r in check_graph(ROOTS[facts["prefix"]], facts["bindings"])]
-                     if "bindings" in facts else []}
+    graph = []
+    if "bindings" in facts and not (previous_clean and same_routes(previous_clean, facts["bindings"])):
+        graph = [r[:3] for r in check_graph(ROOTS[facts["prefix"]], facts["bindings"])]
+    return {"prefix": facts["prefix"], "test_only": facts["test_only"],
+            "owners": sorted(map(tuple, facts["owners"])), "graph": graph}
 
 
 # These checks read the references of one consumer. Everything else, including
@@ -980,11 +1004,42 @@ def isolated_child(prefix, key, before, after, parsed, sources):
     return all(name not in path and word not in sources.get(prefix + path)[1] for path in parsed if path != key)
 
 
+def body_signature(data, crate_names):
+    """For a sole, unambiguous leaf, retain all paths that can name this crate.
+
+    Unqualified paths without a local binding resolve to the external prelude.
+    Only a clean reader can ignore the positions of identical type reads.
+    All other locations, declarations and ownership inputs stay exact.
+    """
+    if len(data) != 1:
+        return None
+    scope = data[0]
+    names = {"", "self", "super", *crate_names, *scope["crate_names"], *scope["definitions"]}
+    names.update(local for _, _, local, _ in scope["imports"])
+    visible = [row for row in scope["paths"] if row[0].partition("::")[0] in names]
+    readers = {reader: list(types) for reader, types in scope["readers"].items()}
+    kept = scope | {"paths": visible, "types": list(scope["types"]), "readers": readers}
+    return hashlib.sha256(json.dumps(kept, separators=(",", ":")).encode()).hexdigest()
+
+
+def remember_reader(row, crate, key):
+    """A second edit to the same body can leave every binding and decision intact."""
+    owner = module(key)
+    if (not owner or row["owners"] or len(crate.modules_in[key]) != 1
+            or crate.files.get(owner) != [key] or owner in crate.globs
+            or any(name[:-1] == owner for name in crate.modules)):
+        return
+    if sum(files.count(key) for files in crate.files.values()) != 1:
+        return
+    names = sorted(crate.crate_names)
+    row["reader"] = (key, names, body_signature(crate.modules_in[key], names))
+
+
 def rebind(prefix, changed, sources, previous, providers):
     """Reuse bindings only when no unchanged reader could observe a different provider.
 
-    Keep both loan writes and schema names for checks that span multiple files. Even
-    when one body changes, run direction and both cycle checks on the full edge set.
+    Keep both loan writes and schema names for checks that span multiple files.
+    Always update locations, reference lines and owner decisions for later edits.
     """
     if prefix.startswith(SIMULATION_ROOTS):
         return False
@@ -992,6 +1047,13 @@ def rebind(prefix, changed, sources, previous, providers):
     if not parsed:
         return False
     row = previous["facts"][prefix]
+    reader = row.pop("reader", None)
+    if reader and len(changed) == 1 and changed[0] == prefix + reader[0]:
+        key, names, stamp = reader
+        if stamp == body_signature(sources.parsed[changed[0]][0]["scopes"], names):
+            row["reader"] = reader
+            row["digests"][key] = sources.get(changed[0])[0]
+            return True
     # The shared table stays immutable until the next complete resolution. Keep the
     # edited local names with the bindings they produced, under the same digest.
     overrides = row.setdefault("overrides", {})
@@ -1024,6 +1086,8 @@ def rebind(prefix, changed, sources, previous, providers):
     row["bindings"] = bindings
     row["owners"] = [site for site in row["owners"] if site[1] in reused] + list(crate.owners(reused))
     row["observed"].extend(sorted(crate.observed - observed))
+    if len(changed) == 1:
+        remember_reader(row, crate, changed[0][len(prefix):])
     for path in changed:
         row["digests"][path[len(prefix):]] = sources.get(path)[0]
     return True
@@ -1060,7 +1124,13 @@ def answers(root, prefix, selected, sources, policy, snapshot):
     cache = folder / (package + "-bindings.json")
     providers = folder / (package + "-providers.json")
     stored = read_cache(cache, binding_version(policy, prior["syntax"])) if prior else {}
-    if stored and changed and prefix in ROOTS and rebind(prefix, changed, sources, stored, providers):
+    before = stored.get("facts", {}).get(prefix, {}).get("bindings")
+    clean = {}
+    if before and changed and prefix in ROOTS and rebind(prefix, changed, sources, stored, providers):
+        # The binding cache is keyed by the full prior syntax. Never carry a
+        # diagnostic forward: even a shifted line needs a fresh report.
+        if any(t["prefix"] == prefix and not t["graph"] for t in prior["targets"]):
+            clean[prefix] = before
         syntax = prior["syntax"]
         sources.links.update(prior["links"])
         for path in changed:
@@ -1077,7 +1147,7 @@ def answers(root, prefix, selected, sources, policy, snapshot):
                 stored["providers"] = binding_version(policy, current)
                 write_cache(providers, stored["providers"], definitions)
         syntax = {path: sources.parsed[path][1] for path in selected}
-    targets = [compact(row) for row in stored["facts"].values()]
+    targets = [compact(row, clean.get(row["prefix"])) for row in stored["facts"].values()]
     if sources.caching:
         links = {path: sources.links[path] for path in selected}
         write_cache(cache, binding_version(policy, syntax), stored)

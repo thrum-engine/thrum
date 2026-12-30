@@ -1090,6 +1090,14 @@ test_role="fixtures"
 
         self.assertEqual(scan(self.root), [])
         saved = (target / "thrum-game-bindings.json").read_bytes()
+        # A new type from the same provider needs fresh ownership checks even
+        # when both dependency graphs retain the same clean edges.
+        reader = base + "presentation.rs"
+        self.write(reader, "pub fn draw(\n    _: &crate::run::TestGame) {}")
+        with patch.object(imports, "check_graph", side_effect=AssertionError("unchanged graph")):
+            self.assertEqual(scan(self.root, [reader]), [("live-authority", reader, 2)])
+            self.write(reader, files["presentation.rs"])
+            self.assertEqual(scan(self.root, [reader]), [])
         files["definition.rs"] = files["definition.rs"].replace("{ A }", "{ crate::host::B }")
         files["presentation.rs"] = files["presentation.rs"].replace("crate::run::Published", "crate::TestGame")
         for name, body in files.items():
@@ -1182,7 +1190,8 @@ test_role="fixtures"
         base = "crates/thrum-game/src/"
         self.snippets(warm=True)
         changed = base + "definition.rs"
-        self.write(base + "lib.rs", "mod definition; mod host;")
+        self.write(base + "lib.rs", "mod data; mod definition; mod host;")
+        self.write(base + "data.rs", "pub struct View;")
         self.write(base + "host.rs", "pub struct View;")
         self.write(changed, "fn read() {}")
         self.assertFalse(self.found("module-direction", changed))
@@ -1191,6 +1200,32 @@ test_role="fixtures"
                 self.write(changed, "fn read() {" + body + "}")
                 self.assertEqual(bool(self.found("module-direction", changed)), refused)
                 self.assertEqual(bool(self.sites("module-direction")), refused)
+
+        # Equal edge counts do not prove equal destinations. Even with the same
+        # destination a prior refusal needs a new line number.
+        for target, line in (("data", 2), ("host", 2), ("host", 3)):
+            self.write(changed, "fn read() {" + "\n" * (line - 1) + f"let _ = crate::{target}::View; }}")
+            for only in ([changed], None):
+                self.assertEqual(self.inventory(only)[1]["module-direction"], [] if target == "data" else [(changed, line)])
+
+        # A local crate alias can look like an external dependency. Only
+        # successive unbound paths can reuse the same leaf's bindings.
+        def read(name):
+            self.write(changed, f"extern crate self as local;\nfn read() {{ let _ = {name}::host::View; }}")
+            return self.inventory([changed])[1]["module-direction"]
+
+        self.assertEqual(read("outside"), [])
+        self.assertEqual(read("another"), [])
+        with patch.object(shapes.rust_imports.Crate, "bindings", side_effect=AssertionError("unchanged bindings")):
+            self.assertEqual(read("elsewhere"), [])
+        self.assertEqual(read("local"), [(changed, 2)])
+        self.assertEqual(self.sites("module-direction"), [(changed, 2)])
+
+        # A reader with a refusal must report its current line on every edit.
+        reader = base + "presentation.rs"
+        for line in (1, 2, 3):
+            self.write(reader, "fn show(_: &" + "\n" * (line - 1) + "TestGame) {}")
+            self.assertEqual(self.inventory([reader])[1]["live-authority"], [(reader, line)])
 
     def test_a_local_declaration_stays_local_until_its_name_is_observed(self):
         base = "crates/thrum-game/src/"
