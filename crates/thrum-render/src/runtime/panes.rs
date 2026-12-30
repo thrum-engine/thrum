@@ -216,6 +216,16 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             return None;
         }
         let presentation = self.world.presentation_activity()?;
+        // A loader can publish after the camera's last submission. A cached
+        // yes must still agree with the feature mounted on this display.
+        if view.still.settled
+            && self
+                .contribution
+                .as_ref()
+                .is_some_and(|entry| !entry.view_settled(view.still.frames))
+        {
+            return None;
+        }
         let source = self.world.source();
         let same_endpoint = view.last_view_source == Some(source) && !self.world.is_interpolating();
         let changing_shader = match &self.prepared {
@@ -226,7 +236,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             // A capture can replace a product since the last picture.
             && match &self.prepared {
                 PreparedRenderer::TwoD(_) => true,
-                PreparedRenderer::ThreeD(scene) => scene.indirect_light_settled(),
+                PreparedRenderer::ThreeD(scene) => {
+                    scene.indirect_light_settled() && scene.mesh_rows_settled()
+                }
             }
             && self.panes.as_ref().is_none_or(|grid| {
                 grid.others.iter().all(|other| {

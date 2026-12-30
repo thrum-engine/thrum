@@ -27,6 +27,9 @@ impl FrameWorld for World {
     fn has_current_page(&self) -> bool {
         true
     }
+    fn presentation_activity(&self) -> Option<thrum_render::runtime::PresentationActivity> {
+        Some(thrum_render::runtime::PresentationActivity::default())
+    }
     fn is_threaded(&self) -> bool {
         false
     }

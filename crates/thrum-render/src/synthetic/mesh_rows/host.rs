@@ -175,6 +175,12 @@ impl PreparedSynthetic {
         self.row_updates.as_ref()?.reader().identity()
     }
 
+    pub(crate) fn mesh_rows_settled(&self) -> bool {
+        self.row_updates
+            .as_ref()
+            .is_none_or(super::live::LiveRows::settled)
+    }
+
     pub(crate) fn submit_mesh_rows(&mut self) {
         if let Some(materials) = &mut self.row_materials {
             materials.submitted();

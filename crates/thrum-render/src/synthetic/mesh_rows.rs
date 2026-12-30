@@ -163,6 +163,28 @@ impl MeshRows {
         self.0.try_borrow_mut().ok()
     }
 
+    // A prepared publication still needs a picture for its owner to offer
+    // the switch. Never block a quiet display behind a concurrent producer.
+    fn settled(&self, shelf_issued: u64) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let state = self.0.try_lock().ok();
+        #[cfg(target_arch = "wasm32")]
+        let state = self.state();
+        state.is_some_and(|state| {
+            state.added.is_empty()
+                && state.pending.as_ref().is_none_or(|pending| {
+                    matches!(
+                        pending.status,
+                        MeshRowStatus::Committed | MeshRowStatus::Refused { .. }
+                    )
+                })
+                && state
+                    .shelf
+                    .as_ref()
+                    .is_none_or(|shelf| shelf.issued() == shelf_issued)
+        })
+    }
+
     /// Retain the prepared geometry's identity across device reconstruction.
     pub fn from_geometry(meshes: &[MeshRowGeometry]) -> Self {
         Self::holding(

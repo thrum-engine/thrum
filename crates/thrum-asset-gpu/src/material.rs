@@ -1621,6 +1621,14 @@ impl MaterialReload {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    // A compiler posts its result for the next frame boundary. A candidate
+    // already held for a mesh need not spin while that mesh is absent.
+    pub(crate) fn settled(&self) -> bool {
+        self.0
+            .try_lock()
+            .is_ok_and(|state| state.candidate.is_none() && state.restoring.is_none())
+    }
+
     /// Prepare `hook` to replace the cooked meshes' material, superseding any earlier request,
     /// and return its serial; its [`MaterialOutcome`] arrives through [`Self::take_outcomes`].
     /// Call it outside frame recording, for example from a key or button handler.
@@ -2375,7 +2383,9 @@ mod tests {
         });
         let mut held = None;
         // Frame 1 boundary validates and holds the candidate, then submission is skipped.
+        assert!(!material.settled());
         material.frame_boundary(&mut held, (1, 1));
+        assert!(material.settled());
         assert!(held.is_some());
         assert_eq!(material.ready(), Some(1));
         assert!(material.accepted().is_none());

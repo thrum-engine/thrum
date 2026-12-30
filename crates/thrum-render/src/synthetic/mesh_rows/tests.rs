@@ -126,12 +126,30 @@ fn live_reservation_refuses_what_does_not_fit_and_keeps_the_old_row() {
     );
     assert_eq!(ranges(&arena), old);
 
+    assert!(rows.settled(), "a refusal needs no further upload");
+
     // All 34 free vertices are there for the next one.
     assert_eq!(
         publish(&updates, &arena, &mut rows, 2, vec![(1, triangle(34))]),
         (true, Some(MeshRowStatus::Writing))
     );
     assert_eq!(ranges(&arena), old);
+}
+
+#[test]
+fn a_still_picture_checks_the_current_mesh_publication() {
+    let (updates, arena, mut rows, _) = admitted(vec![triangle(3)], PORTABLE, None);
+    assert!(rows.settled());
+    updates.prepare(1, Vec::new()).unwrap();
+    assert!(!rows.settled(), "another owner posted between pictures");
+    updates.cancel(1);
+    assert!(rows.settled());
+    assert!(publish(&updates, &arena, &mut rows, 2, Vec::new()).0);
+    assert!(!rows.submitted());
+    assert_eq!(updates.status(2), Some(MeshRowStatus::Ready));
+    assert!(!rows.settled(), "the next picture offers the switch");
+    assert!(updates.offer(2));
+    assert!(!rows.settled(), "a switch needs a submission");
 }
 
 #[test]
@@ -148,6 +166,7 @@ fn a_prepared_scene_keeps_the_places_it_was_prepared_with() {
     let add = || more.add(MeshRowGeometry::new(triangle(3), PORTABLE).expect("valid"));
     assert_eq!(updates.capacity(), 3);
     assert_eq!([add(), add()], [Ok(1), Ok(2)]);
+    assert!(!updates.settled(0), "spare rows still need their writes");
     assert_eq!(add(), Err(MeshRowError::Capacity));
     assert_eq!(updates.capacity(), 3);
 }
@@ -200,6 +219,8 @@ fn shelf_changes_are_relative_to_each_submitted_picture() {
     assert_eq!(first, [(0, 1, [0, 0])]);
     // The other recording was discarded. Only the submitted reader can skip this upload.
     assert_eq!(changes(1), Vec::new());
+    assert!(reader.settled(1));
+    assert!(!reader.settled(0));
     assert_eq!(changes(0), first);
     reader.unshelve(1);
     assert_eq!(changes(0), Vec::new());

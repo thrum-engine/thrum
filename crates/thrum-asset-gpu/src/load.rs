@@ -512,6 +512,43 @@ impl OpenedTexture {
     }
 }
 
+impl crate::Remote {
+    // A feed is consumed by encode_upload itself. Check for an arrival without
+    // taking the generation, clearing a refusal or starting work while idle.
+    pub(super) fn settled(&self) -> bool {
+        if self.filler.is_some() {
+            return false;
+        }
+        let Some((serial, next)) = self.feed.latest() else {
+            return true;
+        };
+        if let Some((saved, attempt)) = &self.restore {
+            // A restore waiting for this device's fetch can sleep until the
+            // choice arrives. All other restores need the next upload.
+            let foreign = |generation: &RemoteGeneration| {
+                generation
+                    .choice()
+                    .is_some_and(|choice| *choice != self.loader.choice)
+            };
+            return !attempt.refused()
+                && Some(attempt.head) != self.confirmed.head
+                && foreign(saved)
+                && foreign(&next);
+        }
+        self.stale == Some(serial)
+            || self.refused_restore == Some(next.head())
+            || self
+                .seen
+                .as_ref()
+                .is_some_and(|(seen, head, confirmed, demand)| {
+                    *seen == serial
+                        && *head == self.confirmed.head
+                        && *confirmed == self.confirmed.demand
+                        && *demand == self.loader.config.demand()
+                })
+    }
+}
+
 /// Newest-value hand-over from the loader to the render thread.
 #[derive(Default)]
 pub(crate) struct Mailbox(Mutex<Option<Result<PendingSet, ()>>>);
@@ -525,6 +562,10 @@ impl Mailbox {
             .lock()
             .map_or_else(|_| None, |mut slot| slot.replace(Ok(set)));
         drop(superseded);
+    }
+
+    pub(super) fn settled(&self) -> bool {
+        self.0.try_lock().is_ok_and(|set| set.is_none())
     }
 
     /// Take the newest set without blocking; a contended slot is tried again next frame.
@@ -1827,6 +1868,19 @@ impl Bytes for MeshPart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quiet_display_checks_without_taking_a_loader_message() {
+        let mailbox = Mailbox::default();
+        assert!(mailbox.settled());
+        let posting = mailbox.0.lock().unwrap();
+        assert!(!mailbox.settled(), "a writer holds the slot");
+        drop(posting);
+        mailbox.refuse();
+        assert!(!mailbox.settled());
+        assert!(matches!(mailbox.take(), Some(Err(()))));
+        assert!(mailbox.settled());
+    }
 
     #[test]
     fn a_retired_loader_publishes_no_observation() {

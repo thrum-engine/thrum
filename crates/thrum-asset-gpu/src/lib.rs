@@ -2060,6 +2060,17 @@ pub struct CookedView {
 
 impl thrum_render::contribution::RenderFeature for CookedAssets {
     type ViewState = CookedView;
+
+    fn settled(&self, _: u32) -> bool {
+        self.live.as_ref().is_none_or(|live| {
+            live.pending.is_none()
+                && live.tentative.is_none()
+                && live.mailbox.settled()
+                && live.remote.as_ref().is_none_or(Remote::settled)
+                && self.material.settled()
+        })
+    }
+
     fn capabilities(&self) -> thrum_render::contribution::FeatureCapabilities {
         use thrum_render::contribution::{
             FeatureCapabilities, LampShadow, ShadowCapability, ViewSupport,

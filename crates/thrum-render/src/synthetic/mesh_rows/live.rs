@@ -239,6 +239,11 @@ impl LiveRows {
         &self.updates
     }
 
+    pub(super) fn settled(&self) -> bool {
+        self.updates
+            .settled(self.shelf.as_ref().map_or(0, |shelf| shelf.followed[0]))
+    }
+
     pub(super) fn switching(&self) -> bool {
         self.switching
     }

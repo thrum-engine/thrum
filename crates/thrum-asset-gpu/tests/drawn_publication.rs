@@ -114,6 +114,26 @@ fn assert_drawn(stats: &Mutex<CookedStats>, expected: Head) {
     assert_eq!(stats.indexed_direct_draws, 1, "one cooked placement drawn");
 }
 
+fn settle(host: &mut RenderWorld<World, Source>) {
+    let source = host.continuous_source_mut();
+    source.0 = source.0.with_picture_seconds(0.25);
+    wait::until("a quiet cooked scene", Duration::from_secs(10), || {
+        let advanced = host.advance(Duration::ZERO).expect("advance still world");
+        if advanced.can_sleep(false) {
+            advanced.skip().expect("keep the last picture");
+            return Some(());
+        }
+        if advanced.can_acquire_serial() {
+            advanced
+                .encode_scene()
+                .expect("still picture")
+                .submit(None)
+                .expect("settling submission");
+        }
+        None
+    });
+}
+
 #[test]
 fn stores_report_their_own_roots_and_a_reload_switches_on_submit() {
     let Some(device) = open("drawn store publication") else {
@@ -151,6 +171,7 @@ fn stores_report_their_own_roots_and_a_reload_switches_on_submit() {
     await_drawn(&mut host, &stats, Drawn::Generation(1)).expect("second store");
     assert_drawn(&stats, original);
 
+    settle(&mut host);
     demo::write_checker_png(&texture, 1, [20, 100, 200]).expect("edit");
     assert_eq!(cooker.cook_all().expect("recook").failed, []);
     let edited = head(&store);
@@ -166,7 +187,7 @@ fn stores_report_their_own_roots_and_a_reload_switches_on_submit() {
         || {
             clock += Duration::from_millis(16);
             let advanced = host.advance(clock).expect("advance");
-            if !advanced.can_acquire_serial() {
+            if advanced.can_sleep(false) || !advanced.can_acquire_serial() {
                 return None;
             }
             let frame = advanced.encode_scene().expect("encode scene");
@@ -229,8 +250,21 @@ fn remote_feed_reports_the_head_its_drawn_set_was_fetched_with() {
         .expect("verified fetch")
         .expect("fetched publication");
     assert_eq!(fetched.head(), expected);
-    let (mut host, stats) = host(&device, CookedSource::Remote(RemoteFeed::new(fetched)));
+    let feed = RemoteFeed::new(fetched);
+    let (mut host, stats) = host(&device, CookedSource::Remote(feed.clone()));
     assert_identity(&stats.lock().expect("stats"), None);
     await_drawn(&mut host, &stats, Drawn::Generation(expected.generation)).expect("remote draw");
+    assert_drawn(&stats, expected);
+    settle(&mut host);
+    // A fresh arrival is checked once, even when it resolves to the same set.
+    let mut again =
+        DevClient::new(FixtureFetch(fixture()), "https://fixture.test").expect("client");
+    feed.publish(
+        pollster::block_on(again.poll())
+            .expect("verified")
+            .expect("same set"),
+    );
+    assert!(!host.advance(Duration::ZERO).unwrap().can_sleep(false));
+    settle(&mut host);
     assert_drawn(&stats, expected);
 }

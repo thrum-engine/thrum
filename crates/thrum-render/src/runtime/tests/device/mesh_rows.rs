@@ -116,6 +116,7 @@ fn detached_extent_keeps_ready_rows_and_commits_after_candidate_preparation() {
                 },
             );
             assert!(rows.offer(1));
+            assert!(!live.prepared.three_d().unwrap().mesh_rows_settled());
             if committed {
                 assert_ne!(live.capture_pixels().expect("commit"), old);
                 assert_eq!(rows.status(1), Some(MeshRowStatus::Committed));
@@ -127,6 +128,7 @@ fn detached_extent_keeps_ready_rows_and_commits_after_candidate_preparation() {
             let expected = fresh.capture_pixels().expect("fresh extent");
             assert_eq!(live.capture_pixels().expect("inherited extent"), expected);
             assert_eq!(live.capture_pixels().expect("following extent"), expected);
+            assert!(live.prepared.three_d().unwrap().mesh_rows_settled());
             assert_eq!(rows.status(1), Some(MeshRowStatus::Committed));
             assert_eq!(
                 rows.report().submitted_bytes,
@@ -245,11 +247,13 @@ async fn a_running_scene_draws_what_a_prepared_one_does(caps: &DeviceContext, qu
         let mut drawn = live.capture_pixels().expect("live");
         while meshes.mesh_status(index) != Some(MeshRowStatus::Committed) {
             assert_eq!(drawn, alone, "a mesh on its way draws nothing");
+            assert!(!live.prepared.three_d().unwrap().mesh_rows_settled());
             captures += 1;
             assert!(captures < 10, "the mesh arrives");
             drawn = live.capture_pixels().expect("live");
         }
         assert_eq!(captures, index, "one frame for each MiB");
+        assert!(live.prepared.three_d().unwrap().mesh_rows_settled());
         assert!(meshes.report().max_write_bytes <= crate::synthetic::mesh_rows::ROW_WRITE_BYTES);
         let (mut whole, _) = live_host(
             caps,
