@@ -451,7 +451,7 @@
         "crates/thrum-render/src/synthetic/raytrace.rs": 3,
         "crates/thrum-render/src/synthetic/raytrace/compute.rs": 1,
         "crates/thrum-render/src/synthetic/raytrace/rows.rs": 3,
-        "crates/thrum-render/src/synthetic/secondary.rs": 6,
+        "crates/thrum-render/src/synthetic/secondary.rs": 5,
         "crates/thrum-render/src/synthetic/shadow.rs": 1,
         "crates/thrum-render/src/synthetic/shadow/kept.rs": 1,
         "crates/thrum-render/src/synthetic/stars.rs": 2,

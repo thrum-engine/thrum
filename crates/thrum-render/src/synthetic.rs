@@ -19,7 +19,6 @@ use crate::features::effect::state::EffectTime;
 use crate::features::entry::FeatureEntry;
 use crate::features::frame::{ContributionFrame, ContributionPasses};
 use crate::features::surface::{SceneSurface, SurfaceParts};
-use crate::features::views::SecondaryView;
 use crate::graph::{
     CompiledPass, GraphColorAttachment, GraphDepthAttachment, GraphTextures, PipelineKey,
     ResourceId,
@@ -113,6 +112,7 @@ mod marking;
 pub mod marks;
 pub mod screen_reflection;
 pub(crate) mod secondary;
+mod secondary_views;
 mod shading;
 mod shadow;
 mod shadow_pool;
@@ -341,9 +341,7 @@ pub struct PreparedSynthetic {
     /// Camera culling pipelines; `None` is the Direct oracle with no extra resources.
     visibility: Option<VisibilityPrepared>,
     stars: Option<StarPrepared>,
-    secondary: Vec<secondary::SecondaryPrepared>,
-    secondary_handles: Vec<SecondaryView>,
-    secondary_sources: Vec<SyntheticPointLight>,
+    secondary: secondary::SecondarySet,
     /// The lamps of the last picture, and the part of this one that is reached by those which have jumped since,
     /// as a lamp does when it is switched on.
     last_lamps: Vec<SyntheticPointLight>,
@@ -381,6 +379,7 @@ struct SceneContext<'a> {
     contribution_frame: ContributionFrame,
     /// What this recording draws into the Sun's maps, chosen before the first pass that asks.
     sun: Option<shadow::Recording>,
+    secondary_sun: Option<secondary::sun::Drawings>,
     exposure_side: usize,
     overlay_written: bool,
 }
@@ -456,7 +455,7 @@ impl SceneContext<'_> {
                 contribution.place_shaded(&self.prepared.shaded_rows());
             }
             contribution.encode_upload(self.encoder, &self.contribution_frame);
-            if !self.prepared.secondary.is_empty() {
+            if !self.prepared.secondary.slots().is_empty() {
                 let (views, count) = self.prepared.upload_secondary_views()?;
                 if contribution.secondary_views_enabled() {
                     contribution.encode_secondary_upload(
@@ -1236,9 +1235,7 @@ impl PreparedSynthetic {
                 .rain()
                 .map_or([0.0; 4], |rain| [rain.snow, rain.wet, rain.melt, 0.0]);
         }
-        if !self.secondary.is_empty() {
-            self.secondary_sources.clone_from(&scene.local_lights);
-        }
+        self.secondary.update_sources(&scene.local_lights);
         if let Some(eye) = &self.eye {
             let sky = match lighting {
                 FrameLighting::Atmosphere(frame) => frame.seen_sky_brightness(),
@@ -1463,9 +1460,7 @@ impl PreparedSynthetic {
             if let Some((culling, _)) = &mut self.caster_culling {
                 culling.set_member_counts(route.counts());
             }
-            for slot in &mut self.secondary {
-                slot.set_caster_member_counts(route.counts());
-            }
+            self.secondary.set_caster_member_counts(route.counts());
         }
         Ok(report)
     }
@@ -1692,6 +1687,7 @@ impl PreparedSynthetic {
             contribution: None,
             contribution_frame: self.contribution_frame(target.drawn),
             sun: None,
+            secondary_sun: None,
             overlay_written: false,
             exposure_side: self.history.write_side(),
         })
@@ -1718,7 +1714,7 @@ impl PreparedSynthetic {
         if generation != self.key.device_generation {
             return Err(RenderError::StaleTarget);
         }
-        for view in &self.secondary_handles {
+        for view in self.secondary.handles() {
             view.begin(
                 self.pending_view
                     .as_ref()
@@ -1757,6 +1753,7 @@ impl PreparedSynthetic {
             contribution,
             contribution_frame: self.contribution_frame(target.drawn),
             sun: None,
+            secondary_sun: None,
             overlay_written: false,
             exposure_side: self.history.write_side(),
         })

@@ -149,7 +149,7 @@ fn shifted_secondary_drawings_pass_their_own_clip_to_contributions() {
         upload: true,
         compute: false,
     });
-    let sun = prepared.secondary[0].sun.as_ref().unwrap();
+    let sun = prepared.secondary.slots()[0].sun.as_ref().unwrap();
     let (first, part) = sun
         .prepared
         .write_secondary(
@@ -174,7 +174,7 @@ fn shifted_secondary_drawings_pass_their_own_clip_to_contributions() {
     let target = OffscreenTarget::new(&device, &prepared, 32, 32).unwrap();
     let mut proof = Probe {
         ask: Asker {
-            slot: prepared.secondary_handles[0].clone(),
+            slot: prepared.secondary.handles()[0].clone(),
             request: Some(
                 SecondaryViewRequest::new(&scene.view, [32; 2], None, ViewAir::Camera)
                     .unwrap()
@@ -314,7 +314,7 @@ fn view_sun_profiles_match_ordinary_main_without_borrowing_its_cascades() {
             });
             let target = OffscreenTarget::new(&device, &prepared, 64, 64).expect("target");
             let mut asker = Asker {
-                slot: prepared.secondary_handles[0].clone(),
+                slot: prepared.secondary.handles()[0].clone(),
                 request: Some(
                     SecondaryViewRequest::new(&camera(-15.0), [64, 64], None, ViewAir::Camera)
                         .expect("request")

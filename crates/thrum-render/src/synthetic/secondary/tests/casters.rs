@@ -136,7 +136,7 @@ impl Gpu {
         });
         let target = OffscreenTarget::new(&self.device, &prepared, SIDE, SIDE).expect("target");
         let asks = Asks {
-            slots: prepared.secondary_handles.clone(),
+            slots: prepared.secondary.handles().to_vec(),
             requests: [None; 2],
             order: [0, 1],
         };
@@ -168,6 +168,7 @@ impl Gpu {
             .expect("frame");
         let colours: Vec<_> = prepared
             .secondary
+            .slots()
             .iter()
             .enumerate()
             .map(|(index, slot)| {
@@ -211,6 +212,7 @@ impl Gpu {
                 .map(|(c, _)| self.members(prepared, c)),
             casters: prepared
                 .secondary
+                .slots()
                 .iter()
                 .map(|slot| {
                     slot.sun
@@ -314,10 +316,12 @@ fn secondary_caster_lists_preserve_off_camera_members_and_match_direct() {
         ];
         let (direct, target, mut asks) = gpu.prepare(&scene).await;
         assert!(
-            direct
-                .secondary
-                .iter()
-                .all(|slot| slot.sun.as_ref().expect("Sun").culling.is_none())
+            direct.secondary.slots().iter().all(|slot| slot
+                .sun
+                .as_ref()
+                .expect("Sun")
+                .culling
+                .is_none())
         );
         asks.requests = requests.map(Some);
         let oracle = gpu.frame(&direct, &target, &mut asks);

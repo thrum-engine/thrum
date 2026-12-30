@@ -228,7 +228,7 @@ fn plane_panels_match_the_ordinary_camera_at_each_crossing() {
                     let target =
                         OffscreenTarget::new(&device, &prepared, EXTENT, EXTENT).expect("target");
                     let mut asker = Asker {
-                        slot: prepared.secondary_handles[0].clone(),
+                        slot: prepared.secondary.handles()[0].clone(),
                         request: Some(
                             SecondaryViewRequest::new(
                                 &camera(eye, direction),
@@ -250,7 +250,7 @@ fn plane_panels_match_the_ordinary_camera_at_each_crossing() {
                         let actual_volume = aerial::volume(
                             &device,
                             &queue,
-                            prepared.secondary[0]
+                            prepared.secondary.slots()[0]
                                 .aerial
                                 .as_ref()
                                 .expect("view air")

@@ -75,7 +75,7 @@ fn plane_volume_matches_every_channel_of_the_ordinary_observer() {
                     )
                     .expect("request");
                     let mut asker = Asker {
-                        slot: prepared.secondary_handles[0].clone(),
+                        slot: prepared.secondary.handles()[0].clone(),
                         request: Some(request),
                     };
                     let mut encoder =
@@ -97,7 +97,7 @@ fn plane_volume_matches_every_channel_of_the_ordinary_observer() {
                     let actual = volume(
                         &device,
                         &queue,
-                        prepared.secondary[0]
+                        prepared.secondary.slots()[0]
                             .aerial
                             .as_ref()
                             .expect("aerial")

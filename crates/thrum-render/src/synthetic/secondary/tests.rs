@@ -1,7 +1,7 @@
 //! First integration proof of slot preparation, upload asks and the opaque pass.
 use super::*;
 use crate::contribution::{ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface};
-use crate::synthetic::{OffscreenTarget, SyntheticLight, SyntheticScene};
+use crate::synthetic::{OffscreenTarget, PreparedSynthetic, SyntheticLight, SyntheticScene};
 mod aerial;
 mod casters;
 mod limits;
@@ -31,7 +31,7 @@ pub(in crate::synthetic) fn draw_sun_probe<'a>(
     });
     let target = OffscreenTarget::new(device, prepared, 64, 64).unwrap();
     let mut asker = Asker {
-        slot: prepared.secondary_handles[0].clone(),
+        slot: prepared.secondary.handles()[0].clone(),
         request: Some(
             SecondaryViewRequest::new(camera, [64; 2], None, ViewAir::Camera)
                 .unwrap()
@@ -40,7 +40,7 @@ pub(in crate::synthetic) fn draw_sun_probe<'a>(
         ),
     };
     render(device, queue, prepared, &target, &mut asker);
-    let sun = prepared.secondary[0].sun.as_ref().unwrap();
+    let sun = prepared.secondary.slots()[0].sun.as_ref().unwrap();
     (
         &sun.prepared.sample_buffer,
         &sun.prepared.maps().array_view,
@@ -174,7 +174,7 @@ fn slot_asks_draw_a_camera_and_clip_without_touching_the_main_view() {
                 compute: false,
             });
             let target = OffscreenTarget::new(&device, &prepared, 64, 64).expect("target");
-            let slot = prepared.secondary_handles[0].clone();
+            let slot = prepared.secondary.handles()[0].clone();
             let camera = SyntheticView::perspective(
                 [0.0, 0.0, -2.0],
                 [0.0, 0.0, 0.5],
@@ -258,7 +258,7 @@ fn render(
             None,
         )
         .expect("encode");
-    let colour = prepared.secondary_handles[0].colour().texture();
+    let colour = prepared.secondary.handles()[0].colour().texture();
     let readback = asked.then(|| {
         thrum_test_support::readback::Readback::texture(
             device,
@@ -349,7 +349,7 @@ fn slot_local_lights_match_the_ordinary_view_with_the_main_camera_away() {
         });
         let mut target = OffscreenTarget::new(&device, &prepared, 64, 64).expect("target");
         let mut asker = Asker {
-            slot: prepared.secondary_handles[0].clone(),
+            slot: prepared.secondary.handles()[0].clone(),
             request: Some(
                 SecondaryViewRequest::new(&camera(0.0), [64, 64], None, ViewAir::Camera)
                     .expect("ask"),

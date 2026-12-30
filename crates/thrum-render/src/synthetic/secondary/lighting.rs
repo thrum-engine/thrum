@@ -2,11 +2,11 @@
 //! bounds, cluster table and dispatch. The same builder serves the main view.
 
 use super::{
-    Access, AccessKind, BTreeSet, CompiledPass, FrameGraph, PassScope, PipelineKey,
-    PreparedSynthetic, RenderError, ResourceDescriptor, ResourceScope, SecondaryViewError,
-    SyntheticView,
+    Access, AccessKind, BTreeSet, CompiledPass, FrameGraph, PassScope, PipelineKey, RenderError,
+    ResourceDescriptor, ResourceScope, SyntheticView,
 };
 use crate::SharedGpu;
+use crate::features::views::SecondaryViewError;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, SecondaryStage};
 use crate::synthetic::{SyntheticPointLight, cluster::ClusterTable, cluster_gpu::ClusterCompute};
@@ -14,7 +14,7 @@ use crate::synthetic::{SyntheticPointLight, cluster::ClusterTable, cluster_gpu::
 pub(super) const PASS: &str = "secondary view clusters";
 
 #[derive(Clone)]
-pub(super) struct Lighting {
+pub(in crate::synthetic) struct Lighting {
     pub(super) groups: [wgpu::BindGroup; 2],
     state: SharedGpu<ClusterState>,
     pub(super) gpu: bool,
@@ -28,32 +28,23 @@ struct ClusterState {
 }
 
 impl Lighting {
-    pub(super) fn new(
-        prepared: &PreparedSynthetic,
+    pub(in crate::synthetic) fn new(
+        device: &crate::device::PipelineDevice,
         queue: &wgpu::Queue,
         sources: &[SyntheticPointLight],
-        aerial: Option<crate::synthetic::forward::AerialBindings<'_>>,
+        initial: &SyntheticView,
+        max_storage_bytes: u64,
+        bind: impl FnOnce(&wgpu::Buffer, &wgpu::Buffer) -> [wgpu::BindGroup; 2],
     ) -> Result<Self, SecondaryViewError> {
-        let device = prepared.capabilities.device();
         let gpu = (1..=crate::synthetic::cluster::GPU_MAX_SOURCES).contains(&sources.len());
         let table = if gpu {
-            ClusterTable::build_gpu(sources, &prepared.view_sample)
+            ClusterTable::build_gpu(sources, initial)
         } else {
-            ClusterTable::build(sources, &prepared.view_sample)
+            ClusterTable::build(sources, initial)
         }
         .map_err(|_| SecondaryViewError::LightingLimit)?;
         let [_, head_bytes, index_bytes] = table.capacities();
-        if head_bytes
-            > prepared
-                .capabilities
-                .limits()
-                .max_storage_buffer_binding_size
-            || index_bytes
-                > prepared
-                    .capabilities
-                    .limits()
-                    .max_storage_buffer_binding_size
-        {
+        if head_bytes > max_storage_bytes || index_bytes > max_storage_bytes {
             return Err(SecondaryViewError::LightingLimit);
         }
         let heads =
@@ -75,31 +66,7 @@ impl Lighting {
             );
             ClusterCompute::new(device, bounds, &heads, &indices)
         });
-        let groups = crate::synthetic::forward::LightBindings {
-            directional: &prepared.directional_buffer,
-            environment_light: &prepared.environment_light,
-            local: &prepared.local_light_buffer,
-            heads: &heads,
-            indices: &indices,
-            atmosphere: prepared.atmosphere.as_ref(),
-            cloud: prepared.cloud.as_ref(),
-            weather: prepared.forward_weather,
-            wetness: prepared.wetness.as_ref(),
-            sun_path: prepared.sun_path.as_ref(),
-            aerial,
-            probes: None,
-            reflections: None,
-        }
-        .bind(
-            device,
-            &prepared.map_light_layout,
-            &prepared.exposure.samples,
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
+        let groups = bind(&heads, &indices);
         Ok(Self {
             groups,
             state: SharedGpu::new(ClusterState {

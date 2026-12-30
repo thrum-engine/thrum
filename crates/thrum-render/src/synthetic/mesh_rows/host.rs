@@ -54,7 +54,7 @@ impl PreparedSynthetic {
             &mut self.caster_boxes,
             self.visibility.as_ref(),
             self.caster_culling.as_ref().map(|(culling, _)| culling),
-            &self.secondary,
+            self.secondary.slots(),
         )?;
         self.instance_upload
             .refresh_cast_widths(queue, self.caster_boxes.as_deref());
@@ -130,7 +130,7 @@ impl PreparedSynthetic {
             &mut self.caster_boxes,
             self.visibility.as_ref(),
             self.caster_culling.as_ref().map(|(culling, _)| culling),
-            &self.secondary,
+            self.secondary.slots(),
         )?;
         self.instance_upload
             .refresh_cast_widths(queue, self.caster_boxes.as_deref());

@@ -41,8 +41,24 @@ impl<'a> PassRecording<'a> {
         colors: [Option<GraphColorAttachment<'_>>; N],
         depth: Option<GraphDepthAttachment<'_>>,
     ) -> Result<wgpu::RenderPass<'a>, RenderError> {
+        self.render_with_owners(colors, depth, None)
+    }
+
+    pub(super) fn render_with_owners<const N: usize>(
+        self,
+        colors: [Option<GraphColorAttachment<'_>>; N],
+        depth: Option<GraphDepthAttachment<'_>>,
+        owners: Option<&crate::timing::PassOwners>,
+    ) -> Result<wgpu::RenderPass<'a>, RenderError> {
         self.pass
-            .begin_render(self.encoder, colors, depth, self.generation, self.timings)?
+            .begin_render_with_owners(
+                self.encoder,
+                colors,
+                depth,
+                self.generation,
+                self.timings,
+                owners,
+            )?
             .ok_or(RenderError::GraphPassMismatch)
     }
 

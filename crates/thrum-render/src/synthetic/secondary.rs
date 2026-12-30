@@ -1,9 +1,7 @@
 //! Secondary opaque draws share the scene's world data and shading. Slot
 //! preparation is separate from asking, and an idle slot begins no GPU pass.
 
-use super::{
-    DEPTH_FORMAT, PreparedSynthetic, RenderError, SCENE_FORMAT, SceneContext, SyntheticView,
-};
+use super::{DEPTH_FORMAT, RenderError, SCENE_FORMAT, SyntheticView, recording::PassRecording};
 use crate::binding;
 use crate::features::shadow::layers::SunLayers;
 use crate::features::shadow::sun::SunCasterVolume;
@@ -12,8 +10,8 @@ use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
 use crate::visibility::secondary::SecondaryVisibility;
 use crate::{
     features::views::{
-        SecondarySceneSurface, SecondaryView, SecondaryViewError, SecondaryViewFrame,
-        SecondaryViewRecord, SecondaryViewRequest, SecondaryViewSlot, ViewAir,
+        SecondarySceneSurface, SecondaryView, SecondaryViewFrame, SecondaryViewRecord,
+        SecondaryViewRequest, SecondaryViewSlot, ViewAir,
     },
     graph::{
         Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, GraphDepthAttachment,
@@ -25,10 +23,10 @@ use std::{collections::BTreeSet, sync::Arc};
 /// One name template, used by the graph, timing and observers.
 pub(super) const PASS: &str = "secondary view opaque";
 const RECORD_BYTES: u64 = size_of::<SecondaryViewRecord>() as u64;
-mod lighting;
-mod sun;
+pub(super) mod lighting;
+pub(super) mod sun;
 
-fn shader_input_counts(
+pub(super) fn shader_input_counts(
     shadows: bool,
     air_shadow: bool,
     lights: binding::StageBindings,
@@ -55,6 +53,9 @@ impl Stage {
     }
 }
 
+/// Immutable handles and their prepared slots always move together.
+/// Resizing replaces the targets while retaining the current light sources.
+#[derive(Default)]
 pub(crate) struct SecondarySet {
     prepared: Vec<SecondaryPrepared>,
     handles: Vec<SecondaryView>,
@@ -62,36 +63,88 @@ pub(crate) struct SecondarySet {
 }
 
 impl SecondarySet {
+    pub(super) fn new(
+        prepared: Vec<SecondaryPrepared>,
+        sources: &[super::SyntheticPointLight],
+    ) -> Self {
+        Self {
+            handles: prepared.iter().map(|slot| slot.handle.clone()).collect(),
+            sources: if prepared.is_empty() {
+                Vec::new()
+            } else {
+                sources.to_vec()
+            },
+            prepared,
+        }
+    }
+
+    pub(super) fn slots(&self) -> &[SecondaryPrepared] {
+        &self.prepared
+    }
+
+    pub(super) fn update_sources(&mut self, sources: &[super::SyntheticPointLight]) {
+        if !self.prepared.is_empty() {
+            sources.clone_into(&mut self.sources);
+        }
+    }
+
+    pub(super) fn sources(&self) -> &[super::SyntheticPointLight] {
+        &self.sources
+    }
+
+    pub(super) fn set_caster_member_counts(&mut self, counts: crate::visibility::MemberCounts) {
+        for slot in &mut self.prepared {
+            slot.set_caster_member_counts(counts);
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn replace_targets(&mut self, targets: Self) {
+        self.prepared = targets.prepared;
+        self.handles = targets.handles;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn resized(
+        slots: &mut [SecondaryPrepared],
+        extents: &[[u32; 2]],
+        device: &wgpu::Device,
+        camera: [f32; 3],
+    ) -> Self {
+        assert_eq!(slots.len(), extents.len());
+        for (slot, &extent) in slots.iter_mut().zip(extents) {
+            if slot.handle.maximum_extent() != extent {
+                slot.handle = slot.handle.resized(
+                    &secondary_texture(device, extent, SCENE_FORMAT),
+                    &secondary_texture(device, extent, DEPTH_FORMAT),
+                    camera,
+                );
+            }
+        }
+        Self::new(slots.to_vec(), &[])
+    }
+
     pub(crate) fn handles(&self) -> &[SecondaryView] {
         &self.handles
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl super::SyntheticTargetInputs {
-    pub(crate) fn resize_secondary(&mut self, extents: &[[u32; 2]]) -> SecondarySet {
-        assert_eq!(self.secondary.len(), extents.len());
-        for (slot, &extent) in self.secondary.iter_mut().zip(extents) {
-            if slot.handle.maximum_extent() != extent {
-                let device = self.capabilities.device();
-                slot.handle = slot.handle.resized(
-                    &secondary_texture(device, extent, SCENE_FORMAT),
-                    &secondary_texture(device, extent, DEPTH_FORMAT),
-                    self.view_sample.camera_position(),
-                );
-            }
-        }
-        SecondarySet {
-            prepared: self.secondary.clone(),
-            handles: self
-                .secondary
-                .iter()
-                .map(|slot| slot.handle.clone())
-                .collect(),
-            sources: Vec::new(),
-        }
-    }
+/// Borrowed world bindings for a slot. The camera, compaction and lighting
+/// choices are fixed here so recording never needs the primary scene.
+pub(super) struct RasterInputs<'a> {
+    pub(super) device: &'a crate::device::PipelineDevice,
+    pub(super) queue: &'a wgpu::Queue,
+    pub(super) camera: [f32; 3],
+    pub(super) key: PipelineKey,
+    pub(super) variant: crate::shaders::SceneVariant,
+    pub(super) light_layout: &'a wgpu::BindGroupLayout,
+    pub(super) material_layout: &'a wgpu::BindGroupLayout,
+    pub(super) instance_layout: wgpu::BindGroupLayout,
+    pub(super) visibility: Option<&'a crate::visibility::VisibilityPrepared>,
+    pub(super) route: Option<&'a super::BucketRoute>,
+    pub(super) instances: &'a wgpu::Buffer,
+    pub(super) serials: &'a wgpu::Buffer,
+    pub(super) air_shadow: bool,
 }
 
 #[derive(Clone)]
@@ -103,6 +156,7 @@ pub(super) struct SecondaryPrepared {
     layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
     pipelines: [crate::device::RenderPipeline; 3],
     shader_config: crate::render_config::SceneShaderConfig,
+    fragment_entry: &'static str,
     source: Arc<str>,
     key: PipelineKey,
     lighting: lighting::Lighting,
@@ -115,150 +169,6 @@ pub(super) struct Resources {
     colour: ResourceId,
     depth: ResourceId,
     sun: Option<ResourceId>,
-}
-
-impl PreparedSynthetic {
-    pub(crate) fn take_secondary(&mut self) -> SecondarySet {
-        SecondarySet {
-            prepared: std::mem::take(&mut self.secondary),
-            handles: std::mem::take(&mut self.secondary_handles),
-            sources: std::mem::take(&mut self.secondary_sources),
-        }
-    }
-
-    pub(crate) fn restore_secondary(&mut self, set: SecondarySet) {
-        self.secondary = set.prepared;
-        self.secondary_handles = set.handles;
-        self.secondary_sources = set.sources;
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn publish_secondary_extent(&mut self, mut set: SecondarySet) {
-        set.sources = std::mem::take(&mut self.secondary_sources);
-        self.restore_secondary(set);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn secondary_extents(&self) -> impl Iterator<Item = [u32; 2]> + '_ {
-        self.secondary_handles
-            .iter()
-            .map(SecondaryView::maximum_extent)
-    }
-
-    pub(crate) fn secondary_view_count(&self) -> usize {
-        self.secondary.len()
-    }
-    /// Admit and prepare before a contribution sees its surface. No declaration
-    /// takes the original preparation path and creates nothing for views.
-    pub(crate) fn prepare_secondary_views(
-        &mut self,
-        queue: &wgpu::Queue,
-        slots: &[SecondaryViewSlot],
-        extent: [u32; 2],
-        sources: &[super::SyntheticPointLight],
-    ) -> Result<(), SecondaryViewError> {
-        SecondaryViewSlot::validate(slots, extent, self.capabilities.limits())?;
-        if !slots.is_empty()
-            && self.shadow.is_some()
-            && self.capabilities.limits().max_bindings_per_bind_group
-                <= super::shadow::FILTER_SAMPLER_BINDING
-        {
-            return Err(SecondaryViewError::RecordLimit);
-        }
-        let [uniforms, textures] = shader_input_counts(
-            self.shadow.is_some(),
-            self.air_shadow.is_some(),
-            self.forward_weather.mapped,
-        );
-        if !slots.is_empty()
-            && self
-                .capabilities
-                .limits()
-                .max_uniform_buffers_per_shader_stage
-                < uniforms
-        {
-            return Err(SecondaryViewError::RecordLimit);
-        }
-        // Material arrays (4), atmosphere products (5), own cascades and the
-        // shared height field (2), atmospheric Sun visibility (1), and cloud.
-        if !slots.is_empty()
-            && self
-                .capabilities
-                .limits()
-                .max_sampled_textures_per_shader_stage
-                < textures
-        {
-            return Err(SecondaryViewError::ShaderLimit);
-        }
-        let prepared = slots
-            .iter()
-            .zip(0_u32..)
-            .map(|(slot, index)| {
-                SecondaryPrepared::new(self, queue, index, slot.extent(extent), sources)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        self.secondary_sources = if slots.is_empty() {
-            Vec::new()
-        } else {
-            sources.to_vec()
-        };
-        self.secondary_handles = prepared.iter().map(|slot| slot.handle.clone()).collect();
-        self.secondary = prepared;
-        Ok(())
-    }
-}
-
-impl super::SyntheticTargetInputs {
-    pub(super) fn append_secondary_views(
-        &self,
-        graph: &mut FrameGraph,
-        keys: &mut BTreeSet<PipelineKey>,
-        shared: &[Access],
-    ) -> Result<(Vec<Resources>, Vec<Access>), RenderError> {
-        let mut resources = Vec::with_capacity(self.secondary.len());
-        let mut reads = Vec::with_capacity(self.secondary.len() * 3);
-        for (index, slot) in self.secondary.iter().enumerate() {
-            let (ids, mut inputs) =
-                slot.append(graph, keys, shared, index, self.visibility.as_ref())?;
-            resources.push(ids);
-            reads.append(&mut inputs);
-        }
-        Ok((resources, reads))
-    }
-
-    pub(super) fn secondary_inputs(&self, accesses: &[Access], route: &[Access]) -> Vec<Access> {
-        if self.secondary.is_empty() {
-            return Vec::new();
-        }
-        let mut inputs = accesses.to_vec();
-        if self.bucket_route.is_some() && self.visibility.is_some() {
-            inputs.extend_from_slice(route);
-        }
-        inputs
-    }
-
-    pub(super) fn append_secondary_consumers(
-        &self,
-        graph: &mut FrameGraph,
-        keys: &mut BTreeSet<PipelineKey>,
-        mut shared: Vec<Access>,
-        exposure: &ResourceId,
-        opaque: &mut Vec<Access>,
-        late: &mut Vec<Access>,
-    ) -> Result<Vec<Resources>, RenderError> {
-        if self.secondary.is_empty() {
-            return Ok(Vec::new());
-        }
-        shared.push(Access::new(
-            exposure.clone(),
-            0..super::exposure::SAMPLE_BYTES,
-            AccessKind::UniformRead,
-        ));
-        let (resources, reads) = self.append_secondary_views(graph, keys, &shared)?;
-        opaque.extend_from_slice(&reads);
-        late.extend(reads);
-        Ok(resources)
-    }
 }
 
 fn secondary_texture(
@@ -285,19 +195,21 @@ fn secondary_texture(
 }
 
 /// The vertex and the fragment entry that the scene's own draws take in a view beside the picture.
-fn pass_entries(prepared: &PreparedSynthetic) -> [&'static str; 2] {
-    let compacted = prepared.bucket_route.is_some() || prepared.visibility.is_some();
+fn pass_entries(compacted: bool, shadowed: bool, laid: bool) -> [&'static str; 2] {
     let vertex = if compacted {
         "compacted_vertex"
     } else {
         "vertex"
     };
-    let fragment = if prepared.shadowed() {
+    [vertex, secondary_fragment(shadowed)].map(|plain| super::laid::entry(plain, laid))
+}
+
+fn secondary_fragment(shadowed: bool) -> &'static str {
+    if shadowed {
         "secondary_shadowed_fragment"
     } else {
         "secondary_fragment"
-    };
-    [vertex, fragment].map(|plain| super::laid::entry(plain, prepared.laid.is_some()))
+    }
 }
 
 impl SecondaryPrepared {
@@ -310,14 +222,18 @@ impl SecondaryPrepared {
         .key(self.key)
     }
 
-    fn new(
-        prepared: &PreparedSynthetic,
-        queue: &wgpu::Queue,
+    pub(super) fn new(
+        raster: &RasterInputs<'_>,
         index: u32,
         extent: [u32; 2],
-        sources: &[super::SyntheticPointLight],
-    ) -> Result<Self, SecondaryViewError> {
-        let device = prepared.capabilities.device();
+        lighting: lighting::Lighting,
+        aerial: Option<crate::atmosphere::SecondaryAerial>,
+        sun: Option<sun::Sun>,
+    ) -> Self {
+        let device = raster.device;
+        let queue = raster.queue;
+        let variant = raster.variant;
+        let shadowed = variant.shadows == crate::render_config::SunShadows::Enabled;
         let buffer = |label, size| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -333,24 +249,24 @@ impl SecondaryPrepared {
             &colour,
             &depth,
             buffer("secondary view record", RECORD_BYTES),
-            prepared.view_sample.camera_position(),
-            prepared.key.device_generation,
+            raster.camera,
+            raster.key.device_generation,
         );
         let mut entries = super::forward::view_entries(
-            prepared.bucket_route.is_some(),
-            prepared.camera_culling(),
-            prepared
-                .shadow
-                .is_some()
-                .then_some(wgpu::ShaderStages::FRAGMENT),
-            prepared.air_shadow.is_some(),
+            raster.route.is_some(),
+            raster.visibility.map_or(
+                crate::capabilities::culling::CullMode::Direct,
+                crate::visibility::VisibilityPrepared::mode,
+            ),
+            sun.is_some().then_some(wgpu::ShaderStages::FRAGMENT),
+            raster.air_shadow,
         );
         entries.push(binding::uniform(
             6,
             wgpu::ShaderStages::FRAGMENT,
             RECORD_BYTES,
         ));
-        if prepared.shadow.is_some() {
+        if sun.is_some() {
             let mut height = *entries
                 .iter()
                 .find(|entry| entry.binding == 3)
@@ -362,59 +278,24 @@ impl SecondaryPrepared {
             label: Some(PASS),
             entries: &entries,
         });
-        let instances = prepared.pipeline.get_bind_group_layout(3);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(PASS),
             bind_group_layouts: &[
                 Some(&layout),
-                Some(&prepared.map_light_layout),
-                Some(&prepared.surface.material_layout),
-                Some(&instances),
+                Some(raster.light_layout),
+                Some(raster.material_layout),
+                Some(&raster.instance_layout),
             ],
             immediate_size: 0,
         });
-        let variant = crate::shaders::SceneVariant {
-            lighting: prepared.atmosphere.as_ref().map_or(
-                crate::atmosphere::overlay::Lighting::Clear,
-                crate::atmosphere::AtmospherePrepared::overlay_lighting,
-            ),
-            atmosphere: crate::shaders::AtmosphereVariant::new(
-                prepared.atmosphere.is_some(),
-                prepared.air_shadow.is_some(),
-            ),
-            cloud: prepared.forward_weather.cloud,
-            charts: prepared.forward_weather.charts,
-            wetness: prepared
-                .wetness
-                .as_ref()
-                .map(crate::wetness::PreparedWetness::program),
-            sun_path: prepared
-                .sun_path
-                .as_ref()
-                .map(crate::sun_path::SunPathTarget::source),
-            shadows: prepared.shadowed().into(),
-            mapped_sun: crate::render_config::MappedSunFilter::for_secondary_view(
-                prepared.capabilities().adapter().backend,
-            ),
-            sun: crate::capabilities::SunShadowMethod::Maps,
-            lamps: None,
-            soft_sun: false,
-            occlusion: None,
-            bounce: false,
-            probes: false,
-            translucent: prepared.translucent,
-            reflections: false,
-            laid: prepared.laid.is_some(),
-            view_sheet: prepared.monitors.is_some(),
-            rain: prepared
-                .shadow
-                .as_ref()
-                .is_some_and(super::ShadowPrepared::has_rain),
-        };
         let (source, shader) = crate::features::programs::Shader::SecondaryScene(variant)
             .compile_with_source(device, PASS, false);
         let source = variant.contributed(crate::features::programs::Shader::SecondaryScene, source);
-        let [vertex_entry, fragment_entry] = pass_entries(prepared);
+        let [vertex_entry, fragment_entry] = pass_entries(
+            raster.route.is_some() || raster.visibility.is_some(),
+            shadowed,
+            variant.laid,
+        );
         let pipelines = [
             super::buckets::PipelineClass::Ordinary,
             super::buckets::PipelineClass::Mirrored,
@@ -453,36 +334,17 @@ impl SecondaryPrepared {
                 cache: None,
             })
         });
-        let aerial = prepared
-            .atmosphere
-            .as_ref()
-            .map(|world| world.secondary_aerial(device, queue));
-        let lighting = lighting::Lighting::new(
-            prepared,
-            queue,
-            sources,
-            aerial
-                .as_ref()
-                .map(crate::atmosphere::SecondaryAerial::sampled),
-        )?;
-        let culling = prepared.visibility.as_ref().map(|world| {
+        let culling = raster.visibility.map(|world| {
             (
                 SecondaryVisibility::new(world, device, handle.record()),
                 world.member_target(
                     device,
-                    (
-                        &view,
-                        prepared.instance_upload.buffer(),
-                        prepared.history.serial_buffer(),
-                    ),
-                    prepared
-                        .bucket_route
-                        .as_ref()
-                        .map(super::BucketRoute::member_inputs),
+                    (&view, raster.instances, raster.serials),
+                    raster.route.map(super::BucketRoute::member_inputs),
                 ),
             )
         });
-        Ok(Self {
+        Self {
             handle,
             queue: queue.clone(),
             view,
@@ -490,22 +352,18 @@ impl SecondaryPrepared {
             layout,
             pipelines,
             shader_config: crate::render_config::SceneShaderConfig::for_draw(variant, true),
+            fragment_entry: secondary_fragment(shadowed),
             source: source.into(),
             key: PipelineRole::Secondary {
                 view: index,
                 stage: Stage::Opaque,
             }
-            .key(prepared.key),
+            .key(raster.key),
             lighting,
             aerial,
-            sun: prepared
-                .shadow
-                .as_ref()
-                .map(|world| sun::Sun::new(world, prepared, queue))
-                .transpose()
-                .map_err(|_| SecondaryViewError::RecordLimit)?,
+            sun,
             culling,
-        })
+        }
     }
 
     pub(super) fn target(
@@ -570,7 +428,7 @@ impl SecondaryPrepared {
         })
     }
 
-    fn append(
+    pub(super) fn append(
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
@@ -671,7 +529,7 @@ impl SecondaryPrepared {
         Ok((Resources { colour, depth, sun }, reads))
     }
 
-    fn upload(
+    pub(super) fn upload(
         &self,
         request: &SecondaryViewRequest,
         view: &SyntheticView,
@@ -738,30 +596,27 @@ impl SecondaryPrepared {
     pub(super) fn surface<'a>(
         &'a self,
         index: usize,
-        prepared: &'a PreparedSynthetic,
+        light_layout: &'a wgpu::BindGroupLayout,
+        material_layout: &'a wgpu::BindGroupLayout,
     ) -> SecondarySceneSurface<'a> {
         SecondarySceneSurface {
             index,
             shader_config: self.shader_config,
             shader_source: &self.source,
             view_layout: &self.layout,
-            light_layout: &prepared.map_light_layout,
-            material_layout: &prepared.surface.material_layout,
-            fragment_entry: if prepared.shadowed() {
-                "secondary_shadowed_fragment"
-            } else {
-                "secondary_fragment"
-            },
+            light_layout,
+            material_layout,
+            fragment_entry: self.fragment_entry,
             colour_format: SCENE_FORMAT,
             depth_format: DEPTH_FORMAT,
             shadow: self.sun.as_ref().map(|sun| sun.prepared.surface()),
         }
     }
-    fn camera(prepared: &PreparedSynthetic, request: &SecondaryViewRequest) -> SyntheticView {
-        let main = prepared
-            .pending_view
-            .as_ref()
-            .unwrap_or(&prepared.view_sample);
+    pub(super) fn requested(&self) -> Option<SecondaryViewRequest> {
+        self.handle.asked()
+    }
+
+    pub(super) fn camera(main: &SyntheticView, request: &SecondaryViewRequest) -> SyntheticView {
         if main.raster_jitter_enabled() {
             request
                 .camera
@@ -773,33 +628,7 @@ impl SecondaryPrepared {
     }
 }
 
-type UploadViews = ([SecondaryViewFrame; SecondaryViewSlot::MAX_COUNT], usize);
-
-impl PreparedSynthetic {
-    pub(super) fn upload_secondary_views(&self) -> Result<UploadViews, RenderError> {
-        upload_views(
-            self.secondary.iter().map(|slot| slot.handle.asked()),
-            self.shadow
-                .as_ref()
-                .map(super::shadow::ShadowPrepared::inputs)
-                .as_ref(),
-            |index, request| {
-                let camera = SecondaryPrepared::camera(self, request);
-                let record = self.secondary[index].upload(
-                    request,
-                    &camera,
-                    f32::from_bits(self.exposure_bits),
-                    self.view_id.audience(),
-                );
-                let casters = self
-                    .shadow
-                    .as_ref()
-                    .map(|shadow| shadow.receiver_casters(camera.raster_projection()));
-                (record, casters)
-            },
-        )
-    }
-}
+pub(super) type UploadViews = ([SecondaryViewFrame; SecondaryViewSlot::MAX_COUNT], usize);
 
 /// Compact only after assigning the stable surface index.
 pub(super) fn upload_views(
@@ -833,215 +662,129 @@ pub(super) fn upload_views(
     Ok((frames, count))
 }
 
-impl SceneContext<'_> {
-    pub(super) fn secondary_stage(
-        &mut self,
-        index: usize,
-        stage: Stage,
+impl SecondaryPrepared {
+    pub(super) fn visibility(
+        &self,
+        world: &crate::visibility::VisibilityPrepared,
+        encoder: &mut wgpu::CommandEncoder,
+        generation: u64,
         compiled: &CompiledPass,
+        timings: Option<&mut crate::timing::GpuTimings>,
     ) -> Result<(), RenderError> {
-        match stage {
-            Stage::Opaque => self.secondary(index, compiled),
-            Stage::Casters => self.secondary_casters(index, compiled),
-            Stage::Visibility => {
-                let prepared = self.prepared;
-                let slot = &prepared.secondary[index];
-                let Some(_) = slot.handle.asked() else {
-                    return Ok(());
-                };
-                let (culling, target) = slot
-                    .culling
-                    .as_ref()
-                    .ok_or(RenderError::GraphPassMismatch)?;
-                culling
-                    .encode(
-                        prepared
-                            .visibility
-                            .as_ref()
-                            .ok_or(RenderError::GraphPassMismatch)?,
-                        target,
-                        self.encoder,
-                        self.generation,
-                        compiled,
-                        self.timings.as_deref_mut(),
-                    )?
-                    .then_some(())
-                    .ok_or(RenderError::GraphPassMismatch)
-            }
-            Stage::Sun(layer) => self.secondary_sun(index, layer as usize, compiled),
-            Stage::Clusters => {
-                let prepared = self.prepared;
-                let slot = &prepared.secondary[index];
-                let Some(request) = slot.handle.asked() else {
-                    return Ok(());
-                };
-                let view = SecondaryPrepared::camera(prepared, &request);
-                slot.lighting
-                    .update(&slot.queue, &prepared.secondary_sources, &view)?;
-                slot.lighting.encode(
-                    self.encoder,
-                    self.generation,
-                    compiled,
-                    self.timings.as_deref_mut(),
-                )
-            }
-            Stage::Aerial => {
-                let prepared = self.prepared;
-                let slot = &prepared.secondary[index];
-                let Some(request) = slot.handle.asked() else {
-                    return Ok(());
-                };
-                let view = SecondaryPrepared::camera(prepared, &request);
-                let mut observer = view.camera_position()[1];
-                if request.air == ViewAir::Plane
-                    && let Some(plane) = request.clip
-                {
-                    let equation = plane.equation();
-                    let camera = view.camera_position();
-                    let side = equation[0] * camera[0]
-                        + equation[1] * camera[1]
-                        + equation[2] * camera[2]
-                        + equation[3];
-                    if side < 0.0 {
-                        observer = -equation[3] / equation[1];
-                    }
-                }
-                let aerial = slot.aerial.as_ref().ok_or(RenderError::GraphPassMismatch)?;
-                let world = prepared
-                    .atmosphere
-                    .as_ref()
-                    .ok_or(RenderError::GraphPassMismatch)?;
-                aerial.update(&slot.queue, world, &view.atmosphere_camera(), observer);
-                aerial.encode(
-                    self.encoder,
-                    self.generation,
-                    compiled,
-                    self.timings.as_deref_mut(),
-                )
-            }
-        }
-    }
-    pub(super) fn secondary(
-        &mut self,
-        index: usize,
-        compiled: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        let prepared = self.prepared;
-        let slot = &prepared.secondary[index];
-        let Some(request) = slot.handle.asked() else {
-            return Ok(());
-        };
-        let view = SecondaryPrepared::camera(prepared, &request);
-        if !slot.lighting.gpu {
-            slot.lighting
-                .update(&slot.queue, &prepared.secondary_sources, &view)?;
-        }
-        if let Some(sun) = &slot.sun {
-            sun.prepared.write_secondary(
-                prepared
-                    .shadow
-                    .as_ref()
-                    .ok_or(RenderError::GraphPassMismatch)?,
-                &request.camera,
-                (request.cascades, request.shadow_reach),
-                self.contribution
-                    .as_deref()
-                    .and_then(crate::features::entry::FeatureShadows::shadow_bounds),
-            )?;
-        }
-        let ids = &self.graph_ids.secondary[index];
-        let secondary_contrib = self
-            .contribution
-            .as_deref()
-            .is_some_and(crate::features::entry::FeatureCameras::secondary_views_enabled);
-        let owners = self.timings.as_ref().map(|_| {
-            prepared.contribution_owners().resolve_fused(
-                crate::timing::FusedPassRole::SecondaryOpaque,
-                prepared.has_synthetic_geometry(),
-                false,
-                secondary_contrib,
-            )
-        });
-        let mut pass = compiled
-            .begin_render_with_owners(
-                self.encoder,
-                [Some(GraphColorAttachment {
-                    resource: &ids.colour,
-                    range: 0..1,
-                    view: slot.handle.colour(),
-                    clear: wgpu::Color::TRANSPARENT,
-                })],
-                Some(GraphDepthAttachment {
-                    resource: &ids.depth,
-                    range: 0..1,
-                    view: slot.handle.depth(),
-                    clear: 0.0,
-                    renewed: false,
-                }),
-                self.generation,
-                self.timings.as_deref_mut(),
-                owners.as_ref(),
-            )?
+        let (culling, target) = self
+            .culling
+            .as_ref()
             .ok_or(RenderError::GraphPassMismatch)?;
-        pass.set_viewport(
-            0.0,
-            0.0,
-            request.extent[0] as f32,
-            request.extent[1] as f32,
-            0.0,
-            1.0,
-        );
-        pass.set_bind_group(1, &slot.lighting.groups[self.exposure_side], &[]);
-        pass.set_bind_group(2, &prepared.materials, &[]);
-        pass.set_bind_group(3, prepared.history.read_group(), &[]);
-        if let Some(route) = &prepared.bucket_route {
-            route.draw_secondary(
-                &mut pass,
-                &self.target.secondary[index],
-                &prepared.mesh_arena,
-                &slot.pipelines,
-                slot.culling.as_ref().map(|(_, target)| target.args()),
-                prepared
-                    .row_materials
-                    .as_ref()
-                    .map(|rows| (rows, &prepared.materials)),
-            )?;
-        } else {
-            pass.set_pipeline(
-                &slot.pipelines[if prepared.instance_upload.two_sided_count() == 0 {
-                    0
-                } else {
-                    2
-                }],
-            );
-            pass.set_bind_group(0, &self.target.secondary[index], &[0]);
-            let buffers = prepared
-                .mesh_arena
-                .buffers()
-                .ok_or(RenderError::GraphPassMismatch)?;
-            pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
-            if let Some((_, target)) = &slot.culling {
-                pass.draw_indexed_indirect(target.args(), 0);
-            } else {
-                for rows in prepared.instance_upload.draw_ranges() {
-                    pass.draw_indexed(prepared.cube_draw.0.clone(), prepared.cube_draw.1, rows);
-                }
+        culling
+            .encode(world, target, encoder, generation, compiled, timings)?
+            .then_some(())
+            .ok_or(RenderError::GraphPassMismatch)
+    }
+
+    pub(super) fn clusters(
+        &self,
+        view: &SyntheticView,
+        sources: &[super::SyntheticPointLight],
+        encoder: &mut wgpu::CommandEncoder,
+        generation: u64,
+        compiled: &CompiledPass,
+        timings: Option<&mut crate::timing::GpuTimings>,
+    ) -> Result<(), RenderError> {
+        self.lighting.update(&self.queue, sources, view)?;
+        self.lighting.encode(encoder, generation, compiled, timings)
+    }
+
+    pub(super) fn update_aerial(
+        &self,
+        request: &SecondaryViewRequest,
+        view: &SyntheticView,
+        world: &crate::atmosphere::AtmospherePrepared,
+    ) -> Result<&crate::atmosphere::SecondaryAerial, RenderError> {
+        let mut observer = view.camera_position()[1];
+        if request.air == ViewAir::Plane
+            && let Some(plane) = request.clip
+        {
+            let equation = plane.equation();
+            let camera = view.camera_position();
+            let side = equation[0] * camera[0]
+                + equation[1] * camera[1]
+                + equation[2] * camera[2]
+                + equation[3];
+            if side < 0.0 {
+                observer = -equation[3] / equation[1];
             }
         }
-        if let Some(contribution) = self
-            .contribution
-            .as_deref()
-            .filter(|entry| entry.secondary_views_enabled())
-        {
-            let offsets: &[u32] = if prepared.bucket_route.is_some() {
-                &[0, 0]
-            } else {
-                &[0]
-            };
-            pass.set_bind_group(0, &self.target.secondary[index], offsets);
-            contribution.draw_secondary(index, &mut pass);
+        let aerial = self.aerial.as_ref().ok_or(RenderError::GraphPassMismatch)?;
+
+        aerial.update(&self.queue, world, &view.atmosphere_camera(), observer);
+        Ok(aerial)
+    }
+
+    pub(super) fn cpu_lights(
+        &self,
+        view: &SyntheticView,
+        sources: &[super::SyntheticPointLight],
+    ) -> Result<(), RenderError> {
+        if !self.lighting.gpu {
+            self.lighting.update(&self.queue, sources, view)?;
         }
         Ok(())
+    }
+
+    pub(super) fn shadow(&self) -> Option<&super::ShadowPrepared> {
+        self.sun.as_ref().map(|sun| &sun.prepared)
+    }
+
+    pub(super) fn caster_culling(
+        &self,
+    ) -> Option<&(
+        crate::visibility::casters::CasterCulling,
+        Vec<wgpu::BindGroup>,
+    )> {
+        self.sun.as_ref()?.culling.as_ref()
+    }
+
+    pub(super) fn begin<'a>(
+        &self,
+        recording: PassRecording<'a>,
+        ids: &Resources,
+        extent: [u32; 2],
+        exposure_side: usize,
+        owners: Option<&crate::timing::PassOwners>,
+    ) -> Result<wgpu::RenderPass<'a>, RenderError> {
+        let mut pass = recording.render_with_owners(
+            [Some(GraphColorAttachment {
+                resource: &ids.colour,
+                range: 0..1,
+                view: self.handle.colour(),
+                clear: wgpu::Color::TRANSPARENT,
+            })],
+            Some(GraphDepthAttachment {
+                resource: &ids.depth,
+                range: 0..1,
+                view: self.handle.depth(),
+                clear: 0.0,
+                renewed: false,
+            }),
+            owners,
+        )?;
+        pass.set_viewport(0.0, 0.0, extent[0] as f32, extent[1] as f32, 0.0, 1.0);
+        pass.set_bind_group(1, &self.lighting.groups[exposure_side], &[]);
+        Ok(pass)
+    }
+
+    pub(super) fn pipelines(&self) -> &[crate::device::RenderPipeline; 3] {
+        &self.pipelines
+    }
+
+    pub(super) fn indirect(&self) -> Option<&wgpu::Buffer> {
+        self.culling.as_ref().map(|(_, target)| target.args())
+    }
+}
+
+impl Resources {
+    pub(super) fn sun(&self) -> Result<&ResourceId, RenderError> {
+        self.sun.as_ref().ok_or(RenderError::GraphPassMismatch)
     }
 }
 

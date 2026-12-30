@@ -12,7 +12,7 @@ use super::{
     CompiledPass, FeatureEntry, GpuTimings, GraphColorAttachment, GraphDepthAttachment,
     OffscreenTarget, PreparedSynthetic, RenderError, TargetResources,
 };
-pub(super) use light::{AerialBindings, LightBindings};
+pub(super) use light::LightBindings;
 
 impl PreparedSynthetic {
     pub(super) fn draws_dry_material(&self) -> bool {

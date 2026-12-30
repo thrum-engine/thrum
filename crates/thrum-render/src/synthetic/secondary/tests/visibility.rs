@@ -83,12 +83,12 @@ fn secondary_visibility_is_its_own_frustum_even_when_main_uses_occlusion() {
             let request = SecondaryViewRequest::new(&camera(-2.0), [64, 64], None, ViewAir::Camera)
                 .expect("request");
             let mut asker = Asker {
-                slot: prepared.secondary_handles[0].clone(),
+                slot: prepared.secondary.handles()[0].clone(),
                 request: Some(request),
             };
             let (pixels, main) = render(&device, &queue, &prepared, &target, &mut asker);
             assert!(pixels.iter().filter(|p| p[3] > 0.0).count() > 100);
-            let args = prepared.secondary[0]
+            let args = prepared.secondary.slots()[0]
                 .culling
                 .as_ref()
                 .expect("view culling")

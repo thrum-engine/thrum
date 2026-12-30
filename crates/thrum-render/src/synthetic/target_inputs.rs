@@ -207,7 +207,7 @@ impl PreparedSynthetic {
             effect_graph: self.effect_graph.clone(),
             visibility: self.visibility.clone(),
             stars: self.stars.clone(),
-            secondary: self.secondary.clone(),
+            secondary: self.secondary.slots().to_vec(),
         }
     }
 

@@ -1,10 +1,9 @@
 //! Independent cascade targets and fits, with the world's height layer read
 //! through a separate binding. No camera-visible list supplies these draws.
 use super::{
-    Access, AccessKind, BTreeSet, CompiledPass, FrameGraph, PassScope, PipelineKey, RenderError,
-    ResourceDescriptor, ResourceId, ResourceScope, SceneContext,
+    Access, AccessKind, BTreeSet, FrameGraph, PassScope, PipelineKey, RenderError,
+    ResourceDescriptor, ResourceId, ResourceScope,
 };
-use crate::features::entry::FeatureShadows;
 use crate::graph::PassBody;
 use crate::pass_key::{PassKey, PipelineRole, SecondaryStage};
 use crate::synthetic::{history_gpu, shadow};
@@ -13,19 +12,28 @@ use crate::visibility::casters::{CasterCulling, CasterInputs};
 pub(super) const PASS: &str = "secondary view Sun cascade";
 const CULL_PASS: &str = "secondary view Sun caster cull";
 #[derive(Clone)]
-pub(super) struct Sun {
+pub(in crate::synthetic) struct Sun {
     pub(super) prepared: shadow::ShadowPrepared,
     texture: wgpu::Texture,
     pub(super) culling: Option<(CasterCulling, Vec<wgpu::BindGroup>)>,
 }
 
+/// Only bucketed, culled geometry needs private caster lists.
+/// Each slot reuses the same immutable mesh records while its lists are built.
+pub(in crate::synthetic) struct CasterGeometry<'a> {
+    pub(in crate::synthetic) route: &'a crate::synthetic::BucketRoute,
+    pub(in crate::synthetic) meshes: Vec<crate::visibility::MeshRecord>,
+    pub(in crate::synthetic) instances: &'a wgpu::Buffer,
+    pub(in crate::synthetic) serials: &'a wgpu::Buffer,
+}
+
 impl Sun {
-    pub(super) fn new(
+    pub(in crate::synthetic) fn new(
         world: &shadow::ShadowPrepared,
-        scene: &super::PreparedSynthetic,
+        device: &crate::device::PipelineDevice,
+        geometry: Option<&CasterGeometry<'_>>,
         queue: &wgpu::Queue,
     ) -> Result<Self, RenderError> {
-        let device = scene.capabilities.device();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(PASS),
             size: wgpu::Extent3d {
@@ -41,19 +49,17 @@ impl Sun {
             view_formats: &[],
         });
         let prepared = world.secondary(device, shadow::ShadowTarget::new(&texture));
-        let culling = match (&scene.bucket_route, &scene.visibility) {
-            (Some(route), Some(_)) => {
+        let culling = match geometry {
+            Some(geometry) => {
+                let route = geometry.route;
                 let mut culling = CasterCulling::new(
                     device,
                     queue,
-                    &scene
-                        .mesh_arena
-                        .visibility_records()
-                        .map_err(RenderError::Arena)?,
+                    &geometry.meshes,
                     route.shape()?,
                     &CasterInputs {
-                        instances: scene.instance_upload.buffer(),
-                        serials: scene.history.serial_buffer(),
+                        instances: geometry.instances,
+                        serials: geometry.serials,
                         members: route.member_inputs(),
                         views: prepared
                             .caster_views()
@@ -82,7 +88,7 @@ impl Sun {
                     .collect();
                 Some((culling, groups))
             }
-            _ => None,
+            None => None,
         };
         Ok(Self {
             prepared,
@@ -226,168 +232,89 @@ impl Sun {
     }
 }
 
-impl SceneContext<'_> {
-    pub(super) fn secondary_casters(
-        &mut self,
-        index: usize,
-        pass: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        let scene = self.prepared;
-        let slot = &scene.secondary[index];
-        let Some(request) = slot.handle.asked().filter(|request| request.cascades != 0) else {
-            return Ok(());
-        };
-        let sun = slot.sun.as_ref().ok_or(RenderError::GraphPassMismatch)?;
-        sun.prepared.write_secondary(
-            scene
-                .shadow
-                .as_ref()
-                .ok_or(RenderError::GraphPassMismatch)?,
-            &request.camera,
-            (request.cascades, request.shadow_reach),
-            self.contribution
-                .as_deref()
-                .and_then(FeatureShadows::shadow_bounds),
-        )?;
-        sun.culling
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .0
-            .encode_layers(
-                self.encoder,
-                self.generation,
-                pass,
-                self.timings.as_deref_mut(),
-                0..request.cascades as usize,
-            )?
-            .then_some(())
-            .ok_or(RenderError::GraphPassMismatch)
-    }
+pub(in crate::synthetic) type Layers =
+    [(glam::Mat4, shadow::kept::Patch); shadow::SECONDARY_LAYERS as usize];
 
-    pub(super) fn secondary_sun(
-        &mut self,
+/// The caster pass, every active layer and the opaque reader need the
+/// same fit. Keep it only for the current slot in this recording.
+pub(in crate::synthetic) struct Drawings {
+    index: usize,
+    request: crate::features::views::SecondaryViewRequest,
+    bounds: Option<[[f32; 3]; 2]>,
+    layers: Layers,
+}
+
+impl Drawings {
+    pub(in crate::synthetic) fn for_slot<'a>(
+        current: &'a mut Option<Self>,
         index: usize,
-        layer: usize,
-        pass: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        let prepared = self.prepared;
-        let slot = &prepared.secondary[index];
-        let Some(request) = slot.handle.asked() else {
-            return Ok(());
-        };
-        let (cascade, sample) = shadow::layer_sample(layer, shadow::SECONDARY_CASCADES as usize);
-        if cascade >= request.cascades as usize
-            || (sample != 0
-                && cascade
-                    >= shadow::outline_count(request.cascades, request.shadow_reach) as usize)
-        {
-            return Ok(());
-        }
-        let sun = slot.sun.as_ref().ok_or(RenderError::GraphPassMismatch)?;
-        let world = prepared
-            .shadow
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let drawings = sun.prepared.write_secondary(
-            world,
-            &request.camera,
-            (request.cascades, request.shadow_reach),
-            self.contribution
-                .as_deref()
-                .and_then(FeatureShadows::shadow_bounds),
-        )?;
-        let (matrix, patch) = drawings[layer];
-        let arena = prepared
-            .mesh_arena
-            .buffers()
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let (indices, base_vertex) = prepared.cube_draw.clone();
-        let cube = [shadow::CasterDraw {
-            bucket: 0,
-            member_offset: 0,
-            indices,
-            base_vertex,
-            instances: prepared.instance_upload.active_count(),
-        }];
-        let casters = shadow::CasterDraws {
-            indices: &arena.indices,
-            two_sided: prepared.instance_upload.two_sided_count() != 0,
-            members: prepared.shadow_members.as_ref(),
-            culled: match &sun.culling {
-                Some((culling, groups)) => Some((
-                    &groups[cascade],
-                    culling
-                        .lists()
-                        .nth(cascade)
-                        .ok_or(RenderError::GraphPassMismatch)?
-                        .1,
-                )),
-                None => None,
-            },
-            draws: prepared
-                .bucket_route
-                .as_ref()
-                .map_or(&cube, super::super::BucketRoute::caster_draws),
-        };
-        let culled = casters.culled.is_some();
-        let synthetic = casters
-            .draws
-            .iter()
-            .any(|draw| shadow::caster_command(draw, culled).is_some());
-        let contribution = self
-            .contribution
-            .as_deref()
-            .filter(|entry| entry.secondary_views_enabled())
-            .map(|entry| {
-                let cascade = shadow::layer_volume(Some(index), layer, matrix);
-                shadow::CasterContribution::Secondary(entry, index, cascade.within(patch.corners()))
+        request: &crate::features::views::SecondaryViewRequest,
+        bounds: Option<crate::features::shadow::bounds::ShadowBounds>,
+        upload: impl FnOnce() -> Result<Layers, RenderError>,
+    ) -> Result<&'a Layers, RenderError> {
+        let corners = bounds.map(crate::features::shadow::bounds::ShadowBounds::corners);
+        if current.as_ref().is_none_or(|old| {
+            old.index != index || old.request != *request || old.bounds != corners
+        }) {
+            *current = Some(Self {
+                index,
+                request: *request,
+                bounds: corners,
+                layers: upload()?,
             });
-        let shadow_owners = self.timings.as_ref().map(|_| {
-            let live_contrib = self
-                .contribution
-                .as_deref()
-                .filter(|entry| entry.secondary_views_enabled())
-                .map(|entry| entry.pass_owners(crate::timing::ContributedPass::SecondaryShadow));
-            crate::timing::ContributionOwners::resolve_fused_live(
-                crate::timing::FusedPassRole::SecondaryShadow,
-                synthetic,
-                false,
-                live_contrib.as_ref(),
-            )
-        });
-        let draw = shadow::LayerDraw {
-            target: sun.prepared.maps(),
-            index: layer,
-            renewed: true,
-            sheets: [
-                Some(shadow::SheetDraw {
-                    sheet: cascade,
-                    patch,
-                    casters,
-                    contribution,
-                }),
-                None,
-                None,
-            ],
+        }
+        Ok(&current.as_ref().expect("prepared slot").layers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::{
+        shadow::bounds::ShadowBounds,
+        views::{SecondaryViewRequest, ViewAir},
+    };
+    use crate::synthetic::SyntheticView;
+    use std::cell::Cell;
+
+    #[test]
+    fn only_a_matching_slot_in_this_recording_reuses_an_uploaded_fit() {
+        let camera = SyntheticView::perspective(
+            [0.0, 6.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            0.8,
+            1.0,
+            0.1,
+            100.0,
+        )
+        .unwrap();
+        let request = SecondaryViewRequest::new(&camera, [64; 2], None, ViewAir::Camera).unwrap();
+        let mut changed = request;
+        changed.cascades = 2;
+        let bounds = ShadowBounds::new([0.0; 3], [1.0; 3]);
+        let calls = Cell::new(0);
+        let fit = || {
+            calls.set(calls.get() + 1);
+            Ok([(glam::Mat4::IDENTITY, shadow::kept::Patch::WHOLE);
+                shadow::SECONDARY_LAYERS as usize])
         };
-        sun.prepared
-            .encode_layer(
-                self.encoder,
-                prepared.history.read_group(),
-                &draw,
-                shadow::LayerPass {
-                    compiled: pass,
-                    resource: self.graph_ids.secondary[index]
-                        .sun
-                        .as_ref()
-                        .ok_or(RenderError::GraphPassMismatch)?,
-                    generation: self.generation,
-                    timings: self
-                        .timings
-                        .as_deref_mut()
-                        .map(|timings| (timings, shadow_owners.as_ref())),
-                },
-            )
-            .map(|_| ())
+        let mut recording = None;
+        for _ in 0..4 {
+            Drawings::for_slot(&mut recording, 0, &request, None, fit).unwrap();
+        }
+        assert_eq!(calls.get(), 1);
+        Drawings::for_slot(&mut recording, 1, &request, None, fit).unwrap();
+        Drawings::for_slot(&mut recording, 1, &changed, None, fit).unwrap();
+        Drawings::for_slot(&mut recording, 1, &changed, bounds, fit).unwrap();
+        assert_eq!(calls.get(), 4);
+        let rejected = Drawings::for_slot(&mut recording, 1, &request, bounds, || {
+            Err(RenderError::GraphPassMismatch)
+        });
+        assert!(rejected.is_err());
+        Drawings::for_slot(&mut recording, 1, &request, bounds, fit).unwrap();
+        assert_eq!(calls.get(), 5);
+        Drawings::for_slot(&mut None, 1, &request, bounds, fit).unwrap();
+        assert_eq!(calls.get(), 6);
     }
 }

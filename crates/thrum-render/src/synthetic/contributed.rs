@@ -230,7 +230,7 @@ impl PreparedSynthetic {
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
             ray_build_probe: self.ray_build_probe(),
             secondary_surfaces: Vec::new(),
-            secondary_views: &self.secondary_handles,
+            secondary_views: self.secondary.handles(),
             sun_optical_depth: self.cloud.is_some(),
             wetness: self.wetness.as_ref(),
             rain: self
@@ -340,9 +340,12 @@ impl PreparedSynthetic {
         if enabled {
             surface.secondary_surfaces = self
                 .secondary
+                .slots()
                 .iter()
                 .enumerate()
-                .map(|(index, slot)| slot.surface(index, self))
+                .map(|(index, slot)| {
+                    slot.surface(index, &self.map_light_layout, &self.surface.material_layout)
+                })
                 .collect();
         }
         surface
