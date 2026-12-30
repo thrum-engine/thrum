@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Missing or unfamiliar cfg keys are conservative. In particular a dependency on a
 /// proc macro's build host must not disappear just because the game is for the web.
-fn enabled(test: &syn::Meta, web: bool) -> Option<bool> {
+pub(super) fn enabled(test: &syn::Meta, web: bool) -> Option<bool> {
     use syn::{Expr, Lit, Meta, Token, punctuated::Punctuated};
     let name = test.path().get_ident()?.to_string();
     let arch = if web {
@@ -93,7 +93,10 @@ fn applies(kind: &Value, web: bool) -> bool {
 }
 
 /// Keep host and target visits separate. A crate can be used in both roles.
-pub(super) fn packages<'a>(cargo: &'a Cargo<'_>, precompiled: bool) -> Result<Vec<&'a Value>> {
+pub(super) fn packages<'a>(
+    cargo: &'a Cargo<'_>,
+    precompiled: bool,
+) -> Result<Vec<(&'a Value, bool)>> {
     let index = |list: &'a Value| {
         list.as_array()
             .into_iter()
@@ -119,16 +122,16 @@ pub(super) fn packages<'a>(cargo: &'a Cargo<'_>, precompiled: bool) -> Result<Ve
         if precompiled && package["name"] == source::GAME_CRATE {
             continue;
         }
-        if package["source"].is_null() {
-            local.insert(id, package);
-        }
-        let Some(node) = graph.get(id) else { continue };
         let web = web
             && !package["targets"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .any(|target| crate::rules::has_kind(target, "proc-macro"));
+        if package["source"].is_null() {
+            local.insert((id, web), (package, web));
+        }
+        let Some(node) = graph.get(id) else { continue };
         if let Some(deps) = node["deps"].as_array() {
             for edge in deps {
                 let Some(next) = edge["pkg"].as_str() else {

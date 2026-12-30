@@ -17,7 +17,7 @@ pub(crate) struct Sources(Vec<Root>);
 #[derive(PartialEq, Eq)]
 struct Root {
     manifest: PathBuf,
-    libraries: Vec<PathBuf>,
+    libraries: Vec<(PathBuf, bool)>,
     direct: bool,
     build: bool,
 }
@@ -26,7 +26,7 @@ impl Sources {
     pub(crate) fn new(cargo: &Cargo<'_>, precompiled: bool) -> Result<Self> {
         let rules = cargo.rules_package()?.map(|(_, package)| &package["id"]);
         let mut roots = Vec::new();
-        for package in resolution::packages(cargo, precompiled)? {
+        for (package, web) in resolution::packages(cargo, precompiled)? {
             let Some(name) = package["manifest_path"].as_str() else {
                 continue;
             };
@@ -42,13 +42,13 @@ impl Sources {
                         .any(|kind| has_kind(target, kind)))
                     && let Some(file) = target["src_path"].as_str()
                 {
-                    libraries.push(file.into());
+                    libraries.push((file.into(), web && !script));
                 }
             }
             if libraries.is_empty()
                 && let Some(root) = manifest.parent()
             {
-                libraries.push(root.join("src/lib.rs"));
+                libraries.push((root.join("src/lib.rs"), web));
             }
             let direct = package["id"] == cargo.game["id"] || Some(&package["id"]) == rules;
             roots.push(Root {
@@ -87,11 +87,11 @@ impl Sources {
             if !root.direct {
                 scan.read(&root.manifest, true);
             }
-            for path in &root.libraries {
+            for (path, web) in &root.libraries {
                 let Some(modules) = path.parent() else {
                     continue;
                 };
-                scan.module(root, path, modules);
+                scan.module(root, path, modules, *web);
             }
         }
         scan
@@ -134,7 +134,7 @@ impl Scan<'_> {
         bytes
     }
 
-    fn module(&mut self, root: &Root, path: &Path, modules: &Path) {
+    fn module(&mut self, root: &Root, path: &Path, modules: &Path, web: bool) {
         let Some(folder) = root.manifest.parent() else {
             return;
         };
@@ -166,6 +166,8 @@ impl Scan<'_> {
             root,
             file: path,
             modules,
+            beside: path.parent().unwrap_or(modules),
+            web,
         };
         if let Ok(file) = syn::parse_file(body) {
             visitor.visit_file(&file);
@@ -183,9 +185,89 @@ struct Edges<'a, 'h> {
     root: &'a Root,
     file: &'a Path,
     modules: &'a Path,
+    // At file scope #[path] is relative to the file. Inside an inline
+    // module it is relative to that module's directory. Includes always
+    // start from the physical source file.
+    beside: &'a Path,
+    web: bool,
+}
+
+#[derive(Default)]
+struct ModulePaths {
+    paths: BTreeSet<String>,
+    selected: bool,
+}
+
+impl ModulePaths {
+    // When a feature or a custom cfg is unknown, visit both alternatives.
+    // A definite #[path] rules out the implicit mod.rs and name.rs.
+    fn collect(&mut self, attr: &Meta, root: &Root, web: bool, certain: bool) -> Option<()> {
+        if attr.path().is_ident("path") {
+            let Meta::NameValue(pair) = attr else {
+                return None;
+            };
+            self.paths.insert(literal(&pair.value, root)?);
+            self.selected |= certain;
+        } else if attr.path().is_ident("cfg_attr") {
+            let Meta::List(args) = attr else {
+                return None;
+            };
+            let mut args = args
+                .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                .ok()?
+                .into_iter();
+            let enabled = resolution::enabled(&args.next()?, web);
+            if enabled != Some(false) {
+                for arg in args {
+                    self.collect(&arg, root, web, certain && enabled == Some(true))?;
+                }
+            }
+        }
+        Some(())
+    }
 }
 
 impl Edges<'_, '_> {
+    fn child(&mut self, item: &syn::ItemMod, explicit: Option<&str>) {
+        let name = item.ident.to_string();
+        let name = name.trim_start_matches("r#");
+        if let Some((_, items)) = &item.content {
+            let modules =
+                explicit.map_or_else(|| self.modules.join(name), |path| self.beside.join(path));
+            let mut nested = Edges {
+                modules: &modules,
+                beside: &modules,
+                web: self.web,
+                scan: &mut *self.scan,
+                root: self.root,
+                file: self.file,
+            };
+            for inner in items {
+                nested.visit_item(inner);
+            }
+        } else if let Some(path) = explicit {
+            let path = self.beside.join(path);
+            self.scan.module(
+                self.root,
+                &path,
+                path.parent().unwrap_or(self.beside),
+                self.web,
+            );
+        } else {
+            let folder = self.modules.join(name);
+            let file = self.modules.join(format!("{name}.rs"));
+            let inner = folder.join("mod.rs");
+            self.scan.paths.insert(file.clone());
+            self.scan.paths.insert(inner.clone());
+            self.scan.module(
+                self.root,
+                if file.is_file() { &file } else { &inner },
+                &folder,
+                self.web,
+            );
+        }
+    }
+
     fn nested(&mut self, stream: proc_macro2::TokenStream) {
         use proc_macro2::{TokenStream, TokenTree};
         let tokens: Vec<_> = stream.into_iter().collect();
@@ -223,39 +305,20 @@ impl<'s> Visit<'s> for Edges<'_, '_> {
         {
             return;
         }
-        let name = item.ident.to_string();
-        let name = name.trim_start_matches("r#");
-        let explicit = item.attrs.iter().find_map(|attr| match &attr.meta {
-            Meta::NameValue(pair) if pair.path.is_ident("path") => literal(&pair.value, self.root),
-            _ => None,
-        });
-        if let Some((_, items)) = &item.content {
-            let modules = self.modules.join(explicit.as_deref().unwrap_or(name));
-            let mut nested = Edges {
-                modules: &modules,
-                scan: &mut *self.scan,
-                root: self.root,
-                file: self.file,
-            };
-            for inner in items {
-                nested.visit_item(inner);
+        let mut paths = ModulePaths::default();
+        for attr in &item.attrs {
+            if paths
+                .collect(&attr.meta, self.root, self.web, true)
+                .is_none()
+            {
+                self.scan.complete = false;
             }
-        } else if let Some(path) = explicit {
-            let beside = self.file.parent().unwrap_or(self.modules);
-            let path = beside.join(path);
-            self.scan
-                .module(self.root, &path, path.parent().unwrap_or(beside));
-        } else {
-            let folder = self.modules.join(name);
-            let file = self.modules.join(format!("{name}.rs"));
-            let inner = folder.join("mod.rs");
-            self.scan.paths.insert(file.clone());
-            self.scan.paths.insert(inner.clone());
-            self.scan.module(
-                self.root,
-                if file.is_file() { &file } else { &inner },
-                &folder,
-            );
+        }
+        if !paths.selected {
+            self.child(item, None);
+        }
+        for path in &paths.paths {
+            self.child(item, Some(path));
         }
     }
 
@@ -279,8 +342,12 @@ impl<'s> Visit<'s> for Edges<'_, '_> {
         };
         let path = self.file.parent().unwrap_or(self.modules).join(name);
         if include {
-            self.scan
-                .module(self.root, &path, path.parent().unwrap_or(self.modules));
+            self.scan.module(
+                self.root,
+                &path,
+                path.parent().unwrap_or(self.modules),
+                self.web,
+            );
         } else {
             self.scan.read(&path, true);
         }

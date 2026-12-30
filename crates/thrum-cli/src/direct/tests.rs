@@ -414,3 +414,66 @@ fn only_resolved_sources_and_their_includes_retire_a_command() {
         assert!(present != first());
     });
 }
+
+#[test]
+fn the_watcher_and_compiler_follow_conditional_paths_and_inline_directories() {
+    let root = Folder::new("conditional");
+    let rustc = root.0.join("rustc");
+    fs::write(&rustc, "").unwrap();
+    with_game(&root.0, &rustc, &root.0, |cargo| {
+        let path = root.0.join("tides/src");
+        fs::create_dir_all(path.join("bank/weather")).unwrap();
+        fs::write(
+            path.join("lib.rs"),
+            r#"
+                #[cfg_attr(any(), path = "cold.rs")]
+                #[cfg_attr(all(), cfg_attr(all(), path = "chosen.rs"))]
+                mod clock;
+                mod bank;
+                #[cfg_attr(target_arch = "wasm32", path = "web.rs")]
+                mod platform;
+            "#,
+        )
+        .unwrap();
+        fs::write(
+            path.join("chosen.rs"),
+            r#"const PHASE: &str = include_str!("phase.txt");"#,
+        )
+        .unwrap();
+        fs::write(
+            path.join("bank.rs"),
+            r#"mod weather { #[path = "station.rs"] mod station; }"#,
+        )
+        .unwrap();
+        fs::write(
+            path.join("bank/weather/station.rs"),
+            r#"const MAP: &[u8] = include_bytes!("map.bin");"#,
+        )
+        .unwrap();
+        let used = ["phase.txt", "bank/weather/map.bin", "platform.rs"];
+        let unused = ["cold.rs", "clock.rs", "station.rs", "web.rs"];
+        for file in used.into_iter().chain(unused) {
+            fs::write(path.join(file), "// A").unwrap();
+        }
+        let watched = super::Sources::new(cargo, true).unwrap().files();
+        let inputs = || Inputs::read(cargo, cargo.directory, None, &[]).unwrap();
+        for file in used.into_iter().chain(unused) {
+            let before = inputs();
+            assert!(before.1);
+            let name = path.join(file);
+            fs::write(&name, "// B").unwrap();
+            assert_eq!(
+                watched.contains(&name),
+                used.contains(&file),
+                "watching {file}"
+            );
+            assert_eq!(before != inputs(), used.contains(&file), "hashing {file}");
+        }
+
+        let mut page = cargo.clone();
+        page.web = true;
+        let watched = super::Sources::new(&page, true).unwrap().files();
+        assert!(watched.contains(&path.join("web.rs")));
+        assert!(!watched.contains(&path.join("platform.rs")));
+    });
+}
