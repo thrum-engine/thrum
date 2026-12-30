@@ -144,12 +144,13 @@ impl LevelModels {
             .or_else(|| self.shelf.take_notice())
     }
 
-    /// The piece that a row of the scene belongs to.
+    /// Only occupied places can be named by a pending pixel question.
     #[cfg(feature = "dev")]
-    pub(super) fn piece_of(&self, row: u32) -> Option<u64> {
-        let place = row.checked_sub(self.first[0])? / PARTS;
-        let held = self.held.iter().find(|(_, of)| **of == place);
-        held.map(|(&piece, _)| piece)
+    pub(super) fn owners(&self) -> impl Iterator<Item = (std::ops::Range<u32>, u64)> + '_ {
+        self.held.iter().map(|(&piece, &place)| {
+            let first = self.first[0] + place * PARTS;
+            (first..first + PARTS, piece)
+        })
     }
 
     /// The rows of what stands now.

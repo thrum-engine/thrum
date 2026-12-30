@@ -220,7 +220,7 @@ fn at(x: f32, y: f32) -> [u32; 2] {
     pixels.map(|axis| axis as u32)
 }
 
-fn flat_game() -> crate::TestSetup {
+fn flat_description() -> Game {
     Game::new("Flat")
         .component::<Mover>()
         .scene(|scene: &mut Scene| {
@@ -231,6 +231,10 @@ fn flat_game() -> crate::TestSetup {
             scene.rules(move_on);
             scene.each_frame(hud);
         })
+}
+
+fn flat_game() -> crate::TestSetup {
+    flat_description()
         .test_setup()
         .with_content("floor", Floor(Tilemap::from_rows(["###", "###"])))
 }
@@ -632,7 +636,11 @@ pub(super) fn pick_identity() -> Outcome {
     use thrum_render::runtime::SceneSource as _;
 
     let device = device()?;
-    let mut shown = Shown::new(flat_game().start()?, &device)?;
+    let game = flat_description()
+        .scene(|scene: &mut Scene<AfterPick>| scene.camera(Camera2d::exactly(8.0, 4.5)))
+        .test_setup()
+        .with_content("floor", Floor(Tilemap::from_rows(["###", "###"])));
+    let mut shown = Shown::new(game.start()?, &device)?;
     let source = shown.host.host_mut().source_mut();
     let by = crate::dev::pointing::Asker::Person { pressed: true };
     assert!(
@@ -662,5 +670,132 @@ pub(super) fn pick_identity() -> Outcome {
     );
     assert!(source.answer_pick(ask.id, refused()).is_none());
     assert!(source.asked.is_none());
+    held_across_a_scene_change(&mut shown, ask.id)
+}
+
+#[derive(Scene)]
+struct AfterPick;
+
+fn leases(game: &TestGame) -> [usize; 2] {
+    use std::sync::Arc;
+    let current = game.published_view().presentation.published().current();
+    [
+        Arc::strong_count(&current.page),
+        Arc::strong_count(&current.context),
+    ]
+}
+
+/// Hold a successful reply across several real pictures. Supply the two
+/// rows directly so driver completion speed cannot shorten the interval.
+fn held_across_a_scene_change(shown: &mut Shown, retired: u64) -> Outcome {
+    use thrum_render::{
+        pick::{Picked, PickedThing, Thing},
+        runtime::SceneSource as _,
+    };
+    let (entity, x) = mover(shown)?;
+    let source = shown.host.host_mut().source_mut();
+    let (stamp, sprite, tile) = {
+        let game = source.game.borrow_mut();
+        let view = game.published_view();
+        let handle = view
+            .presentation
+            .published()
+            .slots()
+            .handle(entity.stable())
+            .expect("mover");
+        let slots = source.retained.borrow().slots_of(handle.slot);
+        // Shapes, then cooked sprites, then the tiles of the one floor.
+        let tile = 2 * u32::try_from(view.page().slot_capacity())?;
+        (
+            super::super::super::published_source(view.page()),
+            slots[1],
+            tile,
+        )
+    };
+    let by = crate::dev::pointing::Asker::Person { pressed: true };
+    assert!(
+        source
+            .game
+            .borrow_mut()
+            .tools
+            .link_mut()
+            .as_mut()
+            .expect("tool")
+            .pointing
+            .ask(at(x, -1.0), by)
+    );
+    let ask = source.pick_asked().expect("the next question");
+    let before = leases(&source.game.borrow_mut());
+    let _rows = source.pick_view(ask, EXTENT);
+    assert!(source.asked.is_some());
+    assert_eq!(
+        leases(&source.game.borrow_mut()),
+        before,
+        "the inspector retained a publication"
+    );
+    let picked = Picked {
+        ask,
+        source: stamp,
+        submission: 1,
+        extent: EXTENT,
+        things: [sprite, tile]
+            .map(|row| PickedThing {
+                thing: Thing::Sprite(row),
+                covers: 1.0,
+                shows: 1.0,
+                light: 1.0,
+                bounds: None,
+            })
+            .into(),
+        at: None,
+        cut: false,
+    };
+    let mut late = picked.clone();
+    late.ask.id = retired;
+    assert!(source.answer_pick(retired, Ok(late.clone())).is_some());
+    assert!(source.answer_pick(ask.id, Ok(late)).is_some());
+    let mut wrong_branch = picked.clone();
+    wrong_branch.source.timeline = stamp.timeline.wrapping_add(1);
+    assert!(source.answer_pick(ask.id, Ok(wrong_branch)).is_some());
+    assert!(source.asked.is_some());
+    source.game.borrow_mut().go_to(AfterPick)?;
+    for _ in 0..8 {
+        shown.picture()?;
+    }
+
+    let source = shown.host.host_mut().source_mut();
+    {
+        let mut game = source.game.borrow_mut();
+        assert!(game.in_scene::<AfterPick>());
+        assert!(!game.alive(entity));
+        assert!(game.published_view().page().id().tick > stamp.tick);
+        game.tools
+            .link_mut()
+            .as_mut()
+            .expect("tool")
+            .pointing
+            .turn(Some(1));
+    }
+    assert!(source.answer_pick(ask.id, Ok(picked)).is_none());
+    assert!(source.asked.is_none());
+    let game = source.game.borrow_mut();
+    let pointing = &game.tools.link().expect("tool").pointing;
+    let read = pointing.read();
+    let chosen = &read["chosen"];
+    assert_eq!(chosen["tick"], stamp.tick);
+    let front = &chosen["things"][0];
+    assert_eq!(front["entity"], format!("{:032x}", entity.0));
+    assert_eq!(front["asset"], "looks/dot");
+    assert_eq!(front["gone"], true);
+    assert!(
+        pointing
+            .marks
+            .iter()
+            .all(|mark| mark.entity != Some(entity)),
+        "a retired entity received a mark"
+    );
+    let floor = &chosen["things"][1];
+    assert_eq!(floor["kind"], "tile");
+    assert_eq!(floor["asset"], "looks/white");
     Ok(())
 }

@@ -423,7 +423,7 @@ pub(super) enum Owner<'a> {
     Sprite(u32),
     Tile {
         piece: LevelPiece,
-        map: u128,
+        map: Option<&'a crate::Tilemap>,
         sheet: &'a str,
         /// Its cell of the map, across and down.
         cell: [i64; 2],
@@ -439,27 +439,81 @@ impl Retained {
         std::iter::once(slot).chain(sprite).collect()
     }
 
-    pub(super) fn owner(&self, slot: u32, rows_of: impl Fn(u128) -> usize) -> Option<Owner<'_>> {
-        if slot < self.sprite_slot_start {
+    /// Each tile layer's addresses are fixed until that layer is replaced.
+    /// A delayed answer needs the cell for an address, never its sprite data.
+    pub(super) fn owners(&self, maps: &BTreeMap<u128, crate::Tilemap>) -> Owners {
+        let layers = self
+            .tiles
+            .layers
+            .iter()
+            .map(|(&piece, layer)| {
+                let map = maps.get(&layer.map).cloned();
+                let cells = layer.cells.get_or_init(|| {
+                    let origin = layer.origin.map(|word| f64::from(f32::from_bits(word)));
+                    let rows = map.as_ref().map_or(0, |map| i64::from(map.size().1));
+                    layer
+                        .rows
+                        .iter()
+                        .map(|(slot, row)| {
+                            let size = f64::from(row.scale[0]).max(f64::EPSILON);
+                            #[expect(clippy::cast_possible_truncation, reason = "a cell of a map")]
+                            let [across, up] = [0, 1].map(|axis| {
+                                ((row.position[axis] - origin[axis]) / size).floor() as i64
+                            });
+                            (*slot, [across, rows - 1 - up])
+                        })
+                        .collect()
+                });
+                TileOwners {
+                    piece,
+                    map,
+                    sheet: layer.sheet.clone(),
+                    cells: Arc::clone(cells),
+                }
+            })
+            .collect();
+        Owners {
+            sprite_slot_start: self.sprite_slot_start,
+            sprites: self.sprites.len(),
+            layers,
+        }
+    }
+}
+
+#[cfg(feature = "dev")]
+type Cells = Arc<[(u32, [i64; 2])]>;
+
+#[cfg(feature = "dev")]
+struct TileOwners {
+    piece: LevelPiece,
+    map: Option<crate::Tilemap>,
+    sheet: String,
+    cells: Cells,
+}
+
+#[cfg(feature = "dev")]
+pub(super) struct Owners {
+    sprite_slot_start: u32,
+    sprites: usize,
+    layers: Vec<TileOwners>,
+}
+
+#[cfg(feature = "dev")]
+impl Owners {
+    pub(super) fn owner(&self, slot: u32) -> Option<Owner<'_>> {
+        let Some(index) = slot.checked_sub(self.sprite_slot_start) else {
             return Some(Owner::Shape(slot));
+        };
+        if (index as usize) < self.sprites {
+            return Some(Owner::Sprite(index));
         }
-        let index = (slot - self.sprite_slot_start) as usize;
-        if index < self.sprites.len() {
-            return Some(Owner::Sprite(slot - self.sprite_slot_start));
-        }
-        self.tiles.layers.iter().find_map(|(&piece, layer)| {
-            let (_, row) = layer.rows.iter().find(|(known, _)| *known == slot)?;
-            let origin = layer.origin.map(|word| f64::from(f32::from_bits(word)));
-            let size = f64::from(row.scale[0]).max(f64::EPSILON);
-            #[expect(clippy::cast_possible_truncation, reason = "a cell of a map")]
-            let [across, up] =
-                [0, 1].map(|axis| ((row.position[axis] - origin[axis]) / size).floor() as i64);
-            let rows = i64::try_from(rows_of(layer.map)).unwrap_or(i64::MAX);
+        self.layers.iter().find_map(|layer| {
+            let &(_, cell) = layer.cells.iter().find(|(known, _)| *known == slot)?;
             Some(Owner::Tile {
-                piece,
-                map: layer.map,
+                piece: layer.piece,
+                map: layer.map.as_ref(),
                 sheet: &layer.sheet,
-                cell: [across, rows - 1 - up],
+                cell,
             })
         })
     }
@@ -537,6 +591,8 @@ struct TileRows {
 }
 
 struct TileLayer {
+    #[cfg(feature = "dev")]
+    cells: std::cell::OnceCell<Cells>,
     scene: usize,
     map: u128,
     origin: [u32; 2],
@@ -672,6 +728,8 @@ impl TileRows {
                     }
                 });
                 TileLayer {
+                    #[cfg(feature = "dev")]
+                    cells: std::cell::OnceCell::new(),
                     scene: state.stage.scene,
                     map: layer.map,
                     origin: layer.origin.f32().map(f32::to_bits),

@@ -1,6 +1,12 @@
 //! What an outstanding pixel query has to retain. The answer may arrive
 //! after the presentation has advanced to another publication.
-use crate::{Entity, ids::location::Made};
+use super::{extraction, solids};
+use crate::{
+    Entity, Model, Shape2d, Sprite, SpriteAsset,
+    data::Stored,
+    definition::{material::Pattern, model::Solid, picture::Shape},
+    ids::{location::Made, model::Name},
+};
 use std::sync::Arc;
 use thrum_core::sim::PublicationPage;
 
@@ -38,11 +44,108 @@ pub(super) struct Lamp {
     pub(super) reach: f32,
 }
 
+/// Only the attributes named by a solid pick. Geometry, materials and
+/// animation state can go back to their owners as soon as the pane is drawn.
+#[derive(Clone, Copy)]
+pub(super) enum Appearance {
+    Asset(Name),
+    Shape(&'static str, Option<Pattern>),
+}
+
+impl From<&Model> for Appearance {
+    fn from(model: &Model) -> Self {
+        let shape = match model.solid {
+            Solid::Asset(asset) => return Self::Asset(asset.name),
+            Solid::Cuboid => "cuboid",
+            Solid::Sphere => "sphere",
+            Solid::Capsule => "capsule",
+            Solid::Cylinder => "cylinder",
+            Solid::Cone => "cone",
+            Solid::Made(ref made) => made.0.called(),
+        };
+        Self::Shape(shape, model.material.cover.laid().map(|laid| laid.pattern))
+    }
+}
+
+pub(super) struct Slot {
+    index: u32,
+    pub(super) entity: Entity,
+    pub(super) shape: Option<Shape>,
+    pub(super) lamp: bool,
+    pub(super) player: bool,
+}
+
+/// Store identities in the page's live slot order. No allocation depends on
+/// the highest slot, and only slots with a model or sprite need an asset name.
+#[derive(Default)]
+pub(super) struct Slots {
+    live: Vec<Slot>,
+    models: Vec<(u32, Appearance)>,
+    sprites: Vec<(u32, SpriteAsset)>,
+}
+
+fn at<T>(rows: &[(u32, T)], slot: u32) -> Option<&T> {
+    let index = rows.binary_search_by_key(&slot, |&(index, _)| index).ok()?;
+    Some(&rows[index].1)
+}
+
+impl Slots {
+    pub(super) fn capture(page: &PublicationPage) -> Self {
+        let models = page.bind::<Stored<Model>>();
+        let sprites = page.bind::<Stored<Sprite>>();
+        let shapes = page.bind::<Stored<Shape2d>>();
+        let lamps = page.bind::<Stored<crate::Light3d>>();
+        let players = page.bind::<Stored<crate::Player>>();
+        let mut slots = Self {
+            live: Vec::with_capacity(page.len()),
+            ..Self::default()
+        };
+        page.visit(|handle, id| {
+            let slot = handle.slot;
+            slots.live.push(Slot {
+                index: slot,
+                entity: Entity(id.0),
+                shape: shapes.current(handle).map(|shape| shape.0.shape),
+                lamp: lamps.current(handle).is_some(),
+                player: players.current(handle).is_some(),
+            });
+            if let Some(model) = models.current(handle) {
+                slots.models.push((slot, Appearance::from(&model.0)));
+            }
+            if let Some(sprite) = sprites.current(handle) {
+                slots.sprites.push((slot, sprite.0.asset));
+            }
+        });
+        slots
+    }
+
+    pub(super) fn get(&self, slot: u32) -> Option<&Slot> {
+        let index = self
+            .live
+            .binary_search_by_key(&slot, |row| row.index)
+            .ok()?;
+        self.live.get(index)
+    }
+    pub(super) fn model(&self, slot: u32) -> Option<Appearance> {
+        at(&self.models, slot).copied()
+    }
+    pub(super) fn sprite(&self, slot: u32) -> Option<SpriteAsset> {
+        at(&self.sprites, slot).copied()
+    }
+}
+
 /// What a picture was drawn from, while a question about it is out.
 pub(super) struct Names {
+    pub(super) source: thrum_render::extract::SourceTick,
     pub(super) assets: Arc<std::collections::BTreeMap<u128, String>>,
-    pub(super) page: Arc<PublicationPage>,
-    pub(super) level: Arc<crate::level3d::Recipe>,
+    pub(super) slots: Slots,
+    pub(super) tree: Arc<crate::entity::family::Tree>,
+    pub(super) solids: Option<solids::Owners>,
+    pub(super) sprites: extraction::Owners,
+    pub(super) scene: &'static str,
+    pub(super) ground: Made,
+    pub(super) level: crate::level3d::Held,
+    pub(super) tileset: Arc<crate::level::layout::TileLayout>,
     pub(super) tiles: Arc<crate::level::Recipe>,
     /// The rows of a 2D picture that are drawn anew for every picture: how many, and what they are.
     pub(super) listed: Vec<(usize, Named)>,

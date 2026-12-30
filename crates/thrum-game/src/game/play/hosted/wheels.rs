@@ -98,12 +98,14 @@ impl Wheels {
         own().into_iter().chain(given).map(Covered::from).collect()
     }
 
-    /// The car that one of these rows is a wheel of.
+    /// Each car has a contiguous run of wheel rows in this picture.
     #[cfg(feature = "dev")]
-    pub(super) fn car_of(&self, row: u32) -> Option<Entity> {
-        let wheel = row.checked_sub(self.first[0])? / PARTS;
-        let (entity, _) = self.cars.get((wheel / WHEELS) as usize)?;
-        Some(*entity)
+    pub(super) fn owners(&self) -> impl Iterator<Item = (std::ops::Range<u32>, Entity)> + '_ {
+        let rows = WHEELS * PARTS;
+        (0..).zip(&self.cars).map(move |(place, &(car, _))| {
+            let first = self.first[0] + place * rows;
+            (first..first + rows, car)
+        })
     }
 
     /// Say once that some wheels are not drawn, however long that goes on.

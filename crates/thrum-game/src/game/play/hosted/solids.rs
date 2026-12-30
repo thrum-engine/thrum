@@ -102,6 +102,7 @@ pub(super) struct Solids {
 
 /// What a row of the scene shows.
 #[cfg(feature = "dev")]
+#[derive(Clone, Copy)]
 pub(super) enum Owner {
     /// The scene's level ground.
     Ground,
@@ -111,6 +112,35 @@ pub(super) enum Owner {
     Piece(u64),
     /// A wheel of a car.
     Wheel(Entity),
+}
+
+/// The entity layout is fixed. Keep just the level and wheel ranges
+/// that could change owners before this question is answered.
+#[cfg(feature = "dev")]
+pub(super) struct Owners {
+    layout: Layout,
+    ranges: Vec<(std::ops::Range<u32>, Owner)>,
+}
+
+#[cfg(feature = "dev")]
+impl Owners {
+    pub(super) fn owner(&self, row: u32) -> Option<Owner> {
+        let Some(place) = row.checked_sub(1) else {
+            return Some(Owner::Ground);
+        };
+        if let Some(base) = self.layout.override_base
+            && row >= base
+        {
+            let slot = (row - base) / PARTS;
+            return (slot < self.layout.capacity).then_some(Owner::Slot(slot));
+        }
+        if place < self.layout.capacity * POOLS {
+            return Some(Owner::Slot(place % self.layout.capacity));
+        }
+        self.ranges
+            .iter()
+            .find_map(|(rows, owner)| rows.contains(&row).then_some(*owner))
+    }
 }
 
 /// What the renderer holds of the world, kept between pictures.
@@ -577,24 +607,22 @@ impl Solids {
             .or_else(|| self.clouds_below.take_notice())
     }
 
-    /// What a row of the scene shows.
+    /// Preserve the mapping used to draw this pane.
     #[cfg(feature = "dev")]
-    pub(super) fn owner(&self, row: u32) -> Option<Owner> {
-        let Some(place) = row.checked_sub(1) else {
-            return Some(Owner::Ground);
-        };
-        if let Some(base) = self.layout.override_base
-            && row >= base
-        {
-            let slot = (row - base) / PARTS;
-            return (slot < self.layout.capacity).then_some(Owner::Slot(slot));
-        }
-        if place < self.layout.capacity * POOLS {
-            return Some(Owner::Slot(place % self.layout.capacity));
-        }
+    pub(super) fn owners(&self) -> Owners {
         let retained = self.retained.borrow();
-        let piece = retained.level.piece_of(row).map(Owner::Piece);
-        piece.or_else(|| retained.wheels.car_of(row).map(Owner::Wheel))
+        let pieces = retained
+            .level
+            .owners()
+            .map(|(rows, piece)| (rows, Owner::Piece(piece)));
+        let cars = retained
+            .wheels
+            .owners()
+            .map(|(rows, car)| (rows, Owner::Wheel(car)));
+        Owners {
+            layout: self.layout,
+            ranges: pieces.chain(cars).collect(),
+        }
     }
 
     /// The rows of what stands still: the level ground, and the level's pieces.

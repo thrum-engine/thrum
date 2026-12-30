@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use super::picked::{Lamp, Named, Names};
+use super::picked::{Appearance, Lamp, Named, Names, Slots};
 use serde_json::{Value, json};
 use thrum_asset_gpu::COPIES;
 use thrum_render::{
@@ -17,10 +17,9 @@ use thrum_render::{
 
 use super::{Source, extraction, props, solids, wheels};
 use crate::{
-    Entity, Model, Shape2d, Sprite, TestGame, Vec3,
-    data::Stored,
-    definition::model::Solid,
+    Entity, TestGame, Vec3,
     dev::pointing::{Asker, By, Mark, Question},
+    entity::family::Tree,
     ids::location::Origin,
     level3d::Drawn,
 };
@@ -51,10 +50,17 @@ fn at_row<T>(runs: &[(usize, T)], row: u32) -> Option<&T> {
 
 impl Source {
     /// Note what the picture that was just drawn is made of.
-    fn names(&self, game: &TestGame, pixel: [u32; 2], extent: [u32; 2]) -> Option<Names> {
-        let page = game.session.world().latest()?;
-        let state = game.session.world().state();
-        let looks = game.screens.active().eye().looks.borrow();
+    fn names(
+        &self,
+        published: crate::game::screen::published::PublishedView<'_>,
+        pixel: [u32; 2],
+        extent: [u32; 2],
+        #[cfg(thrum_ui)] interface: Vec<(usize, super::interface::Painted)>,
+    ) -> Names {
+        let state = published.state();
+        let scene = &published.definition.views()[state.stage.scene];
+        let program = published.definition.program();
+        let looks = published.presentation.eye().looks.borrow();
         let on = |spot: crate::Spot3d| match spot.0 {
             crate::frame::spot::Spot::On(entity, _) => Some(entity),
             crate::frame::spot::Spot::At(_) => None,
@@ -110,10 +116,20 @@ impl Source {
             lamps.collect()
         };
         let picture = self.picture.as_ref();
-        Some(Names {
+        Names {
+            source: super::published_source(published.page()),
             assets: Arc::clone(&self.assets.catalog.picture_names),
-            page,
-            level: Arc::clone(&state.environment.level3d.recipe),
+            slots: Slots::capture(published.page()),
+            tree: Arc::clone(&state.hierarchy.tree),
+            solids: self.solids.as_deref().map(solids::Solids::owners),
+            sprites: self.retained.borrow().owners(&program.content.tiles),
+            scene: scene.label,
+            ground: scene
+                .ground
+                .as_ref()
+                .map_or_else(Default::default, |ground| ground.made),
+            level: state.environment.level3d.clone(),
+            tileset: Arc::clone(program.level(state.stage.scene).0),
             tiles: Arc::clone(&state.environment.level),
             listed: picture.map_or_else(Vec::new, |picture| {
                 self.listed(&looks, picture.view, picture.rows.len())
@@ -122,7 +138,7 @@ impl Source {
             ribbons: ribbons.collect(),
             decals: decals.collect(),
             #[cfg(thrum_ui)]
-            interface: self.interface_of(game),
+            interface,
             lamps,
             flat: picture.map(|picture| {
                 let centre = picture.view.centre;
@@ -136,7 +152,7 @@ impl Source {
                     0.0,
                 ]
             }),
-        })
+        }
     }
 
     #[cfg(thrum_ui)]
@@ -234,6 +250,10 @@ impl Source {
         let pointing = &mut game.tools.link_mut().as_mut()?.pointing;
         let loading = self.assets.loading.as_ref();
         let ask = pointing.next(loading.is_none_or(|loading| !loading.borrow_mut().waits()))?;
+        // A timed-out request may have lost its reply with a retired
+        // device. Its rows cannot answer this new question, even if the
+        // new pixel turns out to be outside all panes.
+        self.asked = None;
         Some(PickAsk {
             id: ask.id,
             pixel: ask.pixel,
@@ -244,7 +264,14 @@ impl Source {
     /// The selected player has just drawn this pane. Another player may
     /// replace its rows and camera before the GPU returns the answer.
     pub(super) fn name_pick(&mut self, pixel: [u32; 2], extent: [u32; 2]) -> Option<u32> {
-        self.asked = self.names(&self.game.borrow_mut(), pixel, extent);
+        let game = self.game.borrow_mut();
+        self.asked = Some(self.names(
+            game.published_view(),
+            pixel,
+            extent,
+            #[cfg(thrum_ui)]
+            self.interface_of(&game),
+        ));
         self.asked.as_ref().and_then(Names::interface_rows)
     }
 
@@ -254,6 +281,17 @@ impl Source {
         id: u64,
         answer: Result<Picked, RenderError>,
     ) -> Option<Result<Picked, RenderError>> {
+        // Compare with the pane that took the question. The picture now
+        // on screen may be many ticks, or an entire branch, ahead of it.
+        if let Ok(picked) = &answer
+            && (picked.ask.id != id
+                || self
+                    .asked
+                    .as_ref()
+                    .is_some_and(|names| names.source != picked.source))
+        {
+            return Some(answer);
+        }
         let mut game = self.game.borrow_mut();
         let Some(question) = game
             .tools
@@ -266,7 +304,8 @@ impl Source {
         // An answer from a retired device must leave the current lookup intact.
         let told = match (answer, self.asked.take()) {
             (Ok(picked), Some(names)) => {
-                let answer = self.told(&game, &names, &picked);
+                let identify = |entity| entity_at(&game, &names.tree, entity);
+                let answer = names.told(&identify, &picked);
                 let mark = self.mark_of(&game, &names, &picked, &answer);
                 Ok((answer, mark))
             }
@@ -276,11 +315,13 @@ impl Source {
         game.pointed(&question, told);
         None
     }
+}
 
-    fn told(&self, game: &TestGame, names: &Names, picked: &Picked) -> Value {
+impl Names {
+    fn told(&self, identify: &dyn Fn(Entity) -> Value, picked: &Picked) -> Value {
         let mut things: Vec<Value> = Vec::with_capacity(picked.things.len());
         for thing in &picked.things {
-            let mut told = self.named(game, names, thing, picked);
+            let mut told = self.named(identify, thing, picked);
             told["covers"] = share(thing.covers);
             told["shows"] = share(thing.shows);
             if let Some(bounds) = thing.bounds {
@@ -306,12 +347,12 @@ impl Source {
             #[expect(clippy::cast_possible_truncation, reason = "a place in the world")]
             at.map(|axis| axis as f32)
         });
-        let flat = names.flat;
+        let flat = self.flat;
         if let Some([x, y, _]) = flat {
             answer["at"] = json!([x, y]);
         }
         if let Some(at) = at.or(flat) {
-            let lamps = lit_by(game, names, at);
+            let lamps = lit_by(identify, self, at);
             if !lamps.is_empty() {
                 answer["lit_by"] = lamps.into();
             }
@@ -319,17 +360,17 @@ impl Source {
         answer
     }
 
-    fn named(&self, game: &TestGame, names: &Names, thing: &PickedThing, of: &Picked) -> Value {
+    fn named(&self, identify: &dyn Fn(Entity) -> Value, thing: &PickedThing, of: &Picked) -> Value {
         match &thing.thing {
             Thing::Sky if self.solids.is_some() => json!({"kind": "sky"}),
             Thing::Sky => json!({"kind": "nothing"}),
             Thing::Instance(row) => {
-                let solids = self.solids.as_deref();
+                let solids = self.solids.as_ref();
                 match solids.and_then(|solids| solids.owner(*row)) {
-                    Some(solids::Owner::Ground) => ground(game, of),
-                    Some(solids::Owner::Slot(slot)) => slot_told(game, names, slot),
-                    Some(solids::Owner::Piece(piece)) => piece_told(game, names, piece, of),
-                    Some(solids::Owner::Wheel(car)) => wheel(entity_told(game, car)),
+                    Some(solids::Owner::Ground) => ground(self, of),
+                    Some(solids::Owner::Slot(slot)) => slot_told(identify, self, slot),
+                    Some(solids::Owner::Piece(piece)) => piece_told(self, piece, of),
+                    Some(solids::Owner::Wheel(car)) => wheel(identify(car)),
                     None => json!({"kind": "model"}),
                 }
             }
@@ -337,31 +378,31 @@ impl Source {
                 if *system == COPIES && wheels::slot_of(*key).is_some() =>
             {
                 let slot = wheels::slot_of(*key).unwrap_or(u32::MAX);
-                wheel(slot_told(game, names, slot))
+                wheel(slot_told(identify, self, slot))
             }
             Thing::Piece { system, key, part } if *system == COPIES => {
                 let mut told = props::piece_of(*key).map_or_else(
-                    || slot_told(game, names, u32::try_from(*key).unwrap_or(u32::MAX)),
-                    |piece| piece_told(game, names, piece, of),
+                    || slot_told(identify, self, u32::try_from(*key).unwrap_or(u32::MAX)),
+                    |piece| piece_told(self, piece, of),
                 );
                 told["part"] = (*part).into();
                 told
             }
             Thing::Piece { system, key, .. } if *system == drawn3d::DRAWN => {
                 let (list, index) = match drawn3d::Source::from_key(*key) {
-                    drawn3d::Source::Thrown(index) => (&names.bursts, index),
-                    drawn3d::Source::Ribbon(index) => (&names.ribbons, index),
-                    drawn3d::Source::Decal(index) => (&names.decals, index),
+                    drawn3d::Source::Thrown(index) => (&self.bursts, index),
+                    drawn3d::Source::Ribbon(index) => (&self.ribbons, index),
+                    drawn3d::Source::Decal(index) => (&self.decals, index),
                 };
-                drawn_told(game, list.get(index as usize))
+                drawn_told(identify, list.get(index as usize))
             }
             Thing::Piece { system, key, .. } if *system == thrum_asset_gpu::wood::OWNER => {
-                piece_told(game, names, *key, of)
+                piece_told(self, *key, of)
             }
             Thing::Piece { system, .. } => json!({"kind": "scenery", "system": system}),
-            Thing::System(system) if **system == *thrum_land_gpu::OWNER => ground(game, of),
+            Thing::System(system) if **system == *thrum_land_gpu::OWNER => ground(self, of),
             Thing::System(system) if **system == *thrum_land_gpu::GRASS => {
-                let mut told = ground(game, of);
+                let mut told = ground(self, of);
                 told["kind"] = "grass".into();
                 told
             }
@@ -369,39 +410,32 @@ impl Source {
                 let mut told = json!({"kind": "scenery", "system": &**system});
                 let poured = of.at.filter(|_| **system == *"water");
                 if let Some((piece, called, line)) =
-                    poured.and_then(|[x, _, z]| names.level.water_at([x, z]))
+                    poured.and_then(|[x, _, z]| self.level.recipe.water_at([x, z]))
                 {
                     told = json!({"kind": "water", "water": called, "piece": piece.0});
                     made(&mut told, line);
                 }
                 told
             }
-            Thing::Sprite(slot) => self.sprite_told(game, names, *slot),
-            Thing::Listed(row) => drawn_told(game, at_row(&names.listed, *row)),
-            Thing::Interface(row) => interface_told(names, *row),
+            Thing::Sprite(slot) => self.sprite_told(identify, *slot),
+            Thing::Listed(row) => drawn_told(identify, at_row(&self.listed, *row)),
+            Thing::Interface(row) => interface_told(self, *row),
         }
     }
 
-    fn sprite_told(&self, game: &TestGame, names: &Names, slot: u32) -> Value {
-        let retained = self.retained.borrow();
-        let maps = &game.definition.program().content.tiles;
-        let rows = |map: u128| maps.get(&map).map_or(0, |map| map.size().1 as usize);
-        match retained.owner(slot, rows) {
-            Some(extraction::Owner::Shape(slot)) => slot_told(game, names, slot),
+    fn sprite_told(&self, identify: &dyn Fn(Entity) -> Value, slot: u32) -> Value {
+        match self.sprites.owner(slot) {
+            Some(extraction::Owner::Shape(slot)) => slot_told(identify, self, slot),
             Some(extraction::Owner::Sprite(index)) => {
-                let Some(id) = names.page.stable_id(index) else {
+                let Some(row) = self.slots.get(index) else {
                     return json!({"kind":"sprite","gone":true});
                 };
-                let mut told = entity_told(game, Entity(id.0));
-                let handle = names.page.handle(index);
-                let sprite =
-                    handle.and_then(|handle| names.page.component::<Stored<Sprite>>(handle));
+                let mut told = identify(row.entity);
                 told["kind"] = "sprite".into();
-                let label = sprite.and_then(|sprite| {
-                    let asset = sprite.0.asset;
+                let label = self.slots.sprite(index).and_then(|asset| {
                     asset
                         .label
-                        .or_else(|| names.assets.get(&asset.id).map(String::as_str))
+                        .or_else(|| self.assets.get(&asset.id).map(String::as_str))
                 });
                 if let Some(asset) = label {
                     told["asset"] = asset.into();
@@ -414,11 +448,9 @@ impl Source {
                 sheet,
                 cell,
             }) => {
-                let (tileset, _) =
-                    (game.definition.program()).level(game.session.world().state().stage.scene);
-                let tile = maps.get(&map).and_then(|map| {
+                let tile = map.and_then(|map| {
                     let [across, down] = cell.map(u32::try_from);
-                    tileset.drawn(map.glyph_at((across.ok()?, down.ok()?)))
+                    self.tileset.drawn(map.glyph_at((across.ok()?, down.ok()?)))
                 });
                 let name = |tile: &str| tile.rsplit('/').next().unwrap_or(tile).to_owned();
                 let asset = tile.map_or_else(
@@ -428,13 +460,15 @@ impl Source {
                 let mut told = json!({
                     "kind": "tile", "cell": cell, "asset": asset, "piece": piece.0,
                 });
-                made(&mut told, names.tiles.made(piece));
+                made(&mut told, self.tiles.made(piece));
                 told
             }
             None => json!({"kind": "sprite"}),
         }
     }
+}
 
+impl Source {
     /// The frame for whoever points: round everything that the front thing is drawn as.
     fn mark_of(
         &self,
@@ -457,8 +491,12 @@ impl Source {
         let entity = entity
             .and_then(|id| u128::from_str_radix(id, 16).ok())
             .map(Entity);
-        let handle =
-            entity.and_then(|entity| game.session.world().runtime().handle(entity.stable()));
+        // Never put this entity's mark on a replacement that inherited its row.
+        let slots = game.published_view().presentation.published().slots();
+        let handle = match entity {
+            Some(entity) => Some(slots.handle(entity.stable())?),
+            None => None,
+        };
         let things = match (&front.thing, handle) {
             _ if whole => Vec::new(),
             (Thing::Instance(_), Some(handle)) => self.rows_of(handle.slot),
@@ -484,7 +522,8 @@ impl Source {
 
     /// Everything that an entity is drawn as.
     pub(super) fn things_of(&self, game: &TestGame, entity: Entity) -> Vec<Thing> {
-        let Some(handle) = game.session.world().runtime().handle(entity.stable()) else {
+        let slots = game.published_view().presentation.published().slots();
+        let Some(handle) = slots.handle(entity.stable()) else {
             return Vec::new();
         };
         if self.solids.is_some() {
@@ -585,9 +624,17 @@ fn made(told: &mut Value, made: impl Into<Origin>) {
 
 /// An entity as every answer names it: itself, its prefab and the line that spawned it.
 pub(in crate::game) fn entity_told(game: &TestGame, entity: Entity) -> Value {
+    entity_at(game, &game.session.world().state().hierarchy.tree, entity)
+}
+
+/// Only the tool's current liveness and spawn provenance come from the
+/// running game. A reused slot is never the identity of its old occupant.
+fn entity_at(game: &TestGame, tree: &Tree, entity: Entity) -> Value {
     let mut told = json!({"kind": "entity", "entity": format!("{:032x}", entity.0)});
-    let world = game.session.world().read();
-    let Some(handle) = world.handle(entity.stable()) else {
+    let Some(run) = game.session.local() else {
+        return told;
+    };
+    let Some(handle) = run.read().handle(entity.stable()) else {
         told["gone"] = true.into();
         return told;
     };
@@ -595,9 +642,8 @@ pub(in crate::game) fn entity_told(game: &TestGame, entity: Entity) -> Value {
         told["prefab"] = name.into();
     }
     // A part of a prefab was made with the whole.
-    let pool = game.session.world().candidate().edit_pool.lock();
+    let pool = run.candidate().edit_pool.lock();
     let makers = &pool.expect("structural edit pool").makers;
-    let tree = &game.session.world().state().hierarchy.tree;
     if let Some(parent) = tree.parent(entity) {
         told["part_of"] = format!("{:032x}", parent.0).into();
     }
@@ -610,75 +656,61 @@ pub(in crate::game) fn entity_told(game: &TestGame, entity: Entity) -> Value {
     told
 }
 
-fn slot_told(game: &TestGame, names: &Names, slot: u32) -> Value {
-    let (Some(handle), Some(id)) = (names.page.handle(slot), names.page.stable_id(slot)) else {
+fn slot_told(identify: &dyn Fn(Entity) -> Value, names: &Names, slot: u32) -> Value {
+    let Some(row) = names.slots.get(slot) else {
         return json!({"kind": "entity", "gone": true});
     };
-    let mut told = entity_told(game, Entity(id.0));
-    if let Some(model) = names.page.component::<Stored<Model>>(handle) {
-        model_told(names, &mut told, &model.0);
-    } else if let Some(shape) = names.page.component::<Stored<Shape2d>>(handle) {
+    let mut told = identify(row.entity);
+    if let Some(model) = names.slots.model(slot) {
+        model_told(names, &mut told, model);
+    } else if let Some(shape) = row.shape {
         told["kind"] = "shape".into();
-        told["shape"] = format!("{:?}", shape.0.shape).to_lowercase().into();
+        told["shape"] = format!("{shape:?}").to_lowercase().into();
     }
-    if names
-        .page
-        .component::<Stored<crate::Light3d>>(handle)
-        .is_some()
-    {
+    if row.lamp {
         told["lamp"] = true.into();
     }
-    if names
-        .page
-        .component::<Stored<crate::Player>>(handle)
-        .is_some()
-    {
+    if row.player {
         told["player"] = true.into();
     }
     told
 }
 
-fn model_told(names: &Names, told: &mut Value, model: &Model) {
-    let shape = match model.solid {
-        Solid::Asset(asset) => {
+fn model_told(names: &Names, told: &mut Value, model: Appearance) {
+    match model {
+        Appearance::Asset(asset) => {
             told["kind"] = "model".into();
             told["asset"] = json!(
                 asset
-                    .name
                     .label()
-                    .or_else(|| names.assets.get(&asset.name.id()).map(String::as_str))
+                    .or_else(|| names.assets.get(&asset.id()).map(String::as_str))
             );
-            return;
         }
-        Solid::Cuboid => "cuboid",
-        Solid::Sphere => "sphere",
-        Solid::Capsule => "capsule",
-        Solid::Cylinder => "cylinder",
-        Solid::Cone => "cone",
-        Solid::Made(ref made) => made.0.called(),
-    };
-    told["kind"] = "shape".into();
-    told["shape"] = shape.into();
-    if let Some(laid) = model.material.cover.laid() {
-        told["surface"] = format!("{:?}", laid.pattern).to_lowercase().into();
+        Appearance::Shape(shape, surface) => {
+            told["kind"] = "shape".into();
+            told["shape"] = shape.into();
+            if let Some(pattern) = surface {
+                told["surface"] = format!("{pattern:?}").to_lowercase().into();
+            }
+        }
     }
 }
 
-fn piece_told(game: &TestGame, names: &Names, piece: u64, of: &Picked) -> Value {
+fn piece_told(names: &Names, piece: u64, of: &Picked) -> Value {
     let mut told = json!({"kind": "level", "piece": piece});
-    let Some((line, drawn)) = names.level.piece(piece) else {
+    let Some((line, drawn)) = names.level.recipe.piece(piece) else {
         told["gone"] = true.into();
         return told;
     };
     match drawn {
-        Some(Drawn::Model(model, _)) => model_told(names, &mut told, model),
+        Some(Drawn::Model(model, _)) => model_told(names, &mut told, model.into()),
         Some(Drawn::Terrain(_)) => {
             told["kind"] = "ground".into();
-            soil(&mut told, game, of);
+            soil(&mut told, names, of);
         }
         None => {
-            if let Some(model) = names.level.planted(piece) {
-                model_told(names, &mut told, model);
+            if let Some(model) = names.level.recipe.planted(piece) {
+                model_told(names, &mut told, model.into());
                 told["kind"] = "plant".into();
             }
         }
@@ -694,17 +726,11 @@ fn wheel(mut car: Value) -> Value {
 }
 
 /// The soil at the place that was picked.
-fn soil(told: &mut Value, game: &TestGame, of: &Picked) {
+fn soil(told: &mut Value, names: &Names, of: &Picked) {
     let Some(at) = of.at else {
         return;
     };
-    let level = game
-        .session
-        .world()
-        .state()
-        .environment
-        .level3d
-        .view(None, crate::Num::ZERO);
+    let level = names.level.view(None, crate::Num::ZERO);
     #[expect(clippy::cast_possible_truncation, reason = "a place in the world")]
     let [x, y, z] = at.map(|axis| crate::num(axis as f32));
     if let Some(soil) = level.soil_at(Vec3 { x, y, z }) {
@@ -713,29 +739,24 @@ fn soil(told: &mut Value, game: &TestGame, of: &Picked) {
 }
 
 /// The ground of the scene, which its rules did not put there.
-fn ground(game: &TestGame, of: &Picked) -> Value {
-    let view = &game.definition.views()[game.session.world().state().stage.scene];
+fn ground(names: &Names, of: &Picked) -> Value {
     let mut told = json!({"kind": "ground"});
     // A game with one scene need not name it.
-    if view.label != "()" {
-        told["scene"] = view.label.into();
+    if names.scene != "()" {
+        told["scene"] = names.scene.into();
     }
-    soil(&mut told, game, of);
+    soil(&mut told, names, of);
     // A terrain that a rule loaded lies in place of the scene's own.
-    let loaded = game
-        .session
-        .world()
-        .state()
-        .environment
-        .level3d
+    let line = names
+        .level
         .recipe
-        .terrain();
-    let line = loaded.or_else(|| view.ground.as_ref().map(|ground| ground.made.into()));
-    made(&mut told, line.unwrap_or_default());
+        .terrain()
+        .unwrap_or_else(|| names.ground.into());
+    made(&mut told, line);
     told
 }
 
-fn drawn_told(game: &TestGame, named: Option<&Named>) -> Value {
+fn drawn_told(identify: &dyn Fn(Entity) -> Value, named: Option<&Named>) -> Value {
     let Some(named) = named else {
         return json!({"kind": "drawing"});
     };
@@ -747,7 +768,7 @@ fn drawn_told(game: &TestGame, named: Option<&Named>) -> Value {
         told["asset"] = asset.as_str().into();
     }
     if let Some(on) = named.on {
-        told["on"] = entity_told(game, on);
+        told["on"] = identify(on);
     }
     made(&mut told, named.made);
     told
@@ -807,7 +828,7 @@ fn interface_rows(_: &Names, row: u32) -> Vec<Thing> {
 
 /// The lamps whose light reaches a place, the strongest there first. They are not things of the
 /// picture, so a glow on a wall is known by them.
-fn lit_by(game: &TestGame, names: &Names, at: [f32; 3]) -> Vec<Value> {
+fn lit_by(identify: &dyn Fn(Entity) -> Value, names: &Names, at: [f32; 3]) -> Vec<Value> {
     let away = |lamp: &Lamp| {
         let squared: f32 = (0..3).map(|axis| (lamp.at[axis] - at[axis]).powi(2)).sum();
         squared.sqrt()
@@ -827,7 +848,7 @@ fn lit_by(game: &TestGame, names: &Names, at: [f32; 3]) -> Vec<Value> {
                 made(&mut told, lamp.made);
                 told
             },
-            |entity| entity_told(game, entity),
+            identify,
         );
         told["kind"] = "lamp".into();
         told["away"] = share(away);
