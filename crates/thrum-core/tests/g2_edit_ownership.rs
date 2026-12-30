@@ -1,6 +1,9 @@
 //! Descriptor ownership is per callback; payloads stay shared candidate scratch.
 
-use std::any::Any;
+use std::{
+    any::Any,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use thrum_core::{
     Handle, StableId, WorldEpoch,
@@ -20,6 +23,9 @@ struct Candidate {
     rows: Vec<(Handle, Height)>,
     wrong_type: bool,
     merged: Vec<SystemId>,
+    single: bool,
+    alternative: Vec<(Handle, Height)>,
+    reads: AtomicUsize,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +44,7 @@ enum Callbacks {
 }
 
 struct Rules {
+    series: Vec<Handle>,
     handle: Handle,
     read: ReadPermit<Height>,
     write: WritePermit<Height>,
@@ -45,11 +52,28 @@ struct Rules {
     fault: Fault,
 }
 
+impl Candidate {
+    fn chosen(&self) -> &Vec<(Handle, Height)> {
+        if self.alternative.is_empty() || self.reads.fetch_add(1, Ordering::Relaxed) == 0 {
+            &self.rows
+        } else {
+            &self.alternative
+        }
+    }
+}
+
+fn one_row(candidate: &Candidate, index: usize) -> &dyn Any {
+    if candidate.wrong_type && index + 1 == candidate.rows.len() {
+        return &candidate.wrong_type;
+    }
+    &candidate.chosen()[index].1
+}
+
 fn rows(candidate: &Candidate) -> &dyn Any {
     if candidate.wrong_type {
         &candidate.wrong_type
     } else {
-        &candidate.rows
+        candidate.chosen()
     }
 }
 
@@ -64,8 +88,24 @@ fn spawn(
 
 impl Rules {
     fn stage(&self, candidate: &mut Candidate, edits: &mut EditWriter<'_, Candidate>) {
+        if !self.series.is_empty() {
+            for (index, handle) in self.series.iter().copied().enumerate() {
+                candidate.rows.push((handle, Height(2)));
+                if candidate.single {
+                    edits.push(Edit::replace(&self.write, handle, index, one_row));
+                }
+            }
+            if !candidate.single {
+                edits.push(Edit::replace_batch(&self.write, rows));
+            }
+            return;
+        }
         candidate.rows.push((self.handle, Height(2)));
-        edits.push(Edit::replace_batch(&self.write, rows));
+        edits.push(if candidate.single {
+            Edit::replace(&self.write, self.handle, 0, one_row)
+        } else {
+            Edit::replace_batch(&self.write, rows)
+        });
         edits.push(Edit::spawn(&self.structure, StableId(2), 0, spawn));
     }
 
@@ -117,6 +157,13 @@ impl TickGame for Rules {
 }
 
 fn fixture(callbacks: Callbacks, mode: ExecutionMode) -> (GameRuntime<Rules>, Rules, Candidate) {
+    fixture_width(callbacks, mode, 0)
+}
+fn fixture_width(
+    callbacks: Callbacks,
+    mode: ExecutionMode,
+    width: u32,
+) -> (GameRuntime<Rules>, Rules, Candidate) {
     let mut registry = ComponentRegistry::default();
     let height = registry
         .register::<Height>(ComponentSchemaId(0xE01))
@@ -193,8 +240,13 @@ fn fixture(callbacks: Callbacks, mode: ExecutionMode) -> (GameRuntime<Rules>, Ru
     registry
         .select_publication::<Height>(true)
         .expect("height publication");
-    let mut runtime = GameRuntime::new_published(WorldEpoch(11), 2, registry, systems)
-        .expect("edit ownership runtime");
+    let mut runtime = GameRuntime::new_published(
+        WorldEpoch(11),
+        usize::try_from(width.max(2)).expect("fixture capacity"),
+        registry,
+        systems,
+    )
+    .expect("edit ownership runtime");
     runtime.set_execution_mode(mode);
     let handle = runtime
         .seed(StableId(1), |entity| {
@@ -202,7 +254,22 @@ fn fixture(callbacks: Callbacks, mode: ExecutionMode) -> (GameRuntime<Rules>, Ru
             Ok(())
         })
         .expect("baseline entity");
+    let mut series = Vec::new();
+    if width > 0 {
+        series.push(handle);
+        for id in 2..=width {
+            series.push(
+                runtime
+                    .seed(StableId(id.into()), |entity| {
+                        entity.add(Height(1))?;
+                        Ok(())
+                    })
+                    .expect("additional fixture row"),
+            );
+        }
+    }
     let mut rules = Rules {
+        series,
         handle,
         read: runtime.read_permit(SystemId(1)).expect("height read"),
         write: runtime.write_permit(SystemId(1)).expect("height write"),
@@ -396,4 +463,69 @@ fn assert_page(page: &PublicationPage, tick: u64, handle: Handle, height: Height
             .any(|slot| page.stable_id(u32::try_from(slot).expect("slot")) == Some(StableId(2))),
         spawned
     );
+}
+
+fn bind_once(single: bool) {
+    let (mut runtime, mut rules, mut candidate) = fixture(Callbacks::Serial, ExecutionMode::Serial);
+    let held = runtime.latest().expect("baseline");
+    candidate.single = single;
+    candidate.alternative.push((rules.handle, Height(17)));
+
+    assert_eq!(runtime.step(&mut rules, &mut candidate), Ok(1));
+    let live = runtime
+        .read()
+        .with(&rules.read, rules.handle, |height| *height);
+    // The later callback changed the shared candidate from 2 to 9 before
+    // preflight. A second lookup would observe a different row, valued 17.
+    assert_eq!(
+        (live, candidate.reads.load(Ordering::Relaxed)),
+        (Ok(Height(9)), 1)
+    );
+    assert_page(&held, 0, rules.handle, Height(1), false);
+    assert_page(
+        &runtime.latest().expect("publication"),
+        1,
+        rules.handle,
+        Height(9),
+        true,
+    );
+}
+
+#[test]
+fn scalar_lookup_binds_once_at_final_preflight() {
+    bind_once(true);
+}
+
+#[test]
+fn batch_lookup_binds_once_at_final_preflight() {
+    bind_once(false);
+}
+
+#[test]
+fn the_next_wide_edit_reuses_storage_after_success_and_refusal() {
+    // Each replacement has a separate selector. Reject the last one after
+    // all earlier payloads have been checked, then reuse the same capacity.
+    let (mut runtime, mut rules, mut data) =
+        fixture_width(Callbacks::Serial, ExecutionMode::Serial, 128);
+    data.single = true;
+    for _ in 0..24 {
+        runtime
+            .step(&mut rules, &mut data)
+            .expect("commit all edits");
+    }
+    let ((), work) = thrum_test_support::allocations::count(|| {
+        for _ in 0..4 {
+            rules.fault = Fault::WrongType;
+            assert_eq!(
+                runtime.step(&mut rules, &mut data),
+                Err(TickError::Edit(EditError::WrongValueType))
+            );
+            rules.fault = Fault::None;
+            runtime
+                .step(&mut rules, &mut data)
+                .expect("commit all edits");
+        }
+    });
+    assert_eq!(runtime.tick(), 28);
+    assert_eq!(work.count, 0);
 }

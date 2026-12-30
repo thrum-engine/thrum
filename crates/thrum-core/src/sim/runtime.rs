@@ -37,7 +37,7 @@ use super::{
     },
     publication::{PublicationCapture, PublicationPage},
     snapshot_ring::{PublicationBusy, PublicationLane},
-    transaction::{Edit, EditError, EditScratch, EditWriter},
+    transaction::{Edit, EditError, EditScratch, EditWriter, ValidatedEdits},
 };
 
 /// Cold-path registered state capture for replay. Component values remain
@@ -1702,7 +1702,9 @@ impl<G: TickGame> GameRuntime<G> {
         }
         game.reset_candidate(candidate);
         let mut ran_barrier = false;
+        let staging = (&mut self.edit_scratch, &mut self.edits, &mut *candidate);
         let preparation = catch_unwind(AssertUnwindSafe(|| {
+            let (scratch, edits, candidate) = staging;
             for wave in &mut self.waves {
                 #[cfg(not(target_arch = "wasm32"))]
                 // Two tiny input callbacks stay on the tick caller to avoid pool scheduling.
@@ -1721,12 +1723,12 @@ impl<G: TickGame> GameRuntime<G> {
                         self.executor,
                         next,
                         candidate,
-                        &mut self.edits,
+                        edits,
                     )?;
                     continue;
                 }
                 for bound in wave {
-                    let before = self.edits.len();
+                    let before = edits.len();
                     let read = WorldRead {
                         world: &self.world,
                         nonce: self.nonce,
@@ -1739,7 +1741,7 @@ impl<G: TickGame> GameRuntime<G> {
                             self.executor,
                             next,
                             candidate,
-                            &mut EditWriter::new(&mut self.edits),
+                            &mut EditWriter::new(edits),
                         ),
                         Callback::Parallel(callback) => {
                             game.reset_parallel_output(&mut bound.output);
@@ -1758,7 +1760,7 @@ impl<G: TickGame> GameRuntime<G> {
                             self.executor,
                             next,
                             candidate,
-                            &mut EditWriter::new(&mut self.edits),
+                            &mut EditWriter::new(edits),
                         ),
                     }
                     .map_err(TickError::Game)?;
@@ -1768,18 +1770,17 @@ impl<G: TickGame> GameRuntime<G> {
                             &mut bound.output,
                             candidate,
                             next,
-                            &mut EditWriter::new(&mut self.edits),
+                            &mut EditWriter::new(edits),
                         );
                     }
-                    check_edit_system(&self.edits, before, bound.id)?;
-                    if self.rule_boundaries
-                        && (!self.edits.is_empty() || game.has_rule_edits(candidate))
+                    check_edit_system(edits, before, bound.id)?;
+                    if self.rule_boundaries && (!edits.is_empty() || game.has_rule_edits(candidate))
                     {
                         ran_barrier = true;
                         apply_rule_edits(
                             &mut self.world,
-                            &mut self.edit_scratch,
-                            &mut self.edits,
+                            scratch,
+                            edits,
                             &mut self.direct_dirty,
                             &mut self.staged_journal,
                             txn_undo,
@@ -1792,14 +1793,19 @@ impl<G: TickGame> GameRuntime<G> {
                     }
                 }
             }
-            if !self.rule_boundaries {
-                self.edit_scratch
-                    .validate(&self.world, self.nonce, &self.edits, candidate)
-                    .map_err(TickError::Edit)?;
-            }
-            validate_tick_profile(&mut self.world, txn_undo, game, candidate)
+            let batch = if self.rule_boundaries {
+                None
+            } else {
+                Some(
+                    scratch
+                        .validate(&self.world, self.nonce, edits, candidate)
+                        .map_err(TickError::Edit)?,
+                )
+            };
+            validate_tick_profile(&mut self.world, txn_undo, game, candidate)?;
+            Ok((batch, &*candidate))
         }));
-        if !matches!(&preparation, Ok(Ok(()))) {
+        if !matches!(&preparation, Ok(Ok(_))) {
             if self.rule_boundaries {
                 txn_undo.restore(&mut self.world, &self.staged_journal);
             } else {
@@ -1807,37 +1813,35 @@ impl<G: TickGame> GameRuntime<G> {
             }
             self.direct_dirty.clear();
             self.query_exclusions.clear();
-            match preparation {
-                Ok(result) => result?,
-                Err(payload) => resume_unwind(payload),
-            }
         }
-        if let Some(changed) = authority_changed
-            && self.edits.is_empty()
-            && !ran_barrier
-            && self.direct_dirty.is_empty()
-            && !changed(game, candidate)
+        // Release all prepared values and the scratch lease before publication.
         {
-            return Ok(self.tick);
-        }
-        // Commit is infallible; an unwind from here on poisons the runtime.
-        self.poisoned = true;
-        let edits = &self.edits;
-        if let Some(events) = undo_events.as_deref_mut() {
-            events.reserve(edits.len());
-        }
-        if self.rule_boundaries {
-            self.direct_dirty.mark_and_clear(&mut self.world, next);
-            std::mem::swap(&mut self.staged_journal, &mut self.structural_journal);
-        } else {
-            self.edit_scratch.apply(
-                &mut self.world,
-                edits,
-                candidate,
-                next,
-                &mut self.structural_journal,
-                Some(txn_undo),
-            );
+            let (batch, staged) = preparation.unwrap_or_else(|payload| resume_unwind(payload))?;
+            let edit_count = batch.as_ref().map_or(0, ValidatedEdits::len);
+            if let Some(changed) = authority_changed
+                && edit_count == 0
+                && !ran_barrier
+                && self.direct_dirty.is_empty()
+                && !changed(game, staged)
+            {
+                return Ok(self.tick);
+            }
+            // Commit is infallible; an unwind from here on poisons the runtime.
+            self.poisoned = true;
+            if let Some(events) = undo_events.as_deref_mut() {
+                events.reserve(edit_count);
+            }
+            if let Some(batch) = batch {
+                batch.apply(
+                    &mut self.world,
+                    next,
+                    &mut self.structural_journal,
+                    Some(txn_undo),
+                );
+            } else {
+                self.direct_dirty.mark_and_clear(&mut self.world, next);
+                std::mem::swap(&mut self.staged_journal, &mut self.structural_journal);
+            }
         }
         self.world
             .finalize_activity(&self.structural_journal, txn_undo);
@@ -1935,11 +1939,11 @@ fn apply_rule_edits<G: TickGame>(
     game: &G,
     candidate: &mut G::Candidate,
 ) -> Result<(), TickError<G::Error>> {
-    scratch
+    let batch = scratch
         .validate(world, nonce, edits, candidate)
         .map_err(TickError::Edit)?;
     dirty.mark_and_clear(world, tick);
-    scratch.apply(world, edits, candidate, tick, journal, Some(undo));
+    batch.apply(world, tick, journal, Some(undo));
     edits.clear();
     game.settle_rule_edits(
         &mut RuleBarrier {

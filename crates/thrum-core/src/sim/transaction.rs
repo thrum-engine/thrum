@@ -15,9 +15,14 @@ type ValueAt<C> = fn(&C, usize) -> &dyn Any;
 type ApplyValue = fn(&mut ColumnWorld, usize, Handle, &dyn Any, Option<&mut WorldUndo>);
 type Presence = fn(&ColumnWorld, usize, u32) -> bool;
 type Fill<C> = fn(&C, usize, &mut EntityWriter<'_>) -> Result<(), RegisteredWorldError>;
-type BatchValidate = fn(&ColumnWorld, usize, &dyn Any, &mut EditScratch) -> Result<(), EditError>;
+type Payload<'a> = &'a (dyn Any + Sync);
+type BatchValidate = for<'a> fn(
+    &ColumnWorld,
+    usize,
+    &'a dyn Any,
+    &mut EditScratch,
+) -> Result<(Payload<'a>, usize), EditError>;
 type BatchApply = fn(&mut ColumnWorld, usize, &dyn Any, u64, Option<&mut WorldUndo>);
-type BatchCount = fn(&dyn Any) -> usize;
 
 /// One reusable candidate operation. Values remain in game-owned candidate
 /// columns; the edit contains only checked identity and function pointers.
@@ -65,7 +70,7 @@ pub struct ComponentWrite {
     kind: ComponentEditKind,
     apply: ApplyValue,
     present: Presence,
-    valid_value: fn(&dyn Any) -> bool,
+    payload: fn(&dyn Any) -> Option<Payload<'_>>,
 }
 
 impl ComponentWrite {
@@ -83,7 +88,7 @@ impl ComponentWrite {
             kind,
             apply,
             present: present::<T>,
-            valid_value: is_type::<T>,
+            payload: checked::<T>,
         }
     }
 
@@ -136,7 +141,6 @@ enum EditKind<C> {
         values: fn(&C) -> &dyn Any,
         validate: BatchValidate,
         apply: BatchApply,
-        count: BatchCount,
     },
     Despawn {
         handle: Handle,
@@ -217,8 +221,9 @@ fn present<T: Send + Sync + 'static>(world: &ColumnWorld, component: usize, slot
     world.present_at::<T>(component, slot)
 }
 
-fn is_type<T: 'static>(value: &dyn Any) -> bool {
-    value.is::<T>()
+fn checked<T: Sync + 'static>(value: &dyn Any) -> Option<Payload<'_>> {
+    let data: Payload<'_> = value.downcast_ref::<T>()?;
+    Some(data)
 }
 
 fn replace<T: Clone + Send + Sync + 'static>(
@@ -283,12 +288,12 @@ fn remove<T: Send + Sync + 'static>(
     }
 }
 
-fn validate_batch_replace<T: Clone + Send + Sync + 'static>(
+fn validate_batch_replace<'a, T: Clone + Send + Sync + 'static>(
     world: &ColumnWorld,
     component: usize,
-    values: &dyn Any,
+    values: &'a dyn Any,
     scratch: &mut EditScratch,
-) -> Result<(), EditError> {
+) -> Result<(Payload<'a>, usize), EditError> {
     let rows = values
         .downcast_ref::<Vec<(Handle, T)>>()
         .ok_or(EditError::WrongValueType)?;
@@ -304,7 +309,7 @@ fn validate_batch_replace<T: Clone + Send + Sync + 'static>(
             || world.present_at::<T>(component, handle.slot),
         )?;
     }
-    Ok(())
+    Ok((rows, rows.len()))
 }
 
 fn apply_batch_replace<T: Clone + Send + Sync + 'static>(
@@ -325,13 +330,6 @@ fn apply_batch_replace<T: Clone + Send + Sync + 'static>(
     } else {
         world.replace_batch_prevalidated(component, rows, tick, |_, _, _| {});
     }
-}
-
-fn batch_count<T: 'static>(values: &dyn Any) -> usize {
-    values
-        .downcast_ref::<Vec<(Handle, T)>>()
-        .expect("prevalidated batch value type")
-        .len()
 }
 
 impl<C> Edit<C> {
@@ -370,7 +368,6 @@ impl<C> Edit<C> {
                 values,
                 validate: validate_batch_replace::<T>,
                 apply: apply_batch_replace::<T>,
-                count: batch_count::<T>,
             },
         }
     }
@@ -470,6 +467,8 @@ pub(super) struct EditScratch {
     builders_used: usize,
     spawn_ids: BatchIds,
     undo_counts: Vec<usize>,
+    /// Always empty. Only its allocation survives the previous preflight.
+    spare: Vec<CheckedWrite<'static>>,
 }
 
 impl EditScratch {
@@ -484,16 +483,41 @@ impl EditScratch {
             builders_used: 0,
             spawn_ids: BatchIds::new(),
             undo_counts: vec![0; components],
+            spare: Vec::new(),
         }
     }
 
-    pub(super) fn validate<C>(
+    pub(super) fn validate<'a, C>(
+        &'a mut self,
+        world: &ColumnWorld,
+        nonce: u64,
+        edits: &'a [Edit<C>],
+        candidate: &'a C,
+    ) -> Result<ValidatedEdits<'a, C>, EditError> {
+        let spare = std::mem::take(&mut self.spare);
+        let mut ready = ValidatedEdits {
+            scratch: self,
+            edits,
+            writes: smallvec::SmallVec::from_vec(spare),
+            despawns: 0,
+        };
+        ready.despawns =
+            ready
+                .scratch
+                .preflight(world, nonce, edits, candidate, &mut ready.writes)?;
+        Ok(ready)
+    }
+
+    fn preflight<'a, C>(
         &mut self,
         world: &ColumnWorld,
         nonce: u64,
-        edits: &[Edit<C>],
-        candidate: &C,
-    ) -> Result<(), EditError> {
+        edits: &'a [Edit<C>],
+        candidate: &'a C,
+        writes: &mut Writes<'a>,
+    ) -> Result<usize, EditError> {
+        let mut despawns = 0;
+        self.undo_counts.fill(0);
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.marks.fill(0);
@@ -528,7 +552,7 @@ impl EditScratch {
                         nonce: token,
                         kind,
                         present,
-                        valid_value,
+                        payload: bind,
                         ..
                     } = write;
                     if *token != nonce {
@@ -537,32 +561,37 @@ impl EditScratch {
                     self.validate_component(world, *handle, *component, *kind, || {
                         present(world, *component, handle.slot)
                     })?;
-                    if let Some(value) = value
-                        && !valid_value(value(candidate, *index))
-                    {
-                        return Err(EditError::WrongValueType);
-                    }
-                    if let Some(value) = value {
+                    let payload: Payload<'_> = if let Some(get) = value {
+                        let payload =
+                            bind(get(candidate, *index)).ok_or(EditError::WrongValueType)?;
                         world
-                            .validate_profile_value(
-                                *component,
-                                value(candidate, *index),
-                                handle.slot,
-                            )
+                            .validate_profile_value(*component, payload, handle.slot)
                             .map_err(EditError::World)?;
-                    }
+                        payload
+                    } else {
+                        &()
+                    };
+                    writes.push(CheckedWrite::One(write, payload));
+                    self.undo_counts[*component] += 1;
                 }
                 EditKind::BatchReplace {
                     component,
                     nonce: token,
                     values,
                     validate,
+                    apply,
                     ..
                 } => {
                     if *token != nonce {
                         return Err(EditError::WrongRuntime);
                     }
-                    validate(world, *component, values(candidate), self)?;
+                    let (payload, count) = validate(world, *component, values(candidate), self)?;
+                    writes.push(CheckedWrite::Batch {
+                        component: *component,
+                        apply: *apply,
+                        payload,
+                    });
+                    self.undo_counts[*component] += count;
                 }
                 EditKind::Despawn {
                     handle,
@@ -583,6 +612,7 @@ impl EditScratch {
                         return Err(EditError::Conflict);
                     }
                     self.retired[slot] = self.generation;
+                    despawns += 1;
                     available += usize::from(world.reusable_after_despawn(*handle));
                 }
                 EditKind::Spawn {
@@ -620,7 +650,7 @@ impl EditScratch {
         if spawns > available {
             return Err(EditError::Capacity);
         }
-        Ok(())
+        Ok(despawns)
     }
 
     fn validate_component(
@@ -651,44 +681,67 @@ impl EditScratch {
         }
         Ok(())
     }
+}
 
-    pub(super) fn apply<C>(
-        &mut self,
+/// Resolve the value selected by each accessor exactly once. Accessors see
+/// all changes made before the barrier. No accessor runs during commit.
+enum CheckedWrite<'a> {
+    One(&'a ComponentWrite, Payload<'a>),
+    Batch {
+        component: usize,
+        apply: BatchApply,
+        payload: Payload<'a>,
+    },
+}
+
+type Writes<'a> = smallvec::SmallVec<[CheckedWrite<'a>; 8]>;
+
+/// A successful preflight leases the candidate values and prepared bundles
+/// until the caller consumes this batch or abandons it.
+#[must_use]
+pub(super) struct ValidatedEdits<'a, C> {
+    scratch: &'a mut EditScratch,
+    edits: &'a [Edit<C>],
+    writes: Writes<'a>,
+    despawns: usize,
+}
+
+impl<C> Drop for ValidatedEdits<'_, C> {
+    fn drop(&mut self) {
+        if self.writes.spilled() {
+            // Keep the allocation on commit and on refusal. An empty
+            // collection cannot retain a reference to the candidate.
+            // Rust's in-place collect is covered by the wide-edit test.
+            let mut rows = std::mem::take(&mut self.writes).into_vec();
+            rows.clear();
+            self.scratch.spare = rows
+                .into_iter()
+                .map(|_| unreachable!("the write buffer was cleared"))
+                .collect();
+        }
+    }
+}
+
+impl<C> ValidatedEdits<'_, C> {
+    pub(super) fn len(&self) -> usize {
+        self.edits.len()
+    }
+
+    pub(super) fn apply(
+        mut self,
         world: &mut ColumnWorld,
-        edits: &[Edit<C>],
-        candidate: &C,
         tick: u64,
         journal: &mut Vec<StructuralChange>,
         mut undo: Option<&mut WorldUndo>,
     ) {
+        let scratch = &mut *self.scratch;
+        let edits = self.edits;
+        let despawns = self.despawns;
         let at_boundary = undo.as_ref().is_some_and(|undo| undo.rule_boundaries);
         if let Some(undo) = undo.as_deref_mut() {
-            self.undo_counts.fill(0);
-            let mut structural = 0;
-            let mut despawns = 0;
-            for edit in edits {
-                match &edit.inner {
-                    EditKind::Component {
-                        write: ComponentWrite { component, .. },
-                        ..
-                    } => self.undo_counts[*component] += 1,
-                    EditKind::BatchReplace {
-                        component,
-                        values,
-                        count,
-                        ..
-                    } => {
-                        self.undo_counts[*component] += count(values(candidate));
-                    }
-                    EditKind::Despawn { .. } => {
-                        structural += 1;
-                        despawns += 1;
-                    }
-                    EditKind::Spawn { .. } => structural += 1,
-                }
-            }
+            let structural = despawns + scratch.builders_used;
             undo.reserve_for(
-                &self.undo_counts,
+                &scratch.undo_counts,
                 structural,
                 if at_boundary { structural } else { despawns },
             );
@@ -702,37 +755,25 @@ impl EditScratch {
                 });
             }
         }
-        for edit in edits {
-            match &edit.inner {
-                EditKind::Component {
-                    write,
-                    index,
-                    value,
-                } => {
-                    let ComponentWrite {
-                        handle,
-                        apply,
-                        component,
-                        ..
-                    } = write;
-                    let empty: &dyn Any = &();
-                    let value = value.map_or(empty, |get| get(candidate, *index));
-                    apply(world, *component, *handle, value, undo.as_deref_mut());
-                    world.mark_changed(*component, *handle, tick);
+        for write in self.writes.drain(..) {
+            match write {
+                CheckedWrite::One(target, payload) => {
+                    (target.apply)(
+                        world,
+                        target.component,
+                        target.handle,
+                        payload,
+                        undo.as_deref_mut(),
+                    );
+                    world.mark_changed(target.component, target.handle, tick);
                 }
-                EditKind::BatchReplace {
+                CheckedWrite::Batch {
                     component,
-                    values,
                     apply,
-                    ..
-                } => apply(
-                    world,
-                    *component,
-                    values(candidate),
-                    tick,
-                    undo.as_deref_mut(),
-                ),
-                EditKind::Despawn { .. } | EditKind::Spawn { .. } => {}
+                    payload,
+                } => {
+                    apply(world, component, payload, tick, undo.as_deref_mut());
+                }
             }
         }
         for edit in edits {
@@ -755,7 +796,7 @@ impl EditScratch {
                     undo.record_spawn(world, world.next_free_slot());
                 }
                 let handle = world
-                    .spawn_prepared(*id, &mut self.builders[spawn], tick)
+                    .spawn_prepared(*id, &mut scratch.builders[spawn], tick)
                     .expect("whole batch prevalidated");
                 world.mark_structural(handle.slot);
                 journal.push(StructuralChange::Spawn(handle));
