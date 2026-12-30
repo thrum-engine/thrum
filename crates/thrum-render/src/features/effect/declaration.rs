@@ -90,3 +90,36 @@ pub struct EffectGraph {
     /// Render passes after the sky and stars, in contribution order.
     pub after_opaque: Vec<AfterOpaquePass>,
 }
+
+impl EffectGraph {
+    /// Pass order and the opaque read between the two sets of passes.
+    /// Draw and resource validation must use the same positions.
+    pub(super) fn declarations(
+        &self,
+    ) -> impl Iterator<Item = (Option<&str>, EffectCadence, bool, &[EffectAccess])> {
+        self.passes
+            .iter()
+            .map(|pass| {
+                (
+                    Some(pass.name.as_str()),
+                    pass.cadence,
+                    pass.async_eligible,
+                    pass.accesses.as_slice(),
+                )
+            })
+            .chain(std::iter::once((
+                None,
+                EffectCadence::EveryFrame,
+                false,
+                self.opaque_reads.as_slice(),
+            )))
+            .chain(self.after_opaque.iter().map(|pass| {
+                (
+                    Some(pass.name.as_str()),
+                    pass.cadence,
+                    false,
+                    pass.accesses.as_slice(),
+                )
+            }))
+    }
+}

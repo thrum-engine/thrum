@@ -166,34 +166,6 @@ impl EffectGraph {
         Ok(Some(read))
     }
 
-    fn declarations(
-        &self,
-    ) -> impl Iterator<Item = (Option<&str>, EffectCadence, bool, &[EffectAccess])> {
-        self.passes
-            .iter()
-            .map(|pass| {
-                (
-                    Some(pass.name.as_str()),
-                    pass.cadence,
-                    pass.async_eligible,
-                    pass.accesses.as_slice(),
-                )
-            })
-            .chain(std::iter::once((
-                None,
-                EffectCadence::EveryFrame,
-                false,
-                self.opaque_reads.as_slice(),
-            )))
-            .chain(self.after_opaque.iter().map(|pass| {
-                (
-                    Some(pass.name.as_str()),
-                    pass.cadence,
-                    false,
-                    pass.accesses.as_slice(),
-                )
-            }))
-    }
     fn validate_after_opaque(&self) -> Result<(), EffectGraphError> {
         use EffectGraphError as Error;
 
