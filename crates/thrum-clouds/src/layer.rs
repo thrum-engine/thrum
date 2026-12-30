@@ -6,8 +6,8 @@ use thrum_cloud_model::{State, Type};
 use thrum_render::{
     atmosphere::EnvironmentProducts,
     contribution::{
-        AfterOpaqueKind, AfterOpaquePass, ContributionFrame, EffectAccess, EffectCadence,
-        EffectGraph, EffectStep, HistoryBinding, SceneSurface,
+        AfterOpaqueKind, ContributionFrame, EffectAccess, EffectCadence, EffectGraph, EffectStep,
+        HistoryBinding,
     },
     graph::{AccessKind, ResourceDescriptor, ResourceScope},
 };
@@ -18,20 +18,24 @@ pub(crate) mod front;
 pub(crate) mod light;
 pub(crate) mod light_cache;
 mod overlay;
-pub(crate) mod prepare;
+pub(crate) mod parameters;
+mod pass;
+mod prepare;
+mod profile;
 mod programs;
 pub(crate) mod refresh;
 pub(crate) mod resize;
+pub(crate) mod source;
 mod temporal;
 mod trace_group;
 
-pub(crate) const TRACE: &str = "cloud trace";
-pub(crate) const COMPOSE: &str = "cloud compose";
-pub(crate) const FIELD: &str = "cloud internal field";
-pub(crate) const MAX_TRACE_SAMPLES: u32 = 768;
 pub(crate) use overlay::DEFAULT_OVERLAY_SLICES;
-const TRACE_TEXTURE_OWNER: u64 = 100;
-const HISTORY_TEXTURE_OWNER: u64 = 103;
+use parameters::{Uniform, high_ice, tower_shade};
+use pass::{COMPOSE, TRACE_TEXTURE_OWNER, declaration};
+pub(crate) use pass::{FIELD, TRACE};
+pub use profile::SkyProfile;
+use profile::Stops;
+pub(crate) use profile::{BillowDetail, DeckLight, MAX_TRACE_SAMPLES, Quality};
 
 /// An overlay supplies the hemisphere earlier. Every late hook follows the
 /// remaining declared order, including the trace's tentative readback.
@@ -42,35 +46,6 @@ pub(crate) enum Late {
     Resolve,
     Compose,
     Field,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Quality {
-    pub stride: u32,
-    pub light_samples: u32,
-    pub layer_percent: u32,
-    pub step: f32,
-    pub cap: u32,
-    /// Samples after which a ray's step has doubled. Zero keeps it.
-    pub lengthen: u32,
-    /// Sunlight that lit clouds return, as a percentage of the proving game's.
-    pub sunlight: u32,
-}
-
-/// Resolution and march controls, independent of the authoritative weather.
-#[derive(Clone, Copy, Debug)]
-pub struct SkyProfile {
-    /// Render extent; the layer never scales to the display extent.
-    pub extent: [u32; 2],
-    /// Metres between near samples, increasing with ray footprint.
-    pub step: f32,
-    /// Number of local full-density Sun samples, from zero to three.
-    pub light_samples: u32,
-    /// Trace one texel per square block; 1, 2 or 4. Resets and frames where
-    /// the sparse samples cannot carry the contour trace every texel. It holds
-    /// with ground condensate too, where land that comes into sight is traced at once.
-    /// One sparse refresh cycle is this stride squared, in submitted frames.
-    pub refresh_stride: u32,
 }
 
 /// Read-only handles for optional inspection of the last submitted non-capture Sky layer.
@@ -127,85 +102,6 @@ pub struct SkyProducts {
     pub sun_cycle_y_delta: f64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct Uniform {
-    weather: [[f32; 4]; 4],
-    physical: [f32; 4],
-    erosion: [f32; 4],
-    scattering: [f32; 4],
-    drift: [f32; 4],
-    heights: [f32; 4],
-    light_samples: u32,
-    sun_angular_radius: f32,
-    render_extent: [u32; 2],
-    /// What the last frame is good for (nothing, all of it, no more than the fresh neighbours say,
-    /// or to follow clouds with and to carry nothing of), the frame's number, the stride, and
-    /// whether every texel is traced.
-    temporal: [u32; 4],
-    noise: [f32; 4],
-    bank_noise: [f32; 4],
-    density_profile: [f32; 2],
-    per_pixel_stops: u32,
-    ground_stops: u32,
-    active_extent: [u32; 2],
-    sample_cap: u32,
-    field_overlay: u32,
-    inverse_raster: [[f32; 4]; 4],
-    previous_raster: [[f32; 4]; 4],
-    volume: [f32; 4],
-    puff_noise: [f32; 4],
-    /// The camera of the history's submission, for matching retained surface stops.
-    previous_camera: [f32; 4],
-    /// The share of sunlight the clouds return, the samples in which a step doubles, then the
-    /// share of a clear day's light that the ground is expected to get, and the share of a far sky's
-    /// gaps that banks close.
-    look: [f32; 4],
-    /// The high ice's optical depth, and how far the wind has carried it in x and z.
-    high: [f32; 4],
-    /// What a thunderhead takes from the light of the deck it stands over, as [`tower_shade`] has it.
-    tower: [f32; 4],
-}
-
-/// The period of the high ice's noise in metres, as `layer/ice.wgsl` has it. Every read of it is a
-/// whole number of times finer.
-const ICE_PERIOD: f64 = 52_000.0;
-
-/// Where a thunderhead stands in the world in x and z, the light that it takes from a deck there as
-/// a share of what it leaves, and one over the square of the metres at which that is half.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a world position narrows as the camera's does"
-)]
-fn tower_shade(state: &State, base: f64, travel: [f64; 2], eye: f64) -> [f32; 4] {
-    let Some(tower) = state.parameters().tower else {
-        return [0.0; 4];
-    };
-    let shade = tower.shade(eye - base);
-    [
-        (tower.centre[0] + travel[0]) as f32,
-        (tower.centre[1] + travel[1]) as f32,
-        shade.lost as f32,
-        shade.reach.powi(-2) as f32,
-    ]
-}
-
-/// The ice stands thinnest in a dry sky, and a closed deck hides it.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "wrapped at the noise's period"
-)]
-fn high_ice(depth: f64, kind: Type, coverage: f64, travel: [f64; 2]) -> [f32; 4] {
-    let smooth = |share: f64| {
-        let share = share.clamp(0.0, 1.0);
-        share * share * (3.0 - 2.0 * share)
-    };
-    let shown = smooth(coverage / 0.3) * (1.0 - smooth((kind.deck - 0.55) / 0.4));
-    // The wind up there is stronger than the one that moves the heaps.
-    let [x, z] = travel.map(|axis| (1.7 * axis).rem_euclid(ICE_PERIOD) as f32);
-    [(depth * shown) as f32, x, z, 0.0]
-}
-
 #[derive(Clone, Copy)]
 struct LayerSample {
     travel: [f64; 2],
@@ -223,44 +119,6 @@ struct LayerSample {
     camera: [f32; 3],
     trace_stride: u32,
     active_extent: [u32; 2],
-}
-
-/// Where a trace texel's rays end, and whether a refresh can leave texels out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stops {
-    /// One stop for the texel, at the depth of its centre.
-    Centre,
-    /// One stop for each of the texel's four pixels. Off its turn a texel keeps the last ones.
-    SparseSky,
-    /// [`Self::SparseSky`] with ground condensate in front of the land.
-    SparseGround,
-}
-
-impl Stops {
-    /// Whether each pixel of a texel has its own stop, which it keeps between refreshes.
-    fn per_pixel(self) -> bool {
-        self != Self::Centre
-    }
-
-    /// Whether the rays pass through ground condensate.
-    fn ground(self) -> bool {
-        self == Self::SparseGround
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BillowDetail {
-    Disabled,
-    Enabled,
-}
-
-impl BillowDetail {
-    fn flag_offset(self) -> f32 {
-        match self {
-            Self::Enabled => 0.0,
-            Self::Disabled => 8.0,
-        }
-    }
 }
 
 pub(crate) struct Layer {
@@ -292,7 +150,7 @@ pub(crate) struct Layer {
     /// The march attribution's arm; production otherwise.
     march_arm: crate::shade::MarchArm,
     billow_detail: BillowDetail,
-    resize_bindings: resize::Bindings,
+    resize_bindings: trace_group::ResizeBindings,
     compose_group: wgpu::BindGroup,
     field_bindings: trace_group::TraceBindings,
     field_group: [wgpu::BindGroup; 2],
@@ -1008,7 +866,7 @@ impl Layer {
     }
 
     pub(crate) fn resource_bytes(&self) -> Vec<(String, u64)> {
-        let mut resources = target_bytes(&self.textures, &self.temporal.targets.textures);
+        let mut resources = temporal::target_bytes(&self.textures, &self.temporal.targets.textures);
         resources.extend(self.fixed_resource_bytes());
         resources
     }
@@ -1104,22 +962,18 @@ impl Layer {
             overlay.set_cadence(slices);
         }
     }
-}
-
-/// Which light a deck is drawn with.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum DeckLight {
-    /// The view's own, tuned by eye.
-    #[default]
-    Own,
-    /// The one that the sky overlay integrates for all that the deck lights.
-    Shared,
-}
-
-impl DeckLight {
-    /// The line that tells a shader which light it has.
-    fn constant(self) -> String {
-        format!("const SHARED_LIGHT: bool = {};", self == Self::Shared)
+    pub(crate) fn submitted(&mut self) {
+        if let Some(sample) = self.pending.take() {
+            self.committed = Some(sample);
+            self.refresh.commit(sample.weather, sample.cleared_history);
+            self.ordinal = self.ordinal.wrapping_add(1);
+            if self.programs.fill_light.is_some() {
+                self.light_cache.record_into(&mut self.light_record);
+                self.light_cache
+                    .submitted(self.ordinal, &mut self.light_record);
+            }
+        }
+        self.temporal.clock.submitted();
     }
 }
 
@@ -1187,80 +1041,8 @@ fn view_crosses_refresh_block(
     })
 }
 
-fn declaration(name: &str, kind: AfterOpaqueKind, accesses: Vec<EffectAccess>) -> AfterOpaquePass {
-    AfterOpaquePass {
-        name: name.into(),
-        kind,
-        cadence: EffectCadence::EveryFrame,
-        accesses,
-        depth: kind != AfterOpaqueKind::PreTone,
-        write_depth: false,
-        refraction: false,
-        images: thrum_render::contribution::AfterOpaqueImages::None,
-    }
-}
-
-fn target_bytes(
-    fresh: &[wgpu::Texture; 2],
-    history: &[[wgpu::Texture; 2]; 2],
-) -> Vec<(String, u64)> {
-    fresh
-        .iter()
-        .chain(history.iter().flatten())
-        .enumerate()
-        .map(|(index, texture)| {
-            (
-                format!("cloud layer texture {index}"),
-                u64::from(texture.width())
-                    * u64::from(texture.height())
-                    * u64::from(texture.depth_or_array_layers())
-                    * 8,
-            )
-        })
-        .chain(std::iter::once((
-            "cloud history storage scales".into(),
-            2 * temporal::SCALE_BYTES,
-        )))
-        .collect()
-}
-
-pub(crate) fn parameter_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("cloud layer parameters"),
-        size: size_of::<Uniform>() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-fn stop_view(texture: &wgpu::Texture) -> wgpu::TextureView {
-    texture.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
-    })
-}
-
 #[cfg(test)]
 mod tests;
-
-pub(crate) const SCATTERING: &str = include_str!("layer/scattering.wgsl");
-
-pub(crate) fn sun_source(group: u32) -> String {
-    format!(
-        "@group({group}) @binding(5) var sun_near: texture_2d_array<f32>;
-         @group({group}) @binding(6) var sun_middle: texture_2d_array<f32>;
-         @group({group}) @binding(7) var sun_far: texture_2d_array<f32>;
-         struct CloudMapping {{
-             region: vec4<f32>, plane_drift: vec4<f32>, path_border: vec4<f32>,
-             far_value: vec4<f32>, near: vec4<f32>, middle: vec4<f32>,
-         }}
-         @group({group}) @binding(8) var<uniform> mapping: CloudMapping;
-         @group({group}) @binding(13) var noise_sampler: sampler;
-         {}\n{}",
-        include_str!("layer/sun.wgsl"),
-        include_str!("layer/sun_windows.wgsl"),
-    )
-}
 
 /// The angle one raster row spans at the view's centre, for the local light
 /// cache's fill footprint.

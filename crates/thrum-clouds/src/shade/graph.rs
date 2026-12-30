@@ -1,4 +1,5 @@
-use super::Prepared;
+use super::resources::Prepared;
+use crate::passes::volume_texture;
 use thrum_render::{
     contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass, SunPathResources},
     graph::{AccessKind as A, ResourceDescriptor as D, ResourceScope as S, TextureKind as K},
@@ -256,8 +257,8 @@ pub(super) fn append_placed_map(
 
 pub(super) fn append_ground(
     graph: &mut EffectGraph,
-    ground: &crate::ground::GroundGpu,
-    targets: &crate::ground::GroundTargets,
+    ground: &crate::ground::products::GroundGpu,
+    targets: &crate::ground::products::GroundTargets,
     shape_noise: EffectAccess,
     epoch: u64,
 ) -> Vec<EffectAccess> {
@@ -390,8 +391,8 @@ pub(super) fn append_ground(
 }
 
 pub(super) fn ground_bytes(
-    ground: &crate::ground::GroundGpu,
-    targets: &crate::ground::GroundTargets,
+    ground: &crate::ground::products::GroundGpu,
+    targets: &crate::ground::products::GroundTargets,
 ) -> Vec<(String, u64)> {
     let surface = ground.field.surface.size();
     let band = targets.band.texture.size();
@@ -581,21 +582,4 @@ pub(super) fn insert_weather_volume(
             accesses,
         },
     );
-}
-
-// The weather volume's textures are three-dimensional: one layer, whose
-// depth may exceed the array-layer limit.
-pub(crate) fn volume_texture(texture: &wgpu::Texture) -> D {
-    D::Texture {
-        dimension: thrum_render::graph::TextureKind::D3 {
-            depth: texture.depth_or_array_layers(),
-        },
-        width: texture.width(),
-        height: texture.height(),
-        layers: 1,
-        mips: 1,
-        samples: 1,
-        format: texture.format(),
-        usage: texture.usage(),
-    }
 }

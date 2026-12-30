@@ -1,6 +1,19 @@
 //! Air shed by the shower. In the translating frame a disconnected
 //! fragment falls behind even when the wind at the ground is still.
-use super::{Cell, Condensate, Parcel, smooth};
+use super::{Ascent, Condensate, Parcel, smooth};
+
+/// Inputs to the finite release schedule of one shower.
+pub(super) struct Shower<'a> {
+    pub(super) ascent: &'a Ascent,
+    pub(super) supply: f64,
+    pub(super) along: f64,
+    pub(super) offset: f64,
+    pub(super) depth: f64,
+    pub(super) phase: f64,
+    pub(super) organisation: f64,
+    pub(super) turnover: f64,
+    pub(super) radius: f64,
+}
 
 pub(super) const RELEASES: usize = 5;
 
@@ -17,12 +30,12 @@ pub(super) struct Fragment {
 impl Fragment {
     /// Precompute a small set of releases while the core is precipitating.
     /// No history buffer or catch-up loop is needed after a time jump.
-    pub(super) fn from_cell(cell: &Cell, shear: [f64; 2], speed: f64) -> Vec<Self> {
+    pub(super) fn from_shower(cell: &Shower<'_>, shear: [f64; 2], speed: f64) -> Vec<Self> {
         let base = cell.ascent.base;
-        let Some(onset) = cell.ascent.time_at(base + super::parcels::RAIN_DEPTH) else {
+        let Some(onset) = cell.ascent.time_at(base + super::lifetime::RAIN_DEPTH) else {
             return Vec::new();
         };
-        let first = onset + super::parcels::RAIN_DELAY;
+        let first = onset + super::lifetime::RAIN_DELAY;
         let feed = cell.supply - first;
         if feed <= 0.0 {
             return Vec::new();
@@ -34,7 +47,7 @@ impl Fragment {
             let release = first + feed * (i as f64 + 0.5 + 0.24 * s) / RELEASES as f64;
             let duration = ((4.0 + 1.6 * cell.organisation) * cell.turnover)
                 .min(720.0)
-                .min(cell.supply + super::parcels::SHOWER_TAIL - release);
+                .min(cell.supply + super::lifetime::SHOWER_TAIL - release);
             let start = [
                 cell.along + 0.73 * cell.radius * s,
                 base + lift * (0.67 + 0.32 * c),
@@ -59,7 +72,7 @@ impl Fragment {
             fragments.push(Self {
                 release,
                 duration,
-                available_depth: cell.ascent.height(release - super::parcels::RAIN_DELAY) - base,
+                available_depth: cell.ascent.height(release - super::lifetime::RAIN_DELAY) - base,
                 path: [start, control, end],
                 width: [
                     cell.radius * (1.14 + 0.35 * c),
@@ -88,7 +101,7 @@ impl Fragment {
         if t <= 0.0 || t >= 1.0 {
             return None;
         }
-        let shower = super::parcels::rain_source(self.available_depth * convection);
+        let shower = super::lifetime::rain_source(self.available_depth * convection);
         let wet = shower * self.strength * fuel * smooth(t * 3.5) * smooth((1.0 - t) * 1.58);
         if wet <= 0.0 {
             return None;

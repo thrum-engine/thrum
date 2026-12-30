@@ -32,7 +32,7 @@ ramps the parameters, adds `wind × dt × time scale` to travel, and commits all
 ### A frame
 
 1. `Shade` takes the published state. If it is missing, or its tick is not the frame's, cloud shade is switched off for
-   that frame and the frame is counted as dropped (`clouds/src/shade.rs`).
+   that frame and the frame is counted as dropped (`clouds/src/shade/feature.rs`).
 2. The **weather map** and the **weather volume** refresh the part that is due. The map holds columns in four windows
    around the camera. The volume holds heaped clouds in 3D.
 3. The **Sun path** refreshes: optical depth toward the Sun in three windows, then the ground field that receivers read.
@@ -110,7 +110,7 @@ shade whose seed, model, types or form is another, so call it wherever the rules
   base flat, and their billows roll upward. A plume's life changes its density in place. Its half-width is at most
   1.12 pitches, and the neighbour search relies on it. Banks are the same plumes, wider and lower.
 - **`Puffs`**, still the default of a bare `Shade` and of the storm front: 10 to 16 thermals, each a leaning stack of spheres, sharing a condensation base
-  (`model/src/field/puff.rs`). A thermal's first sphere is at most twice the fade length. Larger ones read as a dome,
+  (`model/src/field/puff/generation.rs`). A thermal's first sphere is at most twice the fade length. Larger ones read as a dome,
   whatever erodes them.
 
 **A thunderhead is one more source.** A rule calls it up, and it lies in the state's parameters (`Tower`,
@@ -138,7 +138,7 @@ top equal to its base. Zero heights would make the filter hang cloud below the b
 
 **Erosion subtracts at the edge.** Noise raises a threshold that thin profile must beat, and the core stays solid.
 Multiplying density by noise makes smoke. The CPU and GPU share one 32-bit hash, and the CPU also reproduces the
-texture's 8-bit rounding, without which the two disagree at an edge (`model/src/noise.rs`).
+texture's 8-bit rounding, without which the two disagree at an edge (`model/src/noise.rs` and `model/src/noise/texels.rs`).
 
 ### The volume holds profiles; the reader makes density
 
@@ -166,7 +166,7 @@ the coarsest level first (`weather_volume/sparse.rs`).
 A map texel is `Field::query` at the texel's centre and never an average, because an averaged column is a cloud that
 exists nowhere (`clouds/src/weather.wgsl`). Rows refresh oldest first, by weather-time age. While coverage or type ramps
 the allowed age shrinks, because stale strips of a deck show as straight edges (`ramp_row_age` in
-`clouds/src/weather.rs`).
+`clouds/src/weather/rows.rs`).
 
 ### One Sun path
 
@@ -276,8 +276,8 @@ view over as many more frames.
 - **Stop.** A ray ends at transmittance 0.001. Over the Sun's disc it goes on to 1e-8, because the disc shines through.
 - **Air.** Haze is composed in parts of at most 0.25 air optical depth. One part a ray tints far mist wrongly.
 - **Sparse refresh.** Stride 2 or 4 traces one texel a block and reprojects the rest along the cloud's motion.
-- **Land.** `Stops` (`layer/prepare.rs`) is fixed by what the scene declares, never by the amount of fog, or clouds
-  would change as mist forms. *With ground*, each render pixel keeps a stop at its own depth, because blending a near
+- **Land.** `layer/profile.rs` defines `Stops`. In `layer/prepare.rs` the scene declaration selects a setting.
+  The selection stays fixed as fog changes so clouds hold their shape when mist forms. *With ground*, each render pixel keeps a stop at its own depth, because blending a near
   and a far stop cannot give the mist in front of a middle hill. The layer scale is then fixed at 100%. *Plumes without
   placed shapes* have the same stops. Both refresh sparsely: a pass before the trace gives each block that is not due its
   own stops again, and a stop that matches no surface within 4% has the block traced after all
@@ -293,7 +293,7 @@ everything once. Tracing everything on any change cost a time-lapse a full trace
 
 Fog is cloud at the ground, so it is more of the same field. A `Fog` row gives water, droplet size, depth, softness and
 three choices: how far it pools, whether its bank drifts, and whether it belongs to water or land
-(`model/src/ground.rs`). Pooling fills toward a **datum**, a wide average of the surface, so hollows fill first and
+(`model/src/ground.rs`). `model/src/ground/sample.rs` samples the resulting density. Pooling fills toward a **datum**, a wide average of the surface, so hollows fill first and
 ridges stand out. Radiative rows form on calm clear nights and burn off after sunrise.
 
 With ground, a view ray is split by **distance**, not height. Up to 300 m the atmosphere's view volume integrates

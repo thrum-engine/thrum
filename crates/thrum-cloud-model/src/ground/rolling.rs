@@ -2,33 +2,10 @@
 //! Mean wind, turbulent turnover and a wake act on the same parcels.
 //! The bed and the shore stay fixed in the world.
 
-use super::{Density, Field, Ground, State, smooth};
-use crate::Error;
+use super::Ground;
+use crate::{Density, Field, State, smooth};
 
 impl Ground {
-    /// Resolve turbulent transport inside the ground rows. The game supplies
-    /// upward sensible heat flux in W/m². Wind shear drives mixing even when
-    /// the flux is zero. The row's noise share controls the fraction stirred.
-    /// The ordinary moisture, cooling and shore controls still set its bounds.
-    ///
-    /// # Errors
-    /// Rejects flux outside 0..=450 W/m² and zero-depth rows.
-    pub fn with_rolling_mist(mut self, heat_flux: f64) -> Result<Self, Error> {
-        if !(0.0..=450.).contains(&heat_flux) || self.rows.iter().any(|r| r.depth <= 0.) {
-            return Err(Error::Invalid);
-        }
-        self.heat_flux = Some(heat_flux);
-        Ok(self)
-    }
-
-    pub(crate) fn near_density(&self) -> Density {
-        if self.heat_flux.is_some() {
-            Density::Full
-        } else {
-            Density::Coarse
-        }
-    }
-
     /// Distance turned through the row, in layer depths. The local lifting
     /// speed uses the convective velocity scale (surface buoyancy flux times
     /// depth, to the one-third power). The mechanical contribution uses
@@ -85,7 +62,7 @@ pub(super) fn condensed(
     scales: [f64; 2],
     amount: f64,
     turns: f64,
-    parcel: Option<super::MistSample>,
+    parcel: Option<crate::MistSample>,
     fidelity: Density,
     row: &super::Fog,
 ) -> f64 {

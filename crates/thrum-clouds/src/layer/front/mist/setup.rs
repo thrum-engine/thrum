@@ -1,9 +1,9 @@
-use super::super::prepare::{buf, buffer, kernel, sampler, tex};
+use super::super::kernel::{buf, buffer, kernel, sampler, tex};
 use super::{
     EnvironmentProducts, GroundField, Hemisphere, LightTable, MEDIUM, Mist, SUN,
     ViewVolumeMediumTarget,
 };
-use crate::{Error, GroundConfig, ground::lighting::FIRST, layer};
+use crate::{Error, GroundConfig, ground::lighting::FIRST, layer::light::SCATTERING};
 use thrum_render::{
     atmosphere::GPU_CLOUD_PLANE_SHADER_SOURCE, binding, contribution::SceneSurface,
 };
@@ -29,7 +29,7 @@ fn sun_source() -> String {
 fn medium_source(target: &ViewVolumeMediumTarget) -> String {
     target.shader_source()
         + &receivers(1)
-        + layer::SCATTERING
+        + SCATTERING
         + &LightTable::for_window(1)
         + include_str!("medium.wgsl")
 }

@@ -1,9 +1,9 @@
 //! Detached preparation of the textures and bindings sized by the render extent.
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::{HISTORY_TEXTURE_OWNER, TRACE_TEXTURE_OWNER};
+use super::pass::{HISTORY_TEXTURE_OWNER, TRACE_TEXTURE_OWNER};
 use super::{
-    Layer, prepare, temporal,
+    Layer, pass, temporal,
     trace_group::{TraceBindings, TraceGroups},
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -11,11 +11,6 @@ use thrum_render::{
     contribution::EffectGraph,
     graph::{ResourceDescriptor, ResourceScope},
 };
-
-pub(super) struct Bindings {
-    pub(super) trace: TraceBindings,
-    pub(super) compose_layout: wgpu::BindGroupLayout,
-}
 
 pub(crate) struct Inputs {
     trace: TraceBindings,
@@ -54,7 +49,7 @@ impl Layer {
 
 impl Inputs {
     pub(crate) fn prepare(self, device: &wgpu::Device) -> Targets {
-        let fresh = prepare::transport_textures(device, self.extent, self.per_pixel_stops);
+        let fresh = pass::transport_textures(device, self.extent, self.per_pixel_stops);
         let compose = temporal::compose_group(device, &self.params, &fresh, &self.compose_layout);
         let resolve = temporal::Targets::new(
             device,
@@ -100,7 +95,7 @@ impl Targets {
     }
 
     pub(crate) fn resource_bytes(&self) -> Vec<(String, u64)> {
-        super::target_bytes(&self.fresh, &self.resolve.textures)
+        temporal::target_bytes(&self.fresh, &self.resolve.textures)
     }
 
     pub(crate) fn install(self, layer: &mut Layer) {
@@ -130,7 +125,7 @@ pub(crate) struct View {
 impl View {
     pub(crate) fn create(
         layer: &Layer,
-        surface: &super::SceneSurface<'_>,
+        surface: &thrum_render::contribution::SceneSurface<'_>,
     ) -> Result<Box<Self>, thrum_render::runtime::FrameError> {
         let environment = surface.camera_environment(&layer.environment)?;
         let mut inputs = layer.resize_inputs([1; 2]);

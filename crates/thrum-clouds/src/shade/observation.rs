@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{Mailbox, Prepared, WeatherInput};
+use super::resources::Prepared;
 use crate::{
     RowStamp, WeatherVolumeKeys, WeatherVolumeVoxel, sun_path::ground_reference::GroundReference,
 };
@@ -72,29 +72,24 @@ pub(super) struct Observation {
     latest: Option<CloudSubmission>,
 }
 
-impl WeatherInput {
-    /// Arm an inspection of the next submitted cloud products.
-    pub fn observe_next_submission(&self, ground: bool) {
-        if let Ok(mut input) = self.0.lock() {
-            input.observation.armed = Some(ground);
-            input.observation.latest = None;
-        }
+impl Observation {
+    pub(super) fn arm(&mut self, ground: bool) {
+        self.armed = Some(ground);
+        self.latest = None;
     }
 
-    /// Take the armed submission, if there was one.
-    pub fn take_submission(&self) -> Option<CloudSubmission> {
-        self.0.lock().ok()?.observation.latest.take()
+    pub(super) fn take(&mut self) -> Option<CloudSubmission> {
+        self.latest.take()
     }
-}
 
-impl Mailbox {
     pub(super) fn observe(
         &mut self,
         gpu: &mut Prepared,
+        sky: Option<&crate::SkyProducts>,
         generation: u64,
         state: Option<Arc<thrum_cloud_model::State>>,
     ) {
-        let Some(ground) = self.observation.armed.take() else {
+        let Some(ground) = self.armed.take() else {
             return;
         };
         if let Some(state) = state {
@@ -136,7 +131,7 @@ impl Mailbox {
                 keys,
                 probes,
             };
-            self.observation.latest = Some(CloudSubmission {
+            self.latest = Some(CloudSubmission {
                 device: gpu.device.clone(),
                 queue: gpu.queue.clone(),
                 generation,
@@ -154,7 +149,7 @@ impl Mailbox {
                 sun_rows: gpu.sun.row_stamps().clone(),
                 ground: gpu.sun.ground().clone(),
                 ground_reference,
-                sky_front: self.sky.as_ref().map(|sky| sky.fresh_front.clone()),
+                sky_front: sky.map(|sky| sky.fresh_front.clone()),
             });
         }
     }

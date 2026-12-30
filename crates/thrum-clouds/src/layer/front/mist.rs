@@ -5,12 +5,12 @@
 mod graph;
 mod setup;
 
-use super::{EnvironmentProducts, Kernel};
+use super::kernel::Kernel;
 use crate::{GroundField, GroundProducts, ground::lighting::LightTable, layer::light::Hemisphere};
 use std::sync::Arc;
 use thrum_cloud_model::{State, Surface};
 use thrum_render::{
-    atmosphere::{GroundBandMapping, ViewVolumeMediumTarget},
+    atmosphere::{EnvironmentProducts, GroundBandMapping, ViewVolumeMediumTarget},
     contribution::ContributionFrame,
 };
 
@@ -60,6 +60,31 @@ fn window([x, _, z]: [f32; 3], top_m: f32) -> GroundBandMapping {
 }
 
 impl Mist {
+    pub(super) fn resources(&self) -> [(String, u64); 4] {
+        let bytes = |t: &wgpu::Texture| {
+            u64::from(t.width()) * u64::from(t.height()) * u64::from(t.depth_or_array_layers())
+        };
+        [
+            ("mist surface".into(), 16 * bytes(&self.field.surface)),
+            (
+                "mist state and optics".into(),
+                self.field.frame.size()
+                    + self.field.rows.size()
+                    + self.phases.buffer.size()
+                    + self.settings.size()
+                    + self.ambient.size(),
+            ),
+            (
+                "mist Sun path".into(),
+                8 * bytes(&self.band) + self.window.size(),
+            ),
+            (
+                "mist coefficients".into(),
+                8 * bytes(&self.target.coefficients),
+            ),
+        ]
+    }
+
     pub(super) fn products(&self) -> GroundProducts {
         GroundProducts {
             band: self.band.clone(),

@@ -1,4 +1,4 @@
-use super::{SIDES, profile_mips};
+use crate::weather_volume::profiles::{SIDES, profile_mips};
 use thrum_cloud_model::{HEAPED_PLUME_PROFILES, HEAPED_PLUME_SIDE};
 
 #[test]

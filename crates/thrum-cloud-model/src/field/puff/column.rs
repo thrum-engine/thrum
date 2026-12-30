@@ -1,5 +1,5 @@
 //! Bound the vertical integral over the union of the clipped sphere chords.
-use super::{Cluster, firm, interior};
+use super::clusters::{Cluster, firm, interior};
 use crate::{Column, Field, Parameters, smooth};
 
 /// Procedural weather at a column centre, excluding any placed cloud.

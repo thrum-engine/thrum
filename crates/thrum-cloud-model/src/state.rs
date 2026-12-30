@@ -4,33 +4,8 @@ use std::sync::Arc;
 mod air;
 pub use air::{AirMotion, AirWake};
 
-/// Game-supplied weather controls. Wind is horizontal X/Z metres per world second in the forest profile.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Parameters {
-    /// Fractional weather coverage.
-    pub coverage: f64,
-    /// Position along the game's type table.
-    pub kind: f64,
-    /// Horizontal wind.
-    pub wind: [f64; 2],
-    /// Weather seconds per simulation second, in 1..=60.
-    pub time_scale: f64,
-    /// A thunderhead that the game called up. Only a sky of plumes draws one.
-    pub tower: Option<crate::Tower>,
-}
-
-impl Parameters {
-    /// Whether the model accepts these controls as a target.
-    #[must_use]
-    pub fn valid(self) -> bool {
-        unit(self.coverage)
-            && unit(self.kind)
-            && self.wind.iter().all(|x| x.is_finite())
-            && self.time_scale.is_finite()
-            && (1.0..=60.0).contains(&self.time_scale)
-            && self.tower.is_none_or(crate::Tower::valid)
-    }
-}
+mod parameters;
+pub use parameters::{Parameters, TOWER_RADIUS, Tower, TowerShade};
 
 /// One game-directed shape, fixed in the air frame, with continuously varying controls.
 #[derive(Clone, Debug, PartialEq)]
@@ -321,28 +296,34 @@ impl State {
     pub fn tick(&self) -> u64 {
         self.tick
     }
+
     /// Current controls.
     pub fn parameters(&self) -> Parameters {
         self.parameters
     }
+
     /// Weather time integrated on ticks.
     pub fn time(&self) -> f64 {
         self.time
     }
+
     /// Current integrated travel.
     pub fn travel(&self) -> [f64; 2] {
         self.travel
     }
+
     /// Displacement of the surface air in metres along world X and Z.
     /// The same wind as `travel`, integrated over world seconds even if
     /// the weather is accelerated. Independent of the chosen starting age.
     pub fn world_travel(&self) -> [f64; 2] {
         self.world_travel
     }
+
     /// Previous tick's integrated travel.
     pub fn previous_travel(&self) -> [f64; 2] {
         self.previous
     }
+
     /// Presentation travel at the consumed-target phase, with at most 50 ms
     /// of prediction. Each predicted tick uses the committed control targets
     /// and the same arithmetic as `step`, without copying shapes or committing.
@@ -402,18 +383,22 @@ impl State {
             tower: t.tower,
         }
     }
+
     /// World horizontal point to the current air frame.
     pub fn to_air(&self, world: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|i| world[i] - self.travel[i])
     }
+
     /// Air horizontal point to world.
     pub fn to_world(&self, air: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|i| air[i] + self.travel[i])
     }
+
     /// Directed shapes in stable insertion order.
     pub fn shapes(&self) -> &[Directed] {
         &self.shapes
     }
+
     /// Number of rejected directed operations.
     pub fn refusals(&self) -> u64 {
         self.refusals
@@ -544,6 +529,41 @@ impl State {
         s.target = envelope;
         s.growth_target = growth;
         Ok(())
+    }
+}
+
+impl State {
+    pub(crate) fn mist_shift(&self, at: [f64; 3], surface: f64) -> [f64; 4] {
+        self.air.mist_shift(at, surface)
+    }
+
+    pub(crate) fn mixing_history(&self) -> [f64; 2] {
+        self.air.history
+    }
+
+    /// Displace the air with a solid after stepping weather, before publishing
+    /// that tick. Supply one sweep per moving or wind-exposed section. Stop
+    /// submitting a departing body and its remaining wake drifts and decays.
+    /// Omit discontinuous jumps. During accelerated weather this uses the
+    /// same transport interval as the surrounding air.
+    ///
+    /// # Errors
+    /// Rejects tick zero, duplicate active sections, non-finite motion, radius
+    /// outside 0.05..=64 m, relative speed above 500 m/s, or more than one
+    /// wake's worth of travel in one tick. Rejection leaves the state intact.
+    pub fn stir_air(&mut self, motion: AirMotion) -> Result<(), Error> {
+        self.air.stir(self.tick, self.previous, self.travel, motion)
+    }
+
+    /// Compact air-relative samples for the committed weather, in insertion order.
+    pub fn air_wakes(&self) -> impl ExactSizeIterator<Item = AirWake> + '_ {
+        self.air.wakes()
+    }
+
+    /// Number of live samples retired early under capacity pressure.
+    #[must_use]
+    pub fn displaced_air_wakes(&self) -> u64 {
+        self.air.displaced()
     }
 }
 

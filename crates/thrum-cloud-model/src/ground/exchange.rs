@@ -2,8 +2,10 @@
 //! and liquid-water temperature. At constant pressure their linear
 //! combinations give the water and moist enthalpy of a mixture.
 
-use super::{Affinity, Fog, Ground, GroundState};
-use crate::{Error, Sounding, front::moisture};
+use super::{Affinity, Fog, Ground, Surface, radiation::GroundRadiation};
+use crate::{Error, Sounding, front::moisture, smooth, unit};
+use phase::{CP, Cooling, G, Mix};
+pub use phase::{MistSample, MistSurface};
 
 mod patch;
 mod phase;
@@ -11,183 +13,247 @@ mod phase;
 mod tests;
 pub use patch::MistPatch;
 
-const CP: f64 = 1005.;
-const LATENT: f64 = 2_500_000.;
-const K: f64 = LATENT / CP;
-const G: f64 = 9.81;
-
-/// Driver of heat and moisture exchange for a radiative ground row.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MistSurface {
-    /// A water surface at this temperature in °C. Both sensible
-    /// and latent exchange are active.
-    Water(f64),
-    /// A radiatively cooling surface. Supply the temperature deficit
-    /// in K at full cooling. There is no additional water source.
-    Ground(f64),
+/// Extra committed weather controls. Stored inside `State`, with no clock read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroundState {
+    amounts: Vec<f64>,
+    targets: Vec<f64>,
+    cooling: f64,
+    moisture: f64,
+    moisture_target: f64,
+    visual_range: f64,
+    range_target: f64,
+    angstrom_exponent: f64,
+    angstrom_target: f64,
+    radiative_day: bool,
+    authored_mist: bool,
+    exchanges: Vec<Exchange>,
 }
 
-/// Current near-surface air, after condensation or evaporation.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MistSample {
-    /// Air temperature in °C, including latent heating.
-    pub temperature: f64,
-    /// Mass of water vapour per kg dry air, kg/kg.
-    pub vapour: f64,
-    /// Suspended liquid mass per cubic metre of air, kg/m³.
-    pub liquid_water: f64,
-    /// Upward sensible heat flux in W/m². Negative on cooling.
-    pub sensible_flux: f64,
-    /// Horizontal offset of the upper air from the base, in world XZ metres.
-    pub shear: [f64; 2],
-    /// Fraction of mixing energy supplied by surface heating.
-    pub convective: f64,
-    /// Fraction of outside air needed to evaporate all the liquid.
-    pub clearing_fraction: f64,
-    /// Curvature of the liquid response to entrainment. See `retained`.
-    pub dilution_curve: [f64; 2],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Mix {
-    // At fixed pressure enthalpy/cp is dry + K * total.
-    dry: f64,
-    total: f64,
-}
-
-impl Mix {
-    fn new(t: f64, dew: f64) -> Self {
+impl Default for GroundState {
+    fn default() -> Self {
         Self {
-            dry: t,
-            total: moisture::saturated_ratio(dew),
-        }
-    }
-
-    fn toward(self, other: Self, share: f64) -> Self {
-        Self {
-            dry: self.dry + (other.dry - self.dry) * share,
-            total: self.total + (other.total - self.total) * share,
-        }
-    }
-
-    fn adjust(self) -> MistSample {
-        self.condensed(phase::balance(self))
-    }
-
-    fn condensed(self, liquid: f64) -> MistSample {
-        let temperature = self.dry + K * liquid;
-        let vapour = self.total - liquid;
-        MistSample {
-            temperature,
-            vapour,
-            liquid_water: liquid * moisture::dry_density(temperature, vapour),
-            sensible_flux: 0.,
-            shear: [0.; 2],
-            convective: 0.,
-            clearing_fraction: 1.,
-            dilution_curve: [0.; 2],
+            amounts: Vec::new(),
+            targets: Vec::new(),
+            cooling: 0.0,
+            moisture: 0.0,
+            moisture_target: 0.0,
+            visual_range: 100_000.0,
+            range_target: 100_000.0,
+            angstrom_exponent: 0.0,
+            angstrom_target: 0.0,
+            radiative_day: true,
+            authored_mist: false,
+            exchanges: Vec::new(),
         }
     }
 }
 
-impl MistSample {
-    // At fixed pressure the two reservoirs mix linearly. Find the first
-    // clear mixture, then fit a cubic through the original, two intermediate
-    // and clear parcels. This keeps phase changes off the sampling path.
-    fn entrainment(&mut self, local: Mix, air: Mix) {
-        self.fit(local, air, phase::cloudy, |p| p.adjust().liquid_water);
+fn valid_ground_controls(amounts: &[f64], moisture: f64, range: f64) -> bool {
+    amounts.iter().all(|&amount| unit(amount))
+        && unit(moisture)
+        && (3000.0..=300_000.0).contains(&range)
+}
+
+impl GroundState {
+    /// Create ground controls for exactly the given table's rows.
+    /// # Errors
+    /// Rejects amounts/moisture outside 0..=1 or range outside 3..=300 km.
+    pub fn new(amounts: Vec<f64>, moisture: f64, visual_range: f64) -> Result<Self, Error> {
+        if !valid_ground_controls(&amounts, moisture, visual_range) {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            targets: amounts.clone(),
+            amounts,
+            cooling: 0.0,
+            moisture,
+            moisture_target: moisture,
+            visual_range,
+            range_target: visual_range,
+            ..Self::default()
+        })
     }
 
-    fn fit(
+    /// Set targets atomically without changing committed controls.
+    /// # Errors
+    /// Rejects a changed row count or invalid controls.
+    pub fn set_targets(
         &mut self,
-        local: Mix,
-        air: Mix,
-        cloudy: impl Fn(Mix) -> bool,
-        liquid: impl Fn(Mix) -> f64,
-    ) {
-        if self.liquid_water <= 0. {
-            return;
+        amounts: &[f64],
+        moisture: f64,
+        visual_range: f64,
+    ) -> Result<(), Error> {
+        if amounts.len() != self.amounts.len()
+            || !valid_ground_controls(amounts, moisture, visual_range)
+        {
+            return Err(Error::Invalid);
         }
-        let mut wet = 0.;
-        let mut clear = 1.;
-        for _ in 0..20 {
-            let at = f64::midpoint(wet, clear);
-            let parcel = local.toward(air, at);
-            if cloudy(parcel) {
-                wet = at;
-            } else {
-                clear = at;
-            }
-        }
-        let curvature = |at: f64| {
-            let wet = liquid(local.toward(air, at * clear));
-            (wet / (self.liquid_water * (1. - at)) - 1.) / at
-        };
-        let lo = curvature(0.25);
-        let hi = curvature(0.75);
-        let b = 2. * (hi - lo);
-        self.clearing_fraction = clear;
-        self.dilution_curve = [lo - 0.25 * b, b];
+        self.targets.copy_from_slice(amounts);
+        self.moisture_target = moisture;
+        self.range_target = visual_range;
+        Ok(())
     }
 
-    /// Liquid retained after replacing part of a wet parcel with fresh air.
-    /// The wake cannot exceed the undisturbed envelope.
+    /// Fraction of row depth in use. Missing controls are absent.
+    pub fn amount(&self, row: usize, radiative: bool) -> f64 {
+        self.envelope(row, radiative)[0]
+    }
+
+    /// Local fractions of depth and peak optical density at world XZ.
+    /// Their product tracks supply while the air lifts or settles.
     #[must_use]
-    pub fn retained(self, outside: f64) -> f64 {
-        let q = (outside / self.clearing_fraction).clamp(0., 1.);
-        let [a, b] = self.dilution_curve;
-        ((1. - q) * (1. + q * (a + b * q))).clamp(0., 1.)
+    pub fn envelope_at(&self, row: usize, radiative: bool, world: [f64; 2]) -> [f64; 2] {
+        self.at(row, radiative, world).0
+    }
+
+    pub(super) fn at(
+        &self,
+        row: usize,
+        radiative: bool,
+        world: [f64; 2],
+    ) -> ([f64; 2], Option<MistSample>) {
+        let parcel = self.surface_air(row);
+        if radiative && let (Some(patch), Some(mut air)) = (self.mist_patch(row), parcel) {
+            let [r, clear, a, b] = patch.column(world);
+            if r > 0. {
+                air.clearing_fraction = clear / r;
+                air.dilution_curve = [a / r, b / r];
+            }
+            return (air.envelope(r), Some(air));
+        }
+        (self.envelope(row, radiative), parcel)
+    }
+
+    /// Maximum fractions of the row's depth and peak liquid concentration.
+    /// For a resolved footprint these bound all its local envelopes.
+    #[must_use]
+    pub fn envelope(&self, row: usize, radiative: bool) -> [f64; 2] {
+        let amount = if radiative && self.authored_mist {
+            // The authored selection supplies low mist at sunset. Continuous
+            // radiative cooling can deepen it, without turning a clear target into fog.
+            self.amounts.get(row).copied().unwrap_or(0.0) * (0.57 + 0.43 * self.cooling)
+        } else if radiative && self.radiative_day {
+            if let Some(layer) = self.exchange(row) {
+                return layer.envelope;
+            }
+            // Even saturated air needs finite cooling to condense. Warming
+            // approaches zero asymptotically, so a zero threshold would leave
+            // a positive amount throughout every clear saturated afternoon.
+            smooth((self.cooling + 0.5 * self.moisture - 1.0) / 0.5)
+        } else {
+            self.amounts.get(row).copied().unwrap_or(0.0)
+        };
+        [amount; 2]
+    }
+
+    /// Whether the radiative response is enabled for rows marked radiative.
+    pub fn radiative_day(&self) -> bool {
+        self.radiative_day
+    }
+
+    /// Enable the radiative response of rows marked radiative.
+    pub fn set_radiative_day(&mut self, enabled: bool) {
+        self.radiative_day = enabled;
+    }
+
+    pub(crate) fn enable_authored_mist(&mut self) {
+        self.authored_mist = true;
+        self.radiative_day = true;
+    }
+
+    /// Integrated ground cooling in 0..=1.
+    pub fn cooling(&self) -> f64 {
+        self.cooling
+    }
+
+    /// Clear-air visual range, metres.
+    pub fn visual_range(&self) -> f64 {
+        self.visual_range
+    }
+
+    /// The committed Ångström exponent of clear-air aerosol.
+    pub fn angstrom_exponent(&self) -> f64 {
+        self.angstrom_exponent
+    }
+
+    /// Start the clear air at its prescribed spectral slope without a ramp.
+    /// # Errors
+    /// Rejects values outside 0..=2, including nonfinite values.
+    pub fn with_angstrom_exponent(mut self, exponent: f64) -> Result<Self, Error> {
+        self.set_angstrom_target(exponent)?;
+        self.angstrom_exponent = exponent;
+        Ok(self)
+    }
+
+    /// Set the clear-air aerosol's spectral target.
+    /// # Errors
+    /// Rejects values outside 0..=2, including nonfinite values.
+    pub fn set_angstrom_target(&mut self, exponent: f64) -> Result<(), Error> {
+        if !(0.0..=2.0).contains(&exponent) {
+            return Err(Error::Invalid);
+        }
+        self.angstrom_target = exponent;
+        Ok(())
+    }
+
+    pub(crate) fn ramp(&mut self, rate: f64) {
+        for (v, t) in self.amounts.iter_mut().zip(&self.targets) {
+            *v += (*t - *v).clamp(-rate, rate);
+        }
+        self.angstrom_exponent +=
+            (self.angstrom_target - self.angstrom_exponent).clamp(-2.0 * rate, 2.0 * rate);
+        self.moisture += (self.moisture_target - self.moisture).clamp(-rate, rate);
+        self.visual_range +=
+            (self.range_target - self.visual_range).clamp(-297_000.0 * rate, 297_000.0 * rate);
+    }
+
+    pub(crate) fn day(&mut self, ground: &Ground, dt: f64, sun: f64, state: crate::Parameters) {
+        let p = ground.profile;
+        let night = 1.0 - smooth((sun - p.twilight[0]) / (p.twilight[1] - p.twilight[0]));
+        let calm = ground.calm(state.wind);
+        // A closed sky removes this radiative source even at saturated
+        // moisture; residual cooling would otherwise form fog under overcast.
+        let target = night * (1.0 - state.coverage) * calm;
+        let response = if target > self.cooling {
+            p.cooling_seconds
+        } else {
+            p.warming_seconds / (0.25 + smooth(sun / 30.0))
+        };
+        self.advance_surface(ground, dt, state.wind, target, response);
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Exchange {
-    pub(super) index: usize,
+struct Exchange {
+    index: usize,
     incoming: Mix,
     surface: MistSurface,
     fetch: f64,
     parcel: Mix,
     patch: Option<std::sync::Arc<MistPatch>>,
     sample: MistSample,
-    pub(super) envelope: [f64; 2],
+    envelope: [f64; 2],
     rise: f64,
 }
 
-// Within a step ground cooling follows c(t) = target + (c0 - target)
-// exp(-t / response). Retain that transient when the layer warms.
-#[derive(Clone, Copy)]
-struct Cooling {
-    initial: f64,
-    target: f64,
-    response: f64,
-}
-
-impl Cooling {
-    // Convolve c(t) with the first-order response of the near-surface air.
-    // Includes the surface exchange rate, but excludes the deficit in K.
-    fn transfer(self, t: f64, contact: f64, rate: f64) -> f64 {
-        let decay = 1. / self.response;
-        let fast = rate.max(decay);
-        let slow = rate.min(decay);
-        let diff = fast - slow;
-        // The equal-rates limit is t exp(-rt). Use expm1 near the limit
-        // and keep both exponents nonpositive even on a very long step.
-        let time = if diff > 0. {
-            -(-diff * t).exp_m1() / diff
-        } else {
-            t
-        };
-        let transient = (-slow * t).exp() * time;
-        let steady = -(-rate * t).exp_m1() * (contact / rate);
-        (self.target * steady + (self.initial - self.target) * (transient * contact))
-            .clamp(0., steady)
-    }
-}
-
 impl Exchange {
+    fn air(&self) -> patch::Air {
+        patch::Air {
+            surface: self.surface,
+            incoming: self.incoming,
+            parcel: self.parcel,
+            sample: self.sample,
+        }
+    }
+
     fn advance(&mut self, row: Fog, seconds: f64, flow: [f64; 2], cooling: Cooling, end: f64) {
-        if self.patch.is_some() {
-            self.advance_patch(row, seconds, flow, cooling, end);
+        let regional = self.air();
+        if let Some(patch) = &mut self.patch {
+            let mean =
+                std::sync::Arc::make_mut(patch).advance(row, seconds, flow, cooling, end, regional);
+            self.parcel = mean.parcel;
+            self.turn(row, seconds, flow, mean.sample, mean.speeds, mean.peak);
             return;
         }
         let wind = flow[0].hypot(flow[1]).min(200.);
@@ -264,21 +330,6 @@ impl Exchange {
     }
 }
 
-impl MistSample {
-    pub(super) fn envelope(self, supply: f64) -> [f64; 2] {
-        // In stable air share liquid between depth and peak equally.
-        // Buoyant transport can reach the full mixing height, diluting
-        // the updraft. Preserve depth times peak in either regime.
-        if supply > 0. {
-            let stable = supply.sqrt();
-            let depth = stable + (1. - stable) * self.convective;
-            [depth, supply / depth]
-        } else {
-            [0.; 2]
-        }
-    }
-}
-
 impl GroundState {
     /// Drive one rolling, radiative row from the air over a surface.
     /// `fetch` is the upwind distance in metres over that surface.
@@ -348,7 +399,7 @@ impl GroundState {
         self.exchange(row).map(|p| p.sample)
     }
 
-    pub(super) fn exchange(&self, row: usize) -> Option<&Exchange> {
+    fn exchange(&self, row: usize) -> Option<&Exchange> {
         if !self.radiative_day || self.authored_mist {
             return None;
         }
@@ -359,7 +410,7 @@ impl GroundState {
         self.exchange(row).map(|p| p.rise)
     }
 
-    pub(super) fn advance_surface(
+    fn advance_surface(
         &mut self,
         ground: &Ground,
         dt: f64,
@@ -387,5 +438,76 @@ impl GroundState {
             }
         }
         self.cooling = end;
+    }
+}
+
+impl GroundState {
+    /// Resolve an existing surface exchange on the terrain footprint.
+    /// Call again when the wet area changes. The same lattice retains
+    /// the moving air. Remapping onto a different lattice is refused.
+    /// Use `Affinity::Any` to let moisture cross the shoreline.
+    ///
+    /// # Errors
+    /// Requires a live surface exchange and a finite surface span in
+    /// 0.1..=200000 m per axis.
+    pub fn resolve_surface_air(&mut self, row: usize, surface: &Surface) -> Result<(), Error> {
+        if self.exchange(row).is_none() {
+            return Err(Error::Invalid);
+        }
+        let layer = self
+            .exchanges
+            .iter_mut()
+            .find(|p| p.index == row)
+            .ok_or(Error::Invalid)?;
+        let air = layer.air();
+        MistPatch::resolve(
+            &mut layer.patch,
+            surface,
+            air,
+            layer.envelope[0] * layer.envelope[1],
+        )
+    }
+
+    /// Spatial supply for this row. Absent for a regional parcel.
+    #[must_use]
+    pub fn mist_patch(&self, row: usize) -> Option<&MistPatch> {
+        self.exchange(row)?.patch.as_deref()
+    }
+}
+
+impl GroundState {
+    pub(crate) fn radiation(
+        &mut self,
+        ground: &Ground,
+        dt: f64,
+        wind: [f64; 2],
+        flux: GroundRadiation,
+    ) -> Result<(), Error> {
+        if !dt.is_finite() || dt < 0. {
+            return Err(Error::Invalid);
+        }
+        let target = flux.balance(ground.calm(wind))?;
+        let p = ground.profile;
+        let response = if target > self.cooling {
+            p.cooling_seconds
+        } else {
+            p.warming_seconds
+        };
+        // A surplus of solar heat can exhaust the cold reservoir before
+        // this interval ends. Solve for that instant before applying the
+        // remaining exchange at ambient temperature. Clamping the target
+        // instead would discard all sensitivity to the size of the surplus.
+        let until = if target < 0. {
+            response * (self.cooling / -target).ln_1p()
+        } else {
+            dt
+        };
+        self.advance_surface(ground, dt.min(until), wind, target, response);
+        if until < dt {
+            self.cooling = 0.;
+            self.advance_surface(ground, dt - until, wind, 0., response);
+        }
+        self.cooling = self.cooling.max(0.);
+        Ok(())
     }
 }

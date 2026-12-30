@@ -1,15 +1,17 @@
-use super::{
-    EffectGraph, FrameError, Prepared, SceneSurface, Shade, Shapes, SunPath, WeatherMap,
-    frame_prepare_error, graph,
-};
+use super::{Shade, graph, resources::Prepared};
 use crate::{
     Error,
-    ground::{GroundGpu, GroundTargets},
+    ground::products::{GroundGpu, GroundTargets},
     layer::Layer,
     sun_path::SunTarget,
     weather::ColumnOpticalDepth,
 };
+use crate::{SunPath, WeatherMap, error::frame_prepare_error, shapes::Shapes};
 use std::sync::PoisonError;
+use thrum_render::{
+    contribution::{EffectGraph, SceneSurface},
+    runtime::FrameError,
+};
 
 enum Resources {
     New(Box<Prepared>),

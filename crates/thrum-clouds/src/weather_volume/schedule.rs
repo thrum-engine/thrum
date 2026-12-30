@@ -1,7 +1,20 @@
 //! Expose the same fill and read operations for either weather-volume recipe.
-use super::{WeatherVolumeKeys, keys, part_keys};
+use super::{keys, part_keys};
 use crate::RowStamp;
 use thrum_render::contribution::EffectTime;
+
+/// The two states used by the part's reader, ordered from older to newer.
+#[derive(Clone, Copy, Debug)]
+pub struct WeatherVolumeKeys {
+    /// The states that wrote the keys in the texture.
+    pub stamps: [RowStamp; 2],
+    /// Fraction toward the newer state.
+    pub weight: f32,
+    /// Physical key holding the older state.
+    pub older_key: usize,
+    /// Physical key holding the newer state.
+    pub newer_key: usize,
+}
 
 pub(super) enum Schedule {
     Shared(Box<keys::Schedule>),

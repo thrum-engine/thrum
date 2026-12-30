@@ -3,7 +3,11 @@ use super::{
     band::Band,
     lighting::{FIRST, LightTable},
 };
-use crate::{Error, SunPath, WeatherMap, layer, shapes::Shapes};
+use crate::{
+    Error, SunPath, WeatherMap,
+    layer::{light, parameters, source},
+    shapes::Shapes,
+};
 use thrum_render::{
     atmosphere::{EnvironmentProducts, ViewVolumeMediumTarget},
     binding,
@@ -15,7 +19,7 @@ pub(crate) const PASS: &str = "cloud medium coefficients";
 pub(crate) struct Medium {
     pub(crate) target: ViewVolumeMediumTarget,
     pub(crate) sky_params: Option<wgpu::Buffer>,
-    pub(crate) lighting: layer::light::Lighting,
+    pub(crate) lighting: light::Lighting,
     environment: EnvironmentProducts,
     target_group: wgpu::BindGroup,
     input_group: wgpu::BindGroup,
@@ -43,10 +47,10 @@ impl Medium {
         let environment = surface.environment_products().ok_or(Error::Unsupported(
             "Ground requires the physical environment",
         ))?;
-        let lighting = layer::light::Lighting::new(surface, weather, &environment, true)?;
+        let lighting = light::Lighting::new(surface, weather, &environment, true)?;
         let device = surface.device;
         let stages = wgpu::ShaderStages::COMPUTE;
-        let sky_params = sky.then(|| layer::parameter_buffer(device));
+        let sky_params = sky.then(|| parameters::parameter_buffer(device));
         let mut layout = GroundField::layout(FIRST).to_vec();
         layout.extend(LightTable::layout());
         layout.extend([
@@ -164,13 +168,13 @@ impl Medium {
         });
         let target_group = target.bind(device, &target_layout);
         let layer_source = if sky {
-            let placed = layer::prepare::placed_source(2, shapes.is_some(), false, true);
+            let placed = source::placed_source(2, shapes.is_some(), false, true);
             format!(
                 "{}\n@group(1) @binding(0) var<uniform> cloud: CloudParams;\n
                  @group(1) @binding(11) var shape_noise: texture_3d<f32>;\n{}\n{}\n{}\n{}\n{placed}",
                 include_str!("../layer/params.wgsl"),
                 crate::weather_volume::key_shader(
-                    layer::prepare::density_and_light_source(1, weather.volume.use_textures(), true),
+                    source::density_and_light_source(1, weather.volume.use_textures(), true),
                     weather.volume.local_volumes(),
                     weather.volume.has_coarse(),
                 ),
@@ -191,8 +195,8 @@ impl Medium {
                 format!(
                     "{}\n{}\n{}\n{}\nconst PI: f32 = 3.141592653589793;\n{layer_source}\n{}",
                     target.shader_source(),
-                    layer::sun_source(1),
-                    layer::SCATTERING,
+                    light::sun_source(1),
+                    light::SCATTERING,
                     LightTable::source(1),
                     include_str!("medium.wgsl"),
                 )

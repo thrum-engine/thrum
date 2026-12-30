@@ -95,7 +95,7 @@ impl Overlay {
         local_volumes: bool,
         has_coarse: bool,
         use_textures: bool,
-        deck_light: super::DeckLight,
+        deck_light: super::profile::DeckLight,
     ) -> Self {
         let device = surface.device;
         let visibility = wgpu::ShaderStages::COMPUTE;
@@ -147,7 +147,7 @@ impl Overlay {
             label: Some(PASS),
             source: wgpu::ShaderSource::Wgsl(
                 crate::weather_volume::key_shader(
-                    super::prepare::overlay_source(
+                    super::source::overlay_source(
                         environment,
                         shapes.is_some(),
                         ground,

@@ -1,10 +1,10 @@
-use crate::{Density, Error, Field, State, smooth, unit};
+//! Fixed terrain and the validated ground weather recipe.
+use crate::{Density, Error, smooth, unit};
 
-mod exchange;
-mod radiation;
+pub(super) mod exchange;
+pub(super) mod radiation;
 mod rolling;
-pub use exchange::{MistPatch, MistSample, MistSurface};
-pub use radiation::GroundRadiation;
+mod sample;
 
 /// One game-supplied surface node. Water below ground is dry land.
 #[derive(Clone, Copy, Debug)]
@@ -409,307 +409,26 @@ impl Ground {
         ]
     }
 
-    /// Row extinction; terrain, datum and shore are always evaluated in the world.
-    pub fn density(
-        &self,
-        surface: &Surface,
-        field: &Field,
-        point: [f64; 3],
-        state: &State,
-        fidelity: Density,
-    ) -> f64 {
-        self.rows
-            .iter()
-            .enumerate()
-            .map(|(i, _)| self.row_density(i, surface, field, point, state, fidelity))
-            .sum()
-    }
-
-    pub(crate) fn row_density(
-        &self,
-        i: usize,
-        surface: &Surface,
-        field: &Field,
-        point: [f64; 3],
-        state: &State,
-        fidelity: Density,
-    ) -> f64 {
-        let world = [point[0], point[2]];
-        let [height, _, shore] = surface.sample(world);
-        if point[1] < height {
-            return 0.0;
-        }
-        let air = state.to_air(world);
-        let r = &self.rows[i];
-        let ([amount, peak], parcel) = state.ground().at(i, r.radiative, world);
-        if amount == 0.0 {
-            return 0.0;
-        }
-        let [_, mut top] = self.column(i, surface, world, amount);
-        if top <= height || point[1] >= top {
-            return 0.0;
-        }
-        let [x, z] =
-            std::array::from_fn(|axis| air[axis] / r.noise_scale / self.noise_stretch[axis]);
-        let time = self.noise_time(state.time()) / 1000.0;
-        if self.top_variation > 0.0 {
-            // Height noise uses a single horizontal slice so it describes
-            // the same crest all the way down a vertical column.
-            let crest = match fidelity {
-                Density::Uneroded => 1.0,
-                Density::Coarse => 0.5,
-                Density::Full => field.noise([0.625 * x, 0.0, 0.625 * z + time], 70),
-            };
-            top -= self.top_variation * (1.0 - crest);
-            if point[1] >= top {
-                return 0.0;
-            }
-        }
-        let affinity = match r.affinity {
-            Affinity::Any => 1.0,
-            Affinity::Water => {
-                smooth((shore + self.profile.shore_margin) / self.profile.shore_margin)
-            }
-            Affinity::Land => smooth(-shore / self.profile.shore_margin),
-        };
-        let extent = if r.drifting {
-            (1.0 - smooth(2.0 * ((air[0] - r.centre[0]).abs() / r.radius[0]) - 1.0))
-                * (1.0 - smooth(2.0 * ((air[1] - r.centre[1]).abs() / r.radius[1]) - 1.0))
-        } else {
-            1.0
-        };
-        let noise = if matches!(fidelity, Density::Uneroded) || (r.noise == 0. && parcel.is_none())
-        {
-            1.0
-        } else if let Some(turns) = self.turnover(i, state) {
-            rolling::condensed(
-                field,
-                state,
-                point,
-                height,
-                air,
-                top - height,
-                self.noise_stretch.map(|v| v * r.noise_scale),
-                amount,
-                turns,
-                parcel,
-                fidelity,
-                r,
-            )
-        } else {
-            let noise_value = if matches!(fidelity, Density::Coarse) {
-                0.5
-            } else {
-                field.noise([x, point[1] / r.noise_scale, z + time], 70)
-            };
-            1.0 - r.noise + r.noise * smooth((noise_value - (1.0 - amount)) / 0.2)
-        };
-        // The uneroded profile bounds both eroded fidelities.
-        r.extinction() * peak * affinity * extent * noise * smooth((top - point[1]) / r.softness)
-    }
-}
-
-/// Extra committed weather controls. Stored inside `State`, with no clock read.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GroundState {
-    amounts: Vec<f64>,
-    targets: Vec<f64>,
-    cooling: f64,
-    moisture: f64,
-    moisture_target: f64,
-    visual_range: f64,
-    range_target: f64,
-    angstrom_exponent: f64,
-    angstrom_target: f64,
-    radiative_day: bool,
-    authored_mist: bool,
-    exchanges: Vec<exchange::Exchange>,
-}
-
-impl Default for GroundState {
-    fn default() -> Self {
-        Self {
-            amounts: Vec::new(),
-            targets: Vec::new(),
-            cooling: 0.0,
-            moisture: 0.0,
-            moisture_target: 0.0,
-            visual_range: 100_000.0,
-            range_target: 100_000.0,
-            angstrom_exponent: 0.0,
-            angstrom_target: 0.0,
-            radiative_day: true,
-            authored_mist: false,
-            exchanges: Vec::new(),
-        }
-    }
-}
-
-fn valid_ground_controls(amounts: &[f64], moisture: f64, range: f64) -> bool {
-    amounts.iter().all(|&amount| unit(amount))
-        && unit(moisture)
-        && (3000.0..=300_000.0).contains(&range)
-}
-
-impl GroundState {
-    /// Create ground controls for exactly the given table's rows.
+    /// Resolve turbulent transport inside the ground rows. The game supplies
+    /// upward sensible heat flux in W/m². Wind shear drives mixing even when
+    /// the flux is zero. The row's noise share controls the fraction stirred.
+    /// The ordinary moisture, cooling and shore controls still set its bounds.
+    ///
     /// # Errors
-    /// Rejects amounts/moisture outside 0..=1 or range outside 3..=300 km.
-    pub fn new(amounts: Vec<f64>, moisture: f64, visual_range: f64) -> Result<Self, Error> {
-        if !valid_ground_controls(&amounts, moisture, visual_range) {
+    /// Rejects flux outside 0..=450 W/m² and zero-depth rows.
+    pub fn with_rolling_mist(mut self, heat_flux: f64) -> Result<Self, Error> {
+        if !(0.0..=450.).contains(&heat_flux) || self.rows.iter().any(|r| r.depth <= 0.) {
             return Err(Error::Invalid);
         }
-        Ok(Self {
-            targets: amounts.clone(),
-            amounts,
-            cooling: 0.0,
-            moisture,
-            moisture_target: moisture,
-            visual_range,
-            range_target: visual_range,
-            ..Self::default()
-        })
-    }
-
-    /// Set targets atomically without changing committed controls.
-    /// # Errors
-    /// Rejects a changed row count or invalid controls.
-    pub fn set_targets(
-        &mut self,
-        amounts: &[f64],
-        moisture: f64,
-        visual_range: f64,
-    ) -> Result<(), Error> {
-        if amounts.len() != self.amounts.len()
-            || !valid_ground_controls(amounts, moisture, visual_range)
-        {
-            return Err(Error::Invalid);
-        }
-        self.targets.copy_from_slice(amounts);
-        self.moisture_target = moisture;
-        self.range_target = visual_range;
-        Ok(())
-    }
-
-    /// Fraction of row depth in use. Missing controls are absent.
-    pub fn amount(&self, row: usize, radiative: bool) -> f64 {
-        self.envelope(row, radiative)[0]
-    }
-
-    /// Local fractions of depth and peak optical density at world XZ.
-    /// Their product tracks supply while the air lifts or settles.
-    #[must_use]
-    pub fn envelope_at(&self, row: usize, radiative: bool, world: [f64; 2]) -> [f64; 2] {
-        self.at(row, radiative, world).0
-    }
-
-    fn at(&self, row: usize, radiative: bool, world: [f64; 2]) -> ([f64; 2], Option<MistSample>) {
-        let parcel = self.surface_air(row);
-        if radiative && let (Some(patch), Some(mut air)) = (self.mist_patch(row), parcel) {
-            let [r, clear, a, b] = patch.column(world);
-            if r > 0. {
-                air.clearing_fraction = clear / r;
-                air.dilution_curve = [a / r, b / r];
-            }
-            return (air.envelope(r), Some(air));
-        }
-        (self.envelope(row, radiative), parcel)
-    }
-
-    /// Maximum fractions of the row's depth and peak liquid concentration.
-    /// For a resolved footprint these bound all its local envelopes.
-    #[must_use]
-    pub fn envelope(&self, row: usize, radiative: bool) -> [f64; 2] {
-        let amount = if radiative && self.authored_mist {
-            // The authored selection supplies low mist at sunset. Continuous
-            // radiative cooling can deepen it, without turning a clear target into fog.
-            self.amounts.get(row).copied().unwrap_or(0.0) * (0.57 + 0.43 * self.cooling)
-        } else if radiative && self.radiative_day {
-            if let Some(layer) = self.exchange(row) {
-                return layer.envelope;
-            }
-            // Even saturated air needs finite cooling to condense. Warming
-            // approaches zero asymptotically, so a zero threshold would leave
-            // a positive amount throughout every clear saturated afternoon.
-            smooth((self.cooling + 0.5 * self.moisture - 1.0) / 0.5)
-        } else {
-            self.amounts.get(row).copied().unwrap_or(0.0)
-        };
-        [amount; 2]
-    }
-
-    /// Whether the radiative response is enabled for rows marked radiative.
-    pub fn radiative_day(&self) -> bool {
-        self.radiative_day
-    }
-
-    /// Enable the radiative response of rows marked radiative.
-    pub fn set_radiative_day(&mut self, enabled: bool) {
-        self.radiative_day = enabled;
-    }
-
-    pub(crate) fn enable_authored_mist(&mut self) {
-        self.authored_mist = true;
-        self.radiative_day = true;
-    }
-
-    /// Integrated ground cooling in 0..=1.
-    pub fn cooling(&self) -> f64 {
-        self.cooling
-    }
-    /// Clear-air visual range, metres.
-    pub fn visual_range(&self) -> f64 {
-        self.visual_range
-    }
-
-    /// The committed Ångström exponent of clear-air aerosol.
-    pub fn angstrom_exponent(&self) -> f64 {
-        self.angstrom_exponent
-    }
-
-    /// Start the clear air at its prescribed spectral slope without a ramp.
-    /// # Errors
-    /// Rejects values outside 0..=2, including nonfinite values.
-    pub fn with_angstrom_exponent(mut self, exponent: f64) -> Result<Self, Error> {
-        self.set_angstrom_target(exponent)?;
-        self.angstrom_exponent = exponent;
+        self.heat_flux = Some(heat_flux);
         Ok(self)
     }
 
-    /// Set the clear-air aerosol's spectral target.
-    /// # Errors
-    /// Rejects values outside 0..=2, including nonfinite values.
-    pub fn set_angstrom_target(&mut self, exponent: f64) -> Result<(), Error> {
-        if !(0.0..=2.0).contains(&exponent) {
-            return Err(Error::Invalid);
-        }
-        self.angstrom_target = exponent;
-        Ok(())
-    }
-
-    pub(crate) fn ramp(&mut self, rate: f64) {
-        for (v, t) in self.amounts.iter_mut().zip(&self.targets) {
-            *v += (*t - *v).clamp(-rate, rate);
-        }
-        self.angstrom_exponent +=
-            (self.angstrom_target - self.angstrom_exponent).clamp(-2.0 * rate, 2.0 * rate);
-        self.moisture += (self.moisture_target - self.moisture).clamp(-rate, rate);
-        self.visual_range +=
-            (self.range_target - self.visual_range).clamp(-297_000.0 * rate, 297_000.0 * rate);
-    }
-
-    pub(crate) fn day(&mut self, ground: &Ground, dt: f64, sun: f64, state: crate::Parameters) {
-        let p = ground.profile;
-        let night = 1.0 - smooth((sun - p.twilight[0]) / (p.twilight[1] - p.twilight[0]));
-        let calm = ground.calm(state.wind);
-        // A closed sky removes this radiative source even at saturated
-        // moisture; residual cooling would otherwise form fog under overcast.
-        let target = night * (1.0 - state.coverage) * calm;
-        let response = if target > self.cooling {
-            p.cooling_seconds
+    pub(crate) fn near_density(&self) -> Density {
+        if self.heat_flux.is_some() {
+            Density::Full
         } else {
-            p.warming_seconds / (0.25 + smooth(sun / 30.0))
-        };
-        self.advance_surface(ground, dt, state.wind, target, response);
+            Density::Coarse
+        }
     }
 }

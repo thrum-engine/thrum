@@ -3,9 +3,9 @@
 use super::{
     Cell, Condensate, Emission, Parcel, RAIN_DELAY, RAIN_DEPTH, SHOWER_TAIL, rain_source, smooth,
 };
-use crate::Front;
+use crate::front::parcel;
 
-const RESIDENCE: f64 = RAIN_DEPTH / Front::RAIN_FALL_SPEED;
+const RESIDENCE: f64 = RAIN_DEPTH / parcel::RAIN_FALL_SPEED;
 const HALF_WIDTH: f64 = 1.12;
 
 impl Cell {
@@ -131,7 +131,7 @@ impl Emission<'_> {
         if rain <= 0.0 {
             return;
         }
-        let fall = (Front::RAIN_FALL_SPEED * (age - RAIN_DELAY - onset)).max(0.0);
+        let fall = (parcel::RAIN_FALL_SPEED * (age - RAIN_DELAY - onset)).max(0.0);
         let [x, z] = cell.shower_origin();
         self.add(
             Condensate::Rain,

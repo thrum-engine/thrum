@@ -5,7 +5,11 @@
 //! first start waited nearly a minute for it. So a sparse sky's programs hold what a game draws and
 //! nothing else, and the ones that can change what they do while they run are made when a
 //! diagnostic is first asked for.
-use super::{DeckLight, Stops, TRACE, prepare::layer_shader};
+use super::{
+    pass::TRACE,
+    profile::{DeckLight, Stops},
+    source::layer_shader,
+};
 use std::sync::Arc;
 use thrum_render::runtime::{ComputePipeline, PipelineDevice, PipelineInput};
 

@@ -1,6 +1,8 @@
 //! Storm lighting shares one shadow and one result volume at every quality.
-use super::prepare::{buf, buffer, compiled, sampler, tex};
-use super::{Kernel, LIGHT, SHADOW, grid};
+use super::{
+    grid,
+    kernel::{Kernel, LIGHT, SHADOW, buf, buffer, compiled, sampler, tex},
+};
 use thrum_render::runtime::PipelineDevice;
 
 pub(super) struct Lighting {

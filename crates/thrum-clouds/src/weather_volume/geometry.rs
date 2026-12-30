@@ -2,7 +2,7 @@ use super::cell_shapes::{CellShapes, Lattice};
 use crate::{Error, RowStamp};
 use thrum_cloud_model::{Field, HEAPED_PLUME_SIDE, HeapedForm, HeapedPlume, HeapedPuff};
 
-pub(crate) type Word = [u32; 4];
+pub(crate) use super::layout::Word;
 
 pub(crate) fn shader(source: &str, form: HeapedForm) -> String {
     let plume = form == HeapedForm::Plumes;
@@ -67,7 +67,7 @@ pub(crate) fn append(
     if plume && words.is_empty() {
         // Each profile's base is followed by its filtered mips, which the
         // coarse levels read at their own voxel size.
-        let mips = super::far::profile_mip_words();
+        let mips = super::profiles::profile_mip_words();
         if mips.len() > capacity {
             return Err(Error::DeviceLimit("weather plume profiles"));
         }
@@ -278,7 +278,12 @@ fn append_plume(
             float(x.recip()),
             float(z.recip()),
         ],
-        [(plume.profile * super::far::PROFILE_STRIDE) as u32, 0, 0, 0],
+        [
+            (plume.profile * super::profiles::PROFILE_STRIDE) as u32,
+            0,
+            0,
+            0,
+        ],
     ]);
     for z in lo[1].max(0.0) as u32..=hi[1].min(last[1]) as u32 {
         for x in lo[0].max(0.0) as u32..=hi[0].min(last[0]) as u32 {

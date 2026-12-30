@@ -1,8 +1,8 @@
 //! Stationary gravity waves in a stable layer. The near-surface
 //! streamlines follow a bell ridge. The upper disturbance retains
 //! the first vertical mode of a trapped wave.
-use super::{Front, Lift, Supply, smooth};
-use crate::{Error, State};
+use super::grid::{Deck, Patches};
+use crate::{State, smooth};
 
 /// A finite moist airstream crossing a ridge. Terrain and air distances
 /// use the same world datum as a point query, in metres.
@@ -36,60 +36,11 @@ pub struct RidgeLayer {
     pub deficit: f64,
 }
 
-impl Front {
-    /// Set the moisture band between the wave maximum and the next node.
-    /// It shares the ridge and wind with the lower air.
-    ///
-    /// # Errors
-    /// Requires a ridge, finite deficit of 0..60 K and an upstream level
-    /// above the main layer with clearance for the lift under the cap.
-    pub fn with_upper_ridge_layer(mut self, layer: RidgeLayer) -> Result<Self, Error> {
-        let Some(Supply {
-            lift: Lift::Ridge(ridge, upper),
-            ..
-        }) = self.deck.as_mut()
-        else {
-            return Err(Error::Invalid);
-        };
-        let limit = (2. * ridge.level).min(self.air.cap - ridge.elevation - 2. * ridge.height);
-        if !(layer.level > ridge.level
-            && layer.level < limit
-            && (0.0..=60.).contains(&layer.deficit))
-        {
-            return Err(Error::Invalid);
-        }
-        *upper = Some(layer);
-        Ok(self)
-    }
-
-    /// Force a cap and lee wave with the same moist flow.
-    ///
-    /// # Errors
-    /// Requires stratified air, a finite ridge in the active site,
-    /// a unit normal and a moist layer below the sounding's upper cap.
-    pub fn with_ridge(self, ridge: Ridge) -> Result<Self, Error> {
-        let [nx, nz] = ridge.across;
-        if !(0.999_999..=1.000_001).contains(&nx.hypot(nz))
-            || !ridge.summit.iter().all(|v| v.abs() <= 8000.)
-            || !(0.0..=5000.0).contains(&ridge.elevation)
-            || !(100.0..=2500.0).contains(&ridge.height)
-            || !(300.0..=5000.0).contains(&ridge.width)
-            || !(800.0..=36000.0).contains(&ridge.length)
-            || !(1.5 * ridge.height..=self.air.cap - ridge.elevation - 2.0 * ridge.height)
-                .contains(&ridge.level)
-            || !(1000.0..=1e6).contains(&ridge.supply)
-        {
-            return Err(Error::Invalid);
-        }
-        self.lift(Lift::Ridge(ridge, None))
-    }
-}
-
 impl Ridge {
     pub(super) fn columns(
         self,
-        source: &Supply,
-        deck: &mut super::Deck,
+        source: &Patches,
+        deck: &mut Deck,
         state: &State,
         air: super::super::Sounding,
         upper: Option<RidgeLayer>,
@@ -129,7 +80,7 @@ impl Ridge {
         for (i, band) in [lower, middle].into_iter().chain(upper).enumerate() {
             let wave = i > 0;
             let (response, slope) = (m * band.level).sin_cos();
-            let required = band.deficit * super::super::ascent::METRES_PER_K;
+            let required = band.deficit * super::super::sounding::METRES_PER_K;
             source.sample(deck, |x, z, [lift, moisture], _| {
                 let [a, b] = [x - x0, z - z0];
                 let downstream = (nx * a + nz * b) * u.signum();

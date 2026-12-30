@@ -196,3 +196,22 @@ impl Hemisphere {
         pass.dispatch_workgroups(self.groups, 1, 1);
     }
 }
+
+pub(crate) const SCATTERING: &str = include_str!("scattering.wgsl");
+
+pub(crate) fn sun_source(group: u32) -> String {
+    format!(
+        "@group({group}) @binding(5) var sun_near: texture_2d_array<f32>;
+         @group({group}) @binding(6) var sun_middle: texture_2d_array<f32>;
+         @group({group}) @binding(7) var sun_far: texture_2d_array<f32>;
+         struct CloudMapping {{
+             region: vec4<f32>, plane_drift: vec4<f32>, path_border: vec4<f32>,
+             far_value: vec4<f32>, near: vec4<f32>, middle: vec4<f32>,
+         }}
+         @group({group}) @binding(8) var<uniform> mapping: CloudMapping;
+         @group({group}) @binding(13) var noise_sampler: sampler;
+         {}\n{}",
+        include_str!("sun.wgsl"),
+        include_str!("sun_windows.wgsl"),
+    )
+}

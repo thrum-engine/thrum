@@ -4,14 +4,18 @@ mod cell_shapes;
 mod far;
 pub(crate) mod geometry;
 mod keys;
+mod layout;
 mod part_keys;
+mod profiles;
 mod schedule;
 mod sparse;
 
-use crate::{Error, RowStamp, weather::resolve_type};
+use crate::{Error, RowStamp, weather::rows::resolve_type};
 use atlas::Atlas;
 pub(crate) use cell_shapes::CellShapes;
 use keys::KEY_COUNT;
+use layout::{MAX_LEVELS, VIEW_FIXED_WORDS, VIEW_HEADER_WORDS};
+pub use schedule::WeatherVolumeKeys;
 use schedule::{Published, Recording, Schedule};
 pub(crate) use sparse::LightBricks;
 pub use sparse::{CoarseLevel, CoarseRecord};
@@ -66,9 +70,6 @@ pub(crate) fn read_bindings(
         )
     }
 }
-const MAX_LEVELS: usize = 8;
-pub(super) const VIEW_HEADER_WORDS: usize = 1 + 3 * MAX_LEVELS;
-pub(super) const VIEW_FIXED_WORDS: usize = VIEW_HEADER_WORDS + 1 + far::HEADER_WORDS;
 
 pub(crate) fn key_shader(source: String, local_volumes: bool, has_coarse: bool) -> String {
     choice_shader(source, local_volumes, has_coarse, true)
@@ -153,19 +154,6 @@ impl Default for WeatherVolumeProfile {
             coarse_slots: 0,
         }
     }
-}
-
-/// The two states used by the part's reader, ordered from older to newer.
-#[derive(Clone, Copy, Debug)]
-pub struct WeatherVolumeKeys {
-    /// The states that wrote the keys in the texture.
-    pub stamps: [RowStamp; 2],
-    /// Fraction toward the newer state.
-    pub weight: f32,
-    /// Physical key holding the older state.
-    pub older_key: usize,
-    /// Physical key holding the newer state.
-    pub newer_key: usize,
 }
 
 /// Readback address and model position of a packed voxel.
@@ -374,7 +362,7 @@ impl WeatherVolume {
             dimension: Some(wgpu::TextureViewDimension::D3),
             ..Default::default()
         });
-        let far_extent = far::profile_mip_atlas().1;
+        let far_extent = profiles::profile_mip_atlas().1;
         let far_profiles_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("cloud far plume profiles"),
             size: wgpu::Extent3d {
@@ -574,7 +562,7 @@ impl WeatherVolume {
         self.prepared = false;
         self.last_far_upload_bytes = 0;
         if !self.far_profiles_uploaded {
-            let (atlas, extent) = far::profile_mip_atlas();
+            let (atlas, extent) = profiles::profile_mip_atlas();
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.far_profiles_tex,
@@ -744,7 +732,7 @@ impl WeatherVolume {
                 queue.write_buffer(&level.job_buffer, 0, bytemuck::cast_slice(&level.fills));
                 let header = if plumes && level.resident_header == 0 {
                     // The profile bytes lead the first recording's words.
-                    let words = far::profile_mip_words().len();
+                    let words = profiles::profile_mip_words().len();
                     queue.write_buffer(
                         &level.geometry_buffer,
                         0,

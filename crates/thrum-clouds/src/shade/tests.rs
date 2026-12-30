@@ -1,5 +1,12 @@
 //! Focused lighting diagnosis on a real Metal scene contribution.
-use thrum_render::contribution::FeatureQuality as _;
+use crate::WeatherMap;
+use thrum_render::{
+    contribution::{
+        ContributionFrame, ContributionPasses, EffectGraph, FeatureEntry, FeatureQuality as _,
+        SceneSurface,
+    },
+    runtime::FrameError,
+};
 mod fixture;
 use super::*;
 use std::{

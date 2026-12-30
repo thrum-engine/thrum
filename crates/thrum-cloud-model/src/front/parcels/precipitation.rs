@@ -4,7 +4,7 @@ use super::{
     Cell, Condensate, Emission, FADE, Parcel, RAIN_DELAY, RAIN_DEPTH, RAIN_RANGE, SHOWER_TAIL,
     rain_source,
 };
-use crate::Front;
+use crate::front::parcel;
 use crate::front::{ascent::entrainment, moisture::converted};
 
 pub(super) const LAYERS: usize = 2;
@@ -21,7 +21,7 @@ fn levels(span: f64) -> [f64; LAYERS] {
 impl Cell {
     fn fall_speed(&self) -> f64 {
         // Approximate descent of the saturated air by the inflow speed.
-        Front::RAIN_FALL_SPEED + self.inflow()
+        parcel::RAIN_FALL_SPEED + self.inflow()
     }
 
     pub(in crate::front) fn bound_precipitation(
@@ -85,7 +85,7 @@ impl Emission<'_> {
             if young >= old {
                 continue;
             }
-            let amount = converted(water, RAIN_DELAY) / Front::RAIN_WATER;
+            let amount = converted(water, RAIN_DELAY) / parcel::RAIN_WATER;
             if amount <= 0. {
                 continue;
             }
@@ -125,9 +125,8 @@ impl Emission<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::active;
-    use super::{
-        Condensate, Emission, Front, RAIN_DELAY, RAIN_DEPTH, RAIN_RANGE, SHOWER_TAIL, levels,
-    };
+    use super::{Condensate, Emission, RAIN_DELAY, RAIN_DEPTH, RAIN_RANGE, SHOWER_TAIL, levels};
+    use crate::Front;
 
     #[test]
     fn heights_integrate_the_first_three_moments_of_formation() {

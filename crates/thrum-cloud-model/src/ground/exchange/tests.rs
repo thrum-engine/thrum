@@ -1,4 +1,4 @@
-use super::{K, MistSurface, Mix, moisture};
+use super::{MistSurface, Mix, moisture, phase::K};
 use crate::{Affinity, Error, Fog, Ground, GroundProfile, Parameters, Sounding, State};
 
 pub(super) fn layer() -> Ground {

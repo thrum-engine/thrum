@@ -1,5 +1,5 @@
-use super::{AirMotion, AirWake, Error, State};
-use crate::Parameters;
+use super::{AirMotion, AirWake, Error};
+use crate::{Parameters, State};
 
 fn weather(wind: [f64; 2]) -> State {
     State::new(

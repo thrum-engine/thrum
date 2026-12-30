@@ -230,7 +230,8 @@ impl Emission<'_> {
             return;
         }
         let tail = smooth(
-            (cell.supply + SHOWER_TAIL - self.age) / (RAIN_DEPTH / crate::Front::RAIN_FALL_SPEED),
+            (cell.supply + SHOWER_TAIL - self.age)
+                / (RAIN_DEPTH / crate::front::parcel::RAIN_FALL_SPEED),
         );
         for plume in cell.plumes() {
             let path = plume.path;
@@ -289,7 +290,7 @@ impl Emission<'_> {
                     let variance = (m.second[i] / m.mass - (m.first[i] / m.mass).powi(2)).max(0.);
                     (active + 7. * variance).sqrt().min(held)
                 });
-                let flux = renewal * m.mass / crate::Front::CLOUD_WATER;
+                let flux = renewal * m.mass / crate::front::parcel::CLOUD_WATER;
                 let fraction = (flux * (inner / rx) * (inner / rz)).min(1.);
                 self.out.push(Parcel {
                     phase: Condensate::Cloud,

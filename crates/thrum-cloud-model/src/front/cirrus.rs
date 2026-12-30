@@ -1,7 +1,7 @@
 //! Cirrus at the top of a sheared air column. Crystals formed at
 //! different times reach different heights, lagging behind their heads.
-use super::{Front, smooth};
-use crate::{Error, State, field::lattice_random};
+use super::{Sounding, smooth};
+use crate::{Error, State, lattice::lattice_random};
 use std::sync::Arc;
 
 const SIDE: u32 = 32;
@@ -195,29 +195,27 @@ fn mode(seed: u32, x: u32, z: u32, size: u32, stream: u32) -> f64 {
     mix(low, high, v)
 }
 
-impl Front {
-    /// Supply upper ice independently of low-level convection. Give the
-    /// layer depth in metres and the peak vertical optical depth. A warm
-    /// cap or zero coverage leaves no ice.
-    ///
-    /// # Errors
-    /// Refuses layers thicker than 3 km or half the sounding, depths below
-    /// 100 m, and optical depths outside the thin-cloud range (0 to 1).
-    pub fn with_cirrus(mut self, depth: f64, optical_depth: f64) -> Result<Self, Error> {
-        if !(100.0..=3000.0_f64.min(self.air.cap * 0.5)).contains(&depth)
+impl Source {
+    pub(super) fn new(
+        seed: u32,
+        air: Sounding,
+        depth: f64,
+        optical_depth: f64,
+    ) -> Result<Option<Self>, Error> {
+        if !(100.0..=3000.0_f64.min(air.cap * 0.5)).contains(&depth)
             || !(0.0..=1.0).contains(&optical_depth)
         {
             return Err(Error::Invalid);
         }
-        let peak = optical_depth * self.air.frozen_cap();
-        self.ice = (peak > 0.0).then(|| {
+        let peak = optical_depth * air.frozen_cap();
+        Ok((peak > 0.0).then(|| {
             let modes = (0..SIDE * SIDE)
                 .map(|id| {
                     let (x, z) = (id % SIDE, id / SIDE);
                     Modes {
                         waves: [4, 8, 16, 32]
-                            .map(|size| [84, 85].map(|stream| mode(self.seed, x, z, size, stream))),
-                        vapour: lattice_random(self.seed, x, z, SIDE, 86) - 0.5,
+                            .map(|size| [84, 85].map(|stream| mode(seed, x, z, size, stream))),
+                        vapour: lattice_random(seed, x, z, SIDE, 86) - 0.5,
                     }
                 })
                 .collect();
@@ -228,35 +226,25 @@ impl Front {
                 feed: None,
                 smooth_columns: 0.,
             }
-        });
-        Ok(self)
+        }))
     }
-
-    /// Set the fraction of the current cirrus extinction carried by smooth
-    /// hexagonal columns. This changes angular scattering at fixed ice water
-    /// path. It has no effect in a clear column. A new ice supply starts rough.
-    ///
-    /// # Errors
-    /// Rejects non-finite shares and fractions outside zero through one.
-    pub fn with_smooth_ice_columns(mut self, fraction: f64) -> Result<Self, Error> {
+    pub(super) fn smooth(source: Option<&mut Self>, fraction: f64) -> Result<(), Error> {
         if !(0.0..=1.0).contains(&fraction) {
             return Err(Error::Invalid);
         }
-        if let Some(ice) = &mut self.ice {
+        if let Some(ice) = source {
             ice.smooth_columns = fraction;
         }
-        Ok(self)
+
+        Ok(())
     }
 
-    /// Feed a finite ice layer with a prescribed water path. A warm cap
-    /// leaves the upper air clear. Replaces any ambient cirrus.
-    ///
-    /// # Errors
-    /// Requires a stratified column. Refuses unsupported profiles. Accepts up to 24 g/m²
-    /// of ice, a 1 to 500 km radius and the depth range of [Self::with_cirrus].
-    pub fn with_ice_feed(mut self, feed: IceFeed) -> Result<Self, Error> {
-        if !self.cells.is_empty()
-            || !(1_000.0..=500_000.0).contains(&feed.radius)
+    pub(super) fn from_feed(
+        seed: u32,
+        air: Sounding,
+        feed: IceFeed,
+    ) -> Result<Option<Self>, Error> {
+        if !(1_000.0..=500_000.0).contains(&feed.radius)
             || !(0.0..=24.0).contains(&feed.water_path)
             || !(0.0..=0.04).contains(&feed.buoyancy)
             || !feed.centre.iter().all(|v| v.abs() <= 1e6)
@@ -267,86 +255,95 @@ impl Front {
         // Equivalent spherical ice radius of 40 microns, density
         // 917 kg/m³ and geometric optics efficiency of two.
         let optical_depth = 3.0 * 0.001 * feed.water_path / (2.0 * 917.0 * 40e-6);
-        self = self.with_cirrus(feed.depth, optical_depth)?;
-        if let Some(source) = &mut self.ice {
+
+        let mut ice = Self::new(seed, air, feed.depth, optical_depth)?;
+        if let Some(source) = &mut ice {
             source.feed = Some(feed);
         }
-        Ok(self)
+        Ok(ice)
     }
+}
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "one rounded unorm8 per release age"
-    )]
-    pub(super) fn sample_ice(&self, state: &State, ice: &mut Cirrus) {
-        ice.releases.clear();
-        ice.smooth_columns = self.ice.as_ref().map_or(0.0, |s| s.smooth_columns);
-        // Detrained ice travels with this air even when there is no
-        // surrounding layer of cirrus.
-        let cap = self.air.cap;
-        let [nx, nz] = self.normal;
-        let feed = self.ice.as_ref().and_then(|s| s.feed);
-        let half = feed.map_or([0.0; 2], |m| m.shear.map(|v| 0.5 * v));
-        let [u, v] = [self.shear[0] + half[0], self.shear[1] + half[1]];
-        let [dx, dz] = state.travel();
-        let t = state.time();
-        ice.origin = [
-            self.origin[0] + dx + t * (nz * u + nx * v),
-            self.origin[1] + cap,
-            self.origin[2] + dz + t * (nz * v - nx * u),
-        ];
-        ice.plume = feed.map(|m| {
-            let speed = (m.buoyancy * m.depth).cbrt();
-            IcePlume {
-                centre: std::array::from_fn(|i| m.centre[i] - half[i] * t),
-                radius: m.radius,
-                mixing: speed / (speed + SINK),
-            }
-        });
-        // In a stable feed the saturated core also supplies the space
-        // between lifting regions. As overturning overtakes sedimentation,
-        // new crystals come mainly from rising air. Use the same speed
-        // ratio as for the small heads within each release cell.
-        let background = ice.plume.map_or(0.0, |p| 1.0 - p.mixing);
-        let edge = mix(0.05, 0.42, background);
-        let span = mix(0.47, 0.57, background);
-        let Some(source) = &self.ice else {
-            ice.depth = 0.0;
-            ice.peak = 0.0;
-            ice.lag = [0.0; 2];
-            return;
-        };
-        let fall = source.depth / SINK;
-        ice.depth = source.depth;
-        ice.peak = source.peak;
-        let coverage = smooth(state.parameters().coverage);
-        // Integral of the velocity deficit in a linear shear profile.
-        ice.lag = if feed.is_some() {
-            half.map(|s| s * fall)
-        } else {
-            self.shear.map(|s| s * 0.5 * source.depth * fall / cap)
-        };
-        if coverage == 0.0 {
-            return;
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "one rounded unorm8 per release age"
+)]
+pub(super) fn sample(
+    source: Option<&Source>,
+    cap: f64,
+    normal: [f64; 2],
+    origin: [f64; 3],
+    shear: [f64; 2],
+    state: &State,
+    ice: &mut Cirrus,
+) {
+    ice.releases.clear();
+    ice.smooth_columns = source.map_or(0.0, |s| s.smooth_columns);
+    // Detrained ice travels with this air even when there is no
+    // surrounding layer of cirrus.
+
+    let [nx, nz] = normal;
+    let feed = source.and_then(|s| s.feed);
+    let half = feed.map_or([0.0; 2], |m| m.shear.map(|v| 0.5 * v));
+    let [u, v] = [shear[0] + half[0], shear[1] + half[1]];
+    let [dx, dz] = state.travel();
+    let t = state.time();
+    ice.origin = [
+        origin[0] + dx + t * (nz * u + nx * v),
+        origin[1] + cap,
+        origin[2] + dz + t * (nz * v - nx * u),
+    ];
+    ice.plume = feed.map(|m| {
+        let speed = (m.buoyancy * m.depth).cbrt();
+        IcePlume {
+            centre: std::array::from_fn(|i| m.centre[i] - half[i] * t),
+            radius: m.radius,
+            mixing: speed / (speed + SINK),
         }
-
-        let ages = [0.125, 0.375, 0.625, 0.875].map(|fraction| {
-            let release = (t / fall - fraction) * std::f64::consts::TAU;
-            [(0.23, 0.90), (0.41, 0.64), (0.71, 0.42), (1.17, 0.30)].map(|(rate, weight)| {
-                let (s, c) = (rate * release).sin_cos();
-                [weight * s, weight * c]
-            })
-        });
-        ice.releases.extend(source.modes.iter().map(|modes| {
-            ages.map(|phase| {
-                let mut surplus = if feed.is_some() { modes.vapour } else { 0.0 };
-                for ([a, b], [s, c]) in modes.waves.iter().zip(phase) {
-                    surplus += a * s + b * c;
-                }
-                let deposit = smooth((surplus + edge) / span);
-                (255.0 * coverage * deposit).round() as u8
-            })
-        }));
+    });
+    // In a stable feed the saturated core also supplies the space
+    // between lifting regions. As overturning overtakes sedimentation,
+    // new crystals come mainly from rising air. Use the same speed
+    // ratio as for the small heads within each release cell.
+    let background = ice.plume.map_or(0.0, |p| 1.0 - p.mixing);
+    let edge = mix(0.05, 0.42, background);
+    let span = mix(0.47, 0.57, background);
+    let Some(source) = source else {
+        ice.depth = 0.0;
+        ice.peak = 0.0;
+        ice.lag = [0.0; 2];
+        return;
+    };
+    let fall = source.depth / SINK;
+    ice.depth = source.depth;
+    ice.peak = source.peak;
+    let coverage = smooth(state.parameters().coverage);
+    // Integral of the velocity deficit in a linear shear profile.
+    ice.lag = if feed.is_some() {
+        half.map(|s| s * fall)
+    } else {
+        shear.map(|s| s * 0.5 * source.depth * fall / cap)
+    };
+    if coverage == 0.0 {
+        return;
     }
+
+    let ages = [0.125, 0.375, 0.625, 0.875].map(|fraction| {
+        let release = (t / fall - fraction) * std::f64::consts::TAU;
+        [(0.23, 0.90), (0.41, 0.64), (0.71, 0.42), (1.17, 0.30)].map(|(rate, weight)| {
+            let (s, c) = (rate * release).sin_cos();
+            [weight * s, weight * c]
+        })
+    });
+    ice.releases.extend(source.modes.iter().map(|modes| {
+        ages.map(|phase| {
+            let mut surplus = if feed.is_some() { modes.vapour } else { 0.0 };
+            for ([a, b], [s, c]) in modes.waves.iter().zip(phase) {
+                surplus += a * s + b * c;
+            }
+            let deposit = smooth((surplus + edge) / span);
+            (255.0 * coverage * deposit).round() as u8
+        })
+    }));
 }

@@ -1,8 +1,5 @@
 use super::Sounding;
 
-/// Relative cooling of 8 K per kilometre up to saturation.
-pub(super) const METRES_PER_K: f64 = 125.0;
-
 /// Fraction of the core exchanged for ambient air per metre of travel.
 pub(super) fn entrainment(radius: f64) -> f64 {
     0.25 / radius

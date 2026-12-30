@@ -1,6 +1,7 @@
 //! Circulation within the marine layer. Birth sites move with the air.
 //! A turn of the wind rotates each eddy about its own centre.
-use super::{SIDE, lattice_random, smooth};
+use super::grid::SIDE;
+use crate::{lattice::lattice_random, smooth};
 
 // Normalised negative horizontal Laplacian of (1-q)^4, q the squared
 // elliptical radius. The rising core and sinking flanks balance for

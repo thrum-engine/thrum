@@ -6,9 +6,6 @@
 //! With the knob at 3 the sky march's own sources switch off instead, one
 //! more each [`MARCH_TICKS`] ticks, in [`MARCH_ARMS`] order.
 
-use super::{Shade, quality::ATTRIBUTION};
-use thrum_render::contribution::ContributionFrame;
-
 /// Ticks each arm holds.
 pub(crate) const TICKS: u64 = 60;
 
@@ -115,42 +112,5 @@ impl CostArm {
 
     pub(crate) fn keeps_land_history(self) -> bool {
         self != Self::LandEveryFrame
-    }
-}
-
-impl Shade {
-    /// The arm this frame runs; production unless the knob cycles them.
-    pub(super) fn cost_arm(&self, frame: &ContributionFrame) -> CostArm {
-        if matches!(self.attribution(frame), 1 | 2) {
-            CostArm::at(frame.time.tick)
-        } else {
-            CostArm::Production
-        }
-    }
-
-    /// The march arm this frame runs; production unless the knob is 3.
-    pub(super) fn march_arm(&self, frame: &ContributionFrame) -> MarchArm {
-        if self.attribution(frame) == 3 {
-            MarchArm::at(frame.time.tick)
-        } else {
-            MarchArm::Production
-        }
-    }
-
-    /// Whether every arm traces land in every frame instead of keeping it, so one
-    /// binary records the attribution before and after.
-    pub(super) fn land_before(&self, frame: &ContributionFrame) -> bool {
-        self.attribution(frame) == 2
-    }
-
-    fn attribution(&self, frame: &ContributionFrame) -> i64 {
-        if frame.time.capture {
-            return 0;
-        }
-        self.quality
-            .knobs()
-            .iter()
-            .find(|knob| knob.name == ATTRIBUTION)
-            .map_or(0, |knob| i64::from(knob.value))
     }
 }

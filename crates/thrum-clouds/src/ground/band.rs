@@ -1,5 +1,5 @@
 use super::{GroundConfig, GroundField};
-use crate::{Error, SunPath, layer};
+use crate::{Error, SunPath, layer::light};
 use thrum_render::{
     atmosphere::{GPU_CLOUD_PLANE_SHADER_SOURCE, GroundBand, GroundBandMapping},
     binding,
@@ -161,7 +161,7 @@ impl Band {
                 format!(
                     "{}\n{}\n{}\n{}\n{}",
                     GroundField::source(0, 0),
-                    layer::sun_source(0),
+                    light::sun_source(0),
                     include_str!("window.wgsl"),
                     GPU_CLOUD_PLANE_SHADER_SOURCE,
                     include_str!("band.wgsl"),

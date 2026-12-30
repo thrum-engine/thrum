@@ -1,20 +1,15 @@
-use super::{Cell, Condensate, Parcel, smooth};
-use crate::Parameters;
+mod emission;
 mod margin;
 mod precipitation;
 mod rain;
 mod thermal;
 
-/// Time from the onset of deep convection to falling precipitation.
-pub(super) const RAIN_DELAY: f64 = 200.0;
-/// Time after supply ends until the last rising heads have evaporated.
-pub(super) const FADE: f64 = 260.0;
-/// Time after the supply ends for the last shower to evaporate.
-pub(super) const SHOWER_TAIL: f64 = 490.0;
-/// Upper bound on the time a parcel of ice travels in the cap wind.
-pub(super) const ICE_TRAVEL: f64 = 720.0;
-/// Effective depth of the outflow in units of feeder radius.
-pub(super) const ICE_DEPTH: f64 = 0.46;
+use super::lifetime::{
+    FADE, ICE_DEPTH, ICE_TRAVEL, RAIN_DELAY, RAIN_DEPTH, RAIN_RANGE, SHOWER_TAIL, rain_source,
+};
+use super::{Cell, Condensate, Parcel, smooth};
+use crate::Parameters;
+use emission::Emission;
 
 /// One feeder, two rolling lanes with scud, three thermal trains with their margins,
 /// one continuous anvil, a shower above and below cloud base, three fragments below
@@ -28,28 +23,7 @@ pub(super) const PER_CELL: usize = 1
     + precipitation::LAYERS
     + super::outflow::RELEASES;
 
-pub(super) const RAIN_DEPTH: f64 = 2700.0;
-const RAIN_RANGE: f64 = 2800.;
-
-pub(super) fn rain_source(depth: f64) -> f64 {
-    smooth((depth - RAIN_DEPTH) / RAIN_RANGE)
-}
-
-struct Emission<'a> {
-    cell: &'a Cell,
-    out: &'a mut Vec<Parcel>,
-    age: f64,
-    fuel: f64,
-    convection: f64,
-    shear: [f64; 2],
-    cap_wind: [f64; 2],
-}
-
 impl Cell {
-    fn feeder_z(&self, phase: f64) -> f64 {
-        self.offset - self.radius * (1.18 + 0.52 * phase.sin())
-    }
-
     pub(super) fn emit(
         &self,
         time: f64,
@@ -97,32 +71,6 @@ impl Cell {
 }
 
 impl Emission<'_> {
-    fn add(
-        &mut self,
-        phase: Condensate,
-        centre: [f64; 3],
-        radii: [f64; 3],
-        floor: f64,
-        concentration: f64,
-    ) {
-        if concentration > 0.0 {
-            self.out.push(Parcel {
-                centre,
-                radii,
-                floor,
-                concentration,
-                phase,
-                spread: None,
-                incline: [0.0; 2],
-                descent: if phase == Condensate::Rain {
-                    self.cell.descent
-                } else {
-                    [0.0; 3]
-                },
-            });
-        }
-    }
-
     fn gust(&mut self, rise: f64) {
         let cell = self.cell;
         // The shelf represents the joined moist lanes of the gust
@@ -155,17 +103,7 @@ impl Emission<'_> {
                 descent: [0.0; 3],
             });
         }
-        roll.emit(cell, head, self.age, feed, self.out);
-    }
-
-    /// Air lifted at different times arrives at different positions.
-    /// The steering integral comes from the same ascent as the height.
-    fn drift(&self, path: &super::Ascent, height: f64) -> [f64; 2] {
-        let [dt, steering] = path.drift_at(height);
-        [
-            self.shear[0] * steering,
-            self.shear[1] * steering - self.cell.inflow() * dt,
-        ]
+        roll.emit(&cell.gust(), head, self.age, feed, self.out);
     }
 
     fn ice(&mut self) {

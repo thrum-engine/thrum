@@ -45,7 +45,7 @@ fn shape_extent_fits_each_mature_cell() {
 
 #[test]
 fn simultaneous_rays_share_geometry_but_a_new_time_site_or_shape_rebuilds_it() {
-    use super::{Key, Neighbourhoods};
+    use super::clusters::{Key, Neighbourhoods};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let cache = Neighbourhoods::default();

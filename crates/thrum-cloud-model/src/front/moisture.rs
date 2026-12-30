@@ -1,7 +1,7 @@
 //! Bulk water in a rising parcel and the air it mixes with.
 //! This feeds the cloudy margin and the lofted part of the shower.
 
-use super::{FREEZING_RANGE, Sounding};
+use super::{Sounding, sounding::FREEZING_RANGE};
 const GAS: f64 = 287.05;
 const SEA_LEVEL: f64 = 101_325.;
 pub(crate) const KELVIN: f64 = 273.15;

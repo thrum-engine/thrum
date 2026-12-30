@@ -1,5 +1,7 @@
-use super::{Error, QualityInvalidation, QualityKnob, QualitySettings, Shade};
+//! Declarations and ranges for cloud quality controls.
+use crate::Error;
 use std::ops::RangeInclusive;
+use thrum_render::contribution::{QualityInvalidation, QualityKnob, QualitySettings};
 
 pub(super) const WEATHER: &str = "cloud weather map cadence";
 pub(super) const SUN: [&str; 3] = [
@@ -19,16 +21,16 @@ pub(super) const LOCAL_LIGHT_FILL: &str = "cloud local light fill";
 /// Multi-scale relief in the light of billows (0 off, 1 on).
 pub(super) const BILLOW_DETAIL: &str = "cloud billow detail";
 /// Ticks each reader holds when the diagnostic selection alternates them.
-const ALTERNATE_TICKS: u64 = 120;
-const SCALE: &str = "cloud layer scale";
-const STEP: &str = "cloud trace step length";
-const SUNLIGHT: &str = "cloud sunlight";
-const LENGTHEN: &str = "cloud trace step doubling";
-const CAP: &str = "cloud trace sample cap";
+pub(super) const ALTERNATE_TICKS: u64 = 120;
+pub(super) const SCALE: &str = "cloud layer scale";
+pub(super) const STEP: &str = "cloud trace step length";
+pub(super) const SUNLIGHT: &str = "cloud sunlight";
+pub(super) const LENGTHEN: &str = "cloud trace step doubling";
+pub(super) const CAP: &str = "cloud trace sample cap";
 pub(super) const OVERLAY: &str = "cloud sky overlay cadence";
-const GROUND_BAND: &str = "cloud ground band cadence";
-const MEDIUM: &str = "cloud medium coefficients cadence";
-const PLACED: &str = "cloud placed range";
+pub(super) const GROUND_BAND: &str = "cloud ground band cadence";
+pub(super) const MEDIUM: &str = "cloud medium coefficients cadence";
+pub(super) const PLACED: &str = "cloud placed range";
 
 fn knob(
     name: &str,
@@ -232,222 +234,4 @@ pub(super) fn placed() -> QualityKnob {
 
 pub(super) fn settings(knobs: Vec<QualityKnob>) -> Result<QualitySettings, Error> {
     QualitySettings::new(knobs).map_err(|_| Error::Unsupported("cloud quality declaration"))
-}
-
-impl Shade {
-    /// Choose how fast the local light cache refreshes light that nothing changed: so many
-    /// columns and bricks a frame, and a new sweep every so many weather seconds.
-    ///
-    /// The refresh costs the same whatever the picture's size. A changing coverage or kind still
-    /// refreshes the light of what the view shows as it changes.
-    /// # Errors
-    /// Refuses a volume without coarse levels, which has no cache, and values out of range.
-    pub fn with_local_light_refresh(mut self, fill: u32, seconds: u32) -> Result<Self, Error> {
-        for (name, value) in [(LOCAL_LIGHT_FILL, fill), (LOCAL_LIGHT_AGE, seconds)] {
-            let mut knob = self.declared(name)?;
-            knob.value = value;
-            self.configure_quality([knob])?;
-        }
-        Ok(self)
-    }
-
-    /// Choose how much sunlight lit clouds return by day, as a percentage of the usual.
-    ///
-    /// At 100 a cloud with the Sun behind the viewer is a middle grey beside sunlit ground.
-    /// # Errors
-    /// Refuses a shade that shows no sky, and a share outside 50 to 400.
-    pub fn with_sunlight(mut self, percent: u32) -> Result<Self, Error> {
-        let mut knob = self.declared(SUNLIGHT)?;
-        knob.value = percent;
-        self.configure_quality([knob])?;
-        Ok(self)
-    }
-
-    /// Draw the clouds with the light that they give, so that things under a deck are as bright as
-    /// the deck above them makes them.
-    ///
-    /// A deck is lit through by the Sun and the sky, and the clouds take part in a sky that is
-    /// drawn brighter than it is. Without this a deck has the look of the light on heaps.
-    #[must_use]
-    pub fn with_shared_light(mut self) -> Self {
-        self.deck_light = crate::layer::DeckLight::Shared;
-        self
-    }
-
-    /// Let the step of a ray lengthen with the samples it has spent, doubling after this many.
-    ///
-    /// A ray that crosses many clouds takes far longer than the rest, and the trace waits for it:
-    /// that is most of the cost of a small picture. Its last samples are its most distant.
-    /// # Errors
-    /// Refuses a shade that shows no sky, and more than 64 samples.
-    pub fn with_lengthening_steps(mut self, samples: u32) -> Result<Self, Error> {
-        let mut knob = self.declared(LENGTHEN)?;
-        knob.value = samples;
-        self.configure_quality([knob])?;
-        Ok(self)
-    }
-
-    /// Let the frame governor refresh the sky more sparsely when a picture costs too much.
-    /// # Errors
-    /// Refuses a shade that shows no sky.
-    pub fn with_governed_refresh(mut self) -> Result<Self, Error> {
-        let mut knob = self.declared(REFRESH)?;
-        knob.governor_steps = Some([knob.value, 2, 2]);
-        self.configure_quality([knob])?;
-        Ok(self)
-    }
-
-    fn declared(&self, name: &'static str) -> Result<QualityKnob, Error> {
-        let mut knobs = self.quality.knobs().iter();
-        knobs
-            .find(|knob| knob.name == name)
-            .cloned()
-            .ok_or(Error::Unsupported("this shade has no such quality control"))
-    }
-
-    pub(super) fn configure_ground_quality(&mut self) {
-        let fixed_scale = self.sky.is_some().then(|| scale(true));
-        self.configure_quality(ground_cadence().into_iter().chain(fixed_scale))
-            .expect("validated Ground cadence and scale declarations");
-    }
-
-    pub(super) fn configure_quality(
-        &mut self,
-        replacements: impl IntoIterator<Item = QualityKnob>,
-    ) -> Result<(), Error> {
-        let mut knobs = self.quality.knobs().to_vec();
-        for replacement in replacements {
-            if let Some(knob) = knobs.iter_mut().find(|knob| knob.name == replacement.name) {
-                *knob = replacement;
-            } else {
-                knobs.push(replacement);
-            }
-        }
-        self.quality = settings(knobs)?;
-        Ok(())
-    }
-
-    /// Select the distant heaped density reader from its knob.
-    pub(super) fn apply_reader(&mut self) {
-        let Some(gpu) = &mut self.gpu else {
-            return;
-        };
-        let reader = self
-            .quality
-            .knobs()
-            .iter()
-            .find(|knob| knob.name == READER)
-            .map(|knob| knob.value);
-        gpu.weather.volume.set_reader(match reader {
-            None | Some(0) => crate::HeapedReader::CoarseLevels,
-            Some(1) => crate::HeapedReader::FormationWalk,
-            Some(_) => crate::HeapedReader::Alternate(ALTERNATE_TICKS),
-        });
-    }
-
-    /// Select the valley's local light and its refresh age from their knobs.
-    pub(super) fn apply_local_light(&mut self) {
-        let value = |name| {
-            self.quality
-                .knobs()
-                .iter()
-                .find(|knob| knob.name == name)
-                .map(|knob| knob.value)
-        };
-        let (selection, age) = (value(LOCAL_LIGHT), value(LOCAL_LIGHT_AGE));
-        let fill = value(LOCAL_LIGHT_FILL).unwrap_or(crate::layer::light_cache::DEFAULT_FILL);
-        if let Some(layer) = self.gpu.as_mut().and_then(|gpu| gpu.sky.as_mut()) {
-            layer.set_local_light(
-                match selection {
-                    None | Some(0) => crate::LocalLight::Cache,
-                    Some(1) => crate::LocalLight::Taps,
-                    Some(_) => {
-                        crate::LocalLight::Alternate(crate::layer::light_cache::ALTERNATE_TICKS)
-                    }
-                },
-                f64::from(age.unwrap_or(4)),
-                fill,
-            );
-        }
-    }
-
-    /// Select the multi-scale relief in the light of billows.
-    pub(super) fn apply_billow_detail(&mut self) {
-        let detail = self
-            .quality
-            .knobs()
-            .iter()
-            .find(|knob| knob.name == BILLOW_DETAIL)
-            .map(|knob| knob.value);
-        if let Some((layer, enabled)) = self
-            .gpu
-            .as_mut()
-            .and_then(|gpu| gpu.sky.as_mut())
-            .zip(detail)
-        {
-            layer.set_billow_detail(if enabled != 0 {
-                crate::layer::BillowDetail::Enabled
-            } else {
-                crate::layer::BillowDetail::Disabled
-            });
-        }
-    }
-
-    pub(super) fn apply_quality(&mut self) {
-        let diagnosed = self.quality.knobs().iter().any(|knob| {
-            knob.value != 0 && [LIGHT, READER, LOCAL_LIGHT, ATTRIBUTION].contains(&&*knob.name)
-        });
-        if let Some(layer) = self.gpu.as_mut().and_then(|gpu| gpu.sky.as_mut())
-            && diagnosed
-        {
-            layer.allow_choices();
-        }
-        self.apply_reader();
-        self.apply_local_light();
-        self.apply_billow_detail();
-        let Some(gpu) = &mut self.gpu else {
-            return;
-        };
-        let value = |name| {
-            self.quality
-                .knobs()
-                .iter()
-                .find(|knob| knob.name == name)
-                .map(|knob| knob.value)
-        };
-        let required = |name| value(name).expect("prepared capability declares this knob");
-        let fraction = |name| f64::from(required(name)) / 100.0;
-        gpu.weather
-            .set_maximum_age(self.config.weather.maximum_age * fraction(WEATHER));
-        gpu.sun.set_maximum_ages(std::array::from_fn(|i| {
-            self.config.sun.levels[i].maximum_age * fraction(SUN[i])
-        }));
-        if let Some((gpu_shapes, profile)) = gpu.shapes.as_mut().zip(self.shapes.as_ref()) {
-            let range = profile.range.map(|distance| distance * fraction(PLACED));
-            if gpu_shapes.set_range(range) {
-                gpu.sun.invalidate();
-                if let Some(layer) = &mut gpu.sky {
-                    layer.invalidate();
-                }
-            }
-        }
-        if let Some(ground) = &mut gpu.ground {
-            ground.band_cadence.set_period(required(GROUND_BAND));
-            ground.medium_cadence.set_period(required(MEDIUM));
-        }
-        if let Some((layer, profile)) = gpu.sky.as_mut().zip(self.sky) {
-            layer.set_quality(crate::layer::Quality {
-                stride: 1 << required(REFRESH),
-                light_samples: required(LIGHT),
-                layer_percent: required(SCALE),
-                step: profile.step
-                    * f32::from(u16::try_from(required(STEP)).expect("bounded percentage"))
-                    / 100.0,
-                cap: required(CAP),
-                lengthen: required(LENGTHEN),
-                sunlight: required(SUNLIGHT),
-            });
-            layer.set_overlay_cadence(required(OVERLAY));
-        }
-    }
 }

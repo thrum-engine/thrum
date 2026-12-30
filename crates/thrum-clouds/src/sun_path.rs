@@ -1,6 +1,10 @@
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod ground_reference;
+mod profile;
 mod schedule;
+
+use profile::validate_profile;
+pub use profile::{SunLevel, SunProfile};
 
 use crate::noise::{Noise, SHAPE_PERIOD, SHAPE_SIZE};
 use crate::{Error, RowStamp, WeatherMap};
@@ -59,32 +63,6 @@ const GROUND_REFERENCE_SHADER: &str = concat!(
     include_str!("erosion.wgsl")
 );
 
-/// One camera-following window of Sun-ray columns.
-#[derive(Clone, Copy, Debug)]
-pub struct SunLevel {
-    /// Width of a column at the layer's base, in metres.
-    pub texel: f64,
-    /// Height samples, including the top and bottom, a multiple of four.
-    pub slices: u32,
-    /// Maximum age of this level's rows, in weather seconds.
-    pub maximum_age: f64,
-}
-
-/// Resolution, reach and age bounds of the optical-depth product.
-#[derive(Clone, Debug)]
-pub struct SunProfile {
-    /// Square extent of each Sun-ray window.
-    pub size: u32,
-    /// Fine, middle and horizon windows.
-    pub levels: [SunLevel; 3],
-    /// Composed ground-field extent.
-    pub ground_size: u32,
-    /// Floor of the path direction's elevation in radians.
-    pub lowest_elevation: f64,
-    /// Ground-field border width as a fraction of the field's width.
-    pub border_fraction: f64,
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniform {
@@ -141,6 +119,7 @@ impl SunPath {
     pub(crate) fn disable(&self, queue: &wgpu::Queue) {
         queue.write_buffer(&self.mapping, 28, &0.0_f32.to_le_bytes());
     }
+
     /// Prepare three packed fp16 height windows and their composed ground field.
     /// # Errors
     /// Rejects unsupported dimensions, invalid cadences or a nonpositive Sun floor.
@@ -393,6 +372,7 @@ impl SunPath {
     ) -> Result<SunOpticalDepth, thrum_render::error::RenderError> {
         SunOpticalDepth::from_gpu(self.ground.clone(), self.mapping.clone(), epoch)
     }
+
     /// Reconstruct the simulation clock with the product's device generation.
     pub fn rebuild(&mut self, generation: u64, epoch: u64) {
         self.schedule.rebuild(generation, epoch);
@@ -596,6 +576,7 @@ impl SunPath {
         queue.write_buffer(&self.mapping, 0, &bytes[..48]);
         queue.write_buffer(&self.mapping, 52, &bytes[52..]);
     }
+
     /// Record one level, the ground composition or the far-value reduction.
     pub fn encode(&self, index: usize, pass: &mut wgpu::ComputePass<'_>) {
         self.encode_with_shapes(index, pass, None);
@@ -632,6 +613,7 @@ impl SunPath {
             _ => pass.dispatch_workgroups(1, 1, 1),
         }
     }
+
     /// Commit only for a submitted encoder.
     pub fn submitted(&mut self) {
         self.schedule.submitted();
@@ -657,22 +639,27 @@ impl SunPath {
     pub fn runs(&self, index: usize) -> bool {
         self.schedule.runs(index)
     }
+
     /// Last submitted tick and weather time of each level's rows.
     pub fn row_stamps(&self) -> &[Vec<RowStamp>; 3] {
         self.schedule.row_stamps()
     }
+
     /// Declared dimensions and weather-time cadences.
     pub fn profile(&self) -> &SunProfile {
         &self.schedule.profile
     }
+
     /// Physical height windows.
     pub fn products(&self) -> &[wgpu::Texture; 3] {
         &self.products
     }
+
     /// Ground field read by the atmosphere.
     pub fn ground(&self) -> &wgpu::Texture {
         &self.ground
     }
+
     /// GPU mapping, including the mean-transmittance far value.
     pub fn mapping(&self) -> &wgpu::Buffer {
         &self.mapping
@@ -747,54 +734,6 @@ fn shaped_path_layout(
         bind_group_layouts: &[Some(&layout), Some(shapes)],
         immediate_size: 0,
     })
-}
-
-fn validate_profile(
-    device: &PipelineDevice,
-    weather: &WeatherMap,
-    profile: &SunProfile,
-) -> Result<(), Error> {
-    if profile.size == 0
-        || profile.ground_size < 4
-        || !profile.ground_size.is_multiple_of(2)
-        || profile.levels.iter().any(|l| {
-            !l.texel.is_finite()
-                || l.texel <= 0.0
-                || l.slices < 8
-                || l.slices % 4 != 0
-                || !l.maximum_age.is_finite()
-                || l.maximum_age <= 0.0
-        })
-        || profile.levels.windows(2).any(|x| x[0].texel >= x[1].texel)
-        || !profile.lowest_elevation.is_finite()
-        || !(0.0..std::f64::consts::FRAC_PI_2).contains(&profile.lowest_elevation)
-        || profile.lowest_elevation == 0.0
-        || !profile.border_fraction.is_finite()
-        || !(0.0..0.5).contains(&profile.border_fraction)
-        || profile.border_fraction == 0.0
-        || weather.profile().texels.len() != 4
-    {
-        return Err(Error::Unsupported(
-            "Sun path dimensions, cadence, border or weather levels",
-        ));
-    }
-    let limits = device.limits();
-    if profile.size.max(profile.ground_size) > limits.max_texture_dimension_2d
-        || profile
-            .levels
-            .iter()
-            .any(|level| level.slices / 4 > limits.max_texture_array_layers)
-    {
-        return Err(Error::DeviceLimit("Sun path texture limits"));
-    }
-    let cache_bytes = u64::from(profile.size).pow(2) * size_of::<u32>() as u64;
-    let cache_bytes =
-        cache_bytes.max(u64::from(profile.ground_size).pow(2) * size_of::<f32>() as u64);
-    if cache_bytes > limits.max_storage_buffer_binding_size || cache_bytes > limits.max_buffer_size
-    {
-        return Err(Error::DeviceLimit("Sun path column and ground buffers"));
-    }
-    Ok(())
 }
 
 pub(crate) struct SunTarget {

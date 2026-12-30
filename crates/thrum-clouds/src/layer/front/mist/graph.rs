@@ -1,5 +1,5 @@
-use super::super::graph::{access, compute};
 use super::{MEDIUM, Mist, SUN};
+use crate::passes::{access, compute, volume_texture};
 use thrum_render::{
     contribution::{EffectAccess, EffectGraph, ViewVolumeResources},
     graph::{AccessKind as A, ResourceDescriptor as D, ResourceScope as S},
@@ -30,7 +30,7 @@ impl Mist {
             ));
             index
         };
-        let band = own(crate::shade::graph::volume_texture(&self.band), false);
+        let band = own(volume_texture(&self.band), false);
         let coefficients = own(D::of_texture(&self.target.coefficients), false);
         let describe = |b: &wgpu::Buffer| D::Buffer {
             bytes: b.size(),
@@ -80,30 +80,5 @@ impl Mist {
             coefficients,
             ground_band: Some(band),
         });
-    }
-
-    pub(in super::super) fn resources(&self) -> [(String, u64); 4] {
-        let bytes = |t: &wgpu::Texture| {
-            u64::from(t.width()) * u64::from(t.height()) * u64::from(t.depth_or_array_layers())
-        };
-        [
-            ("mist surface".into(), 16 * bytes(&self.field.surface)),
-            (
-                "mist state and optics".into(),
-                self.field.frame.size()
-                    + self.field.rows.size()
-                    + self.phases.buffer.size()
-                    + self.settings.size()
-                    + self.ambient.size(),
-            ),
-            (
-                "mist Sun path".into(),
-                8 * bytes(&self.band) + self.window.size(),
-            ),
-            (
-                "mist coefficients".into(),
-                8 * bytes(&self.target.coefficients),
-            ),
-        ]
     }
 }

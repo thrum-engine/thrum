@@ -1,6 +1,9 @@
 //! Heaps of cloud in the air-frame lattice: where they stand, how large they are and how they live.
 use super::{
-    Cell, Column, Field, ProceduralColumn, billow::plume_edge_density, puff::column::Deck,
+    Column, Field,
+    billow::plume_edge_density,
+    cell::{HALF_WIDTH, HeapedPlume},
+    puff::column::{Deck, ProceduralColumn},
 };
 use crate::{Parameters, smooth};
 use std::f64::consts::TAU;
@@ -11,8 +14,6 @@ const PLUME_INTERVALS: usize = HEAPED_PLUME_SIDE - 1;
 const INTERVALS: f64 = PLUME_INTERVALS as f64;
 const PROFILE_COUNT: usize = 8;
 const COLUMN_SUBINTERVALS: u32 = 16;
-// Each half-width is bounded by this fraction of the air-frame pitch.
-pub(super) const HALF_WIDTH: f64 = 1.12;
 // A rotated support is no wider than the local rectangle's diagonal.
 const REACH: f64 = std::f64::consts::SQRT_2 * HALF_WIDTH;
 const PROFILE_VOXELS: usize = HEAPED_PLUME_SIDE.pow(3);
@@ -20,25 +21,6 @@ const PROFILE_VOXELS: usize = HEAPED_PLUME_SIDE.pow(3);
 /// which is as wide as the heap stands on.
 pub const HEAPED_PLUME_PROFILES: &[u8; PROFILE_COUNT * PROFILE_VOXELS] =
     include_bytes!("plume-profiles.bin");
-
-/// Where one heap stands, and its age.
-#[derive(Clone, Copy, Debug)]
-pub struct HeapedPlume {
-    /// Bottom centre in the air frame, anchored at the condensation height.
-    pub origin: [f64; 3],
-    /// Horizontal half widths in the plume frame.
-    pub half_width: [f64; 2],
-    /// Fixed vertical extent of the support.
-    pub height: f64,
-    /// Cosine and sine of the rotation from plume to world frame.
-    pub heading: [f64; 2],
-    /// Index within the shared baked profiles.
-    pub profile: usize,
-    /// How much of its profile the heap has: less when it is young or the air is dry.
-    pub strength: f64,
-    /// Normalized age of this generation.
-    pub age: f64,
-}
 
 impl HeapedPlume {
     fn column(self, air: [f64; 2]) -> Option<PlumeColumn> {
@@ -131,28 +113,6 @@ impl PlumeColumn {
 }
 
 impl Field {
-    #[expect(clippy::cast_possible_truncation, reason = "generation is a floor")]
-    pub(super) fn visit_heaped_generations(
-        &self,
-        [i, j]: [i64; 2],
-        time: f64,
-        coverage: f64,
-        share: f64,
-        mut visit: impl FnMut(Cell, f64, f64),
-    ) {
-        let generation = (time / self.profile.period - self.random(i, j, 0, 1)).floor() as i64;
-        let selection = 0.95 * smooth(coverage / 0.6);
-        for g in [generation.wrapping_sub(1), generation] {
-            let cell = self.cell(i, j, g);
-            let age = (time - cell.birth) / cell.life;
-            let selected = smooth((selection - cell.threshold) / 0.15);
-            let strength = (std::f64::consts::PI * age).sin().powi(2) * selected * share;
-            if strength > 0.0 && (0.0..1.0).contains(&age) {
-                visit(cell, age, strength);
-            }
-        }
-    }
-
     /// Conservative horizontal support radius of a rotated heap, in metres.
     pub fn heaped_bank_reach(&self) -> f64 {
         self.profile.pitch * REACH

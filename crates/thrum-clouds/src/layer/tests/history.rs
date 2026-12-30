@@ -1,4 +1,4 @@
-use crate::layer::{Uniform, stop_view, temporal};
+use crate::layer::{parameters::Uniform, pass::stop_view, temporal};
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec4};
 use thrum_render::runtime::PipelineDevice;

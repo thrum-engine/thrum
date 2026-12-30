@@ -1,40 +1,32 @@
 //! Closed-form travel around the head of the cold current. The labels of
 //! the active parcels depend only on the sounding and the committed time.
 //! No integration buffer is lost when the observer cuts or seeks.
-use super::ascent::{METRES_PER_K, entrainment};
-use super::{Cell, Condensate, Parcel, smooth};
+use super::{Condensate, Parcel, smooth};
+use super::{ascent::entrainment, sounding::METRES_PER_K};
 use std::f64::consts::{FRAC_PI_4, TAU};
 
 const SAMPLES: u32 = 6;
 const FRAGMENTS: u32 = 3;
 pub(super) const MAX_PARCELS: usize = 2 * (SAMPLES + FRAGMENTS) as usize;
 
+pub(super) const SPACING: f64 = 4_800.0;
+
+/// Source geometry and intake at one point along the advancing head.
+pub(super) struct Gust {
+    pub(super) along: f64,
+    pub(super) radius: f64,
+    pub(super) nose: f64,
+    pub(super) phase: f64,
+    pub(super) turnover: f64,
+    pub(super) base: f64,
+    pub(super) inflow: f64,
+}
 /// Section through a horizontal roll, in the frame translating with the front.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Roll {
     radius: f64,
     rate: f64,
     cooling_depth: f64,
-}
-
-// Neighbouring lobes push on one current. Smooth the initial displacement
-// over the lateral travel in a turnover, using the same reduced gravity as
-// the advancing boundary. Keep the parent updrafts and rainfall in place.
-pub(super) fn couple(cells: &mut [Cell; super::CELLS], speed: f64) {
-    let sites = cells.each_ref().map(|c| (c.along, c.offset));
-    for cell in cells {
-        let length = speed * cell.turnover;
-        if length > 0.0 {
-            let mut weight = 0.0;
-            let mut displacement = 0.0;
-            for (x, z) in sites {
-                let k = (-0.5 * ((x - cell.along) / length).powi(2)).exp();
-                weight += k;
-                displacement += k * z;
-            }
-            cell.nose = displacement / weight;
-        }
-    }
 }
 
 impl Roll {
@@ -56,13 +48,13 @@ impl Roll {
         (base - self.cooling_depth * cooled).max(0.0)
     }
 
-    fn packet(self, cell: &Cell, head: f64, lane: f64, birth: f64, age: f64) -> Parcel {
+    fn packet(self, cell: &Gust, head: f64, lane: f64, birth: f64, age: f64) -> Parcel {
         // The inflow lifts at the nose. Condensate then travels back
         // across the top and sinks into the feeder. A shallow inversion
         // flattens the orbit without changing the horizontal current.
         let angle = age * self.rate;
         let (sine, cosine) = angle.sin_cos();
-        let base = cell.ascent.base;
+        let base = cell.base;
         let height = self.radius.min(head / 3.5);
         // In the moving frame warm air also crosses the roll into the
         // feeder. It travels farther per sample on the upper return.
@@ -70,7 +62,7 @@ impl Roll {
         // continuous stream cannot split into isolated puffs there.
         let pulse = cell.phase + birth / cell.turnover;
         let (side, volume) = pulse.sin_cos();
-        let through = cell.inflow() / (self.rate * self.radius);
+        let through = cell.inflow / (self.rate * self.radius);
         let chord = 2.0 * (FRAC_PI_4 * 0.5).sin();
         // Two angular intervals of mixing before release. As for a
         // rising thermal, the core entrains through its circumference.
@@ -81,7 +73,7 @@ impl Roll {
             * (1.0 + 0.15 * volume);
         // Two lanes per feeder. Filter the sheet along the line over
         // 1.5 sample spacings, as along the arc of the roll.
-        let along = (core * self.radius).hypot(1.5 * super::SPACING / 2.0);
+        let along = (core * self.radius).hypot(1.5 * SPACING / 2.0);
         // The chord is one direction, not independent spreads in height
         // and depth. Factor core² I + t tᵀ into a vertical radius, a
         // conditional cross-front radius and a lean per vertical radius.
@@ -96,7 +88,7 @@ impl Roll {
             centre: [
                 cell.along + lane * cell.radius * 0.5 + 0.25 * self.radius * side,
                 base + height * (1.0 - cosine),
-                cell.nose + self.radius * (0.5 + sine) - cell.inflow() * age,
+                cell.nose + self.radius * (0.5 + sine) - cell.inflow * age,
             ],
             radii: [along, height * vertical, self.radius * across],
             floor: self.saturation(base, core * self.radius, angle * self.radius),
@@ -111,7 +103,7 @@ impl Roll {
     /// Smaller fragments pass underneath the rolling cloud. Cool air from
     /// the head mixes into these eddies before they enter the warm inflow.
     /// Their upward speed follows the same angular rate at a smaller radius.
-    fn scud(self, cell: &Cell, head: f64, lane: f64, birth: f64, age: f64) -> Parcel {
+    fn scud(self, cell: &Gust, head: f64, lane: f64, birth: f64, age: f64) -> Parcel {
         let angle = age * self.rate;
         let stage = angle / FRAC_PI_4;
         let phase = cell.phase + birth * self.rate;
@@ -119,9 +111,9 @@ impl Roll {
         let traverse = (phase * 3.71).sin();
         let core = self.radius * (0.41 + 0.13 * scale);
         let rise = core.min(head / 3.5);
-        let base = cell.ascent.base;
+        let base = cell.base;
         let release = (base - self.cooling_depth).max(0.0);
-        let path = self.radius + angle * core + cell.inflow() * age;
+        let path = self.radius + angle * core + cell.inflow * age;
         let floor = self.saturation(base, core, path);
         let fade = smooth(stage) * smooth(f64::from(FRAGMENTS) - stage);
         Parcel {
@@ -131,9 +123,9 @@ impl Roll {
                     + side * self.radius
                     + traverse * rise * angle,
                 release + rise * (0.5 + angle),
-                cell.nose + self.radius * (0.87 + 0.42 * traverse) - cell.inflow() * age,
+                cell.nose + self.radius * (0.87 + 0.42 * traverse) - cell.inflow * age,
             ],
-            radii: [core, 0.55 * rise, core + 0.5 * cell.inflow() * age],
+            radii: [core, 0.55 * rise, core + 0.5 * cell.inflow * age],
             floor,
             concentration: fade * (0.53 + 0.24 * side),
             phase: Condensate::Cloud,
@@ -143,7 +135,7 @@ impl Roll {
         }
     }
 
-    pub(super) fn emit(self, cell: &Cell, head: f64, age: f64, feed: f64, out: &mut Vec<Parcel>) {
+    pub(super) fn emit(self, cell: &Gust, head: f64, age: f64, feed: f64, out: &mut Vec<Parcel>) {
         if self.rate <= 0.0 || feed <= 0.0 || head <= 0.0 {
             return;
         }
@@ -183,6 +175,7 @@ impl Roll {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::front::cell::{Cell, couple};
     use crate::{ColdPool, Front, Sounding};
     use std::f64::consts::FRAC_PI_2;
 
@@ -219,7 +212,7 @@ mod tests {
         // signal reaches both neighbours with equal, decreasing amplitude.
         let mut line = std::array::from_fn(|i| {
             let mut c = cold.clone();
-            c.along = f64::from(u32::try_from(i).unwrap()) * super::super::SPACING;
+            c.along = f64::from(u32::try_from(i).unwrap()) * SPACING;
             c.offset = if i == 5 { 1000.0 } else { 0.0 };
             c
         });
@@ -236,7 +229,7 @@ mod tests {
         let roll = cell.roll.unwrap();
         for head in [1700.0, 5000.0] {
             let height = roll.radius.min(head / 3.5);
-            let at = |angle| roll.packet(&cell, head, 1.0, 0.0, angle / roll.rate);
+            let at = |angle| roll.packet(&cell.gust(), head, 1.0, 0.0, angle / roll.rate);
             for angle in [0.7, 1.6, 2.5, 3.8, 4.5] {
                 let p = at(angle);
                 let before = at(angle - 1e-4);
@@ -265,7 +258,7 @@ mod tests {
         let cell = sample(7.0);
         let roll = cell.roll.unwrap();
         let interval = FRAC_PI_4 / roll.rate;
-        let at = |step: f64| roll.scud(&cell, 2550.0, -1.0, 0.0, step * interval);
+        let at = |step: f64| roll.scud(&cell.gust(), 2550.0, -1.0, 0.0, step * interval);
         let entering = at(0.5);
         let active = at(1.0);
         let leaving = at(2.5);
@@ -285,7 +278,7 @@ mod tests {
     fn leading_air_rises_over_the_nose_and_returns_to_the_feeder() {
         let cell = sample(3.0);
         let roll = cell.roll.unwrap();
-        let at = |angle| roll.packet(&cell, 2550.0, 1.0, 0.0, angle / roll.rate);
+        let at = |angle| roll.packet(&cell.gust(), 2550.0, 1.0, 0.0, angle / roll.rate);
         let low = at(0.1);
         let nose = at((cell.inflow() / (roll.rate * roll.radius)).acos());
         let top = at(2.0 * FRAC_PI_2);

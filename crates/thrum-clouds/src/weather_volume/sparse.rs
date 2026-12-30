@@ -7,7 +7,7 @@
 //! keeps every key slot in one word, so a reader takes both published keys in
 //! one filtered read.
 use super::{geometry, keys::KEY_COUNT, schedule::Recording};
-use crate::{Error, RowStamp, weather::resolve_type};
+use crate::{Error, RowStamp, weather::rows::resolve_type};
 use std::collections::HashSet;
 use thrum_cloud_model::{Field, HEAPED_PLUME_PROFILES, HEAPED_PLUME_SIDE, HeapedPlume, Type};
 
@@ -55,7 +55,7 @@ pub(crate) struct LightBrickLevel<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CoarseRecord {
     /// The coarse levels the volume was built with, finest first.
-    pub levels: [Option<CoarseLevel>; super::MAX_LEVELS],
+    pub levels: [Option<CoarseLevel>; super::layout::MAX_LEVELS],
     /// Bricks with a slot in the pool.
     pub resident: u32,
     /// Bricks a formation reaches that found no slot; readers take the next
@@ -262,7 +262,7 @@ impl Sparse {
                 mapped_at_creation: false,
             })
         };
-        let header_words = super::far::profile_mip_words().len();
+        let header_words = super::profiles::profile_mip_words().len();
         let geometry_words = header_words + levels.len() * KEY_COUNT * PARTITION_WORDS;
         let geometry_bytes = (geometry_words * size_of::<geometry::Word>()) as u64;
         let limits = device.limits();
@@ -779,7 +779,7 @@ impl Sparse {
             },
         )?;
         if self.partitions.iter().flatten().all(Option::is_none) {
-            let profile = super::far::profile_mip_words();
+            let profile = super::profiles::profile_mip_words();
             queue.write_buffer(&self.geometry_buffer, 0, bytemuck::cast_slice(profile));
             self.last_upload_bytes += size_of_val(profile) as u64;
         }
@@ -885,7 +885,7 @@ impl Sparse {
             .filter(|&&entry| entry != EMPTY && entry != MISSING)
             .count() as u32;
         let bytes = u64::from(self.pool.slots) * u64::from(NODE_COUNT) * 4;
-        let mut levels = [None; super::MAX_LEVELS];
+        let mut levels = [None; super::layout::MAX_LEVELS];
         for (slot, level) in levels.iter_mut().zip(&self.levels) {
             *slot = Some(*level);
         }
@@ -960,7 +960,7 @@ impl Sparse {
     // Page entries are addressed from the start of the far words.
     #[expect(clippy::cast_possible_truncation, reason = "bounded view buffer")]
     fn page_base(&self, level: usize) -> u32 {
-        let first = (self.page_offset / 4) as u32 - (super::VIEW_FIXED_WORDS * 4) as u32;
+        let first = (self.page_offset / 4) as u32 - (super::layout::VIEW_FIXED_WORDS * 4) as u32;
         first + self.page_bases[level]
     }
 }

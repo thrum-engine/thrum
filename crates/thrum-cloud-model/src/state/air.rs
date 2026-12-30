@@ -2,7 +2,6 @@
 //! sample spacing follows the blocked cross-section, independent of ticks.
 //! Advection, aging and retirement all belong to the weather state.
 
-use super::State;
 use crate::{Error, smooth};
 
 #[cfg(test)]
@@ -247,26 +246,15 @@ impl Air {
         self.samples.push((sample, wake));
         self.samples.len() - 1
     }
-}
 
-impl State {
-    pub(crate) fn mixing_history(&self) -> [f64; 2] {
-        self.air.history
-    }
-
-    /// Displace the air with a solid after stepping weather, before publishing
-    /// that tick. Supply one sweep per moving or wind-exposed section. Stop
-    /// submitting a departing body and its remaining wake drifts and decays.
-    /// Omit discontinuous jumps. During accelerated weather this uses the
-    /// same transport interval as the surrounding air.
-    ///
-    /// # Errors
-    /// Rejects tick zero, duplicate active sections, non-finite motion, radius
-    /// outside 0.05..=64 m, relative speed above 500 m/s, or more than one
-    /// wake's worth of travel in one tick. Rejection leaves the state intact.
-    pub fn stir_air(&mut self, motion: AirMotion) -> Result<(), Error> {
-        let tick = self.tick;
-        let dt = self.air.elapsed;
+    pub(super) fn stir(
+        &mut self,
+        tick: u64,
+        previous: [f64; 2],
+        travel: [f64; 2],
+        motion: AirMotion,
+    ) -> Result<(), Error> {
+        let dt = self.elapsed;
         if tick == 0 {
             return Err(Error::Tick);
         }
@@ -274,8 +262,8 @@ impl State {
         let mut start = motion.from;
         let mut end = motion.to;
         for (i, j) in [(0, 0), (2, 1)] {
-            start[i] -= self.previous[j];
-            end[i] -= self.travel[j];
+            start[i] -= previous[j];
+            end[i] -= travel[j];
         }
         let delta = difference(end, start);
         let distance = dot(delta, delta).sqrt();
@@ -290,7 +278,6 @@ impl State {
             return Ok(());
         }
         if self
-            .air
             .samples
             .iter()
             .any(|(a, _)| a.id == motion.id && a.tick == tick)
@@ -299,7 +286,6 @@ impl State {
         }
         let direction = delta.map(|v| v / distance);
         let mut open = self
-            .air
             .samples
             .iter()
             .rposition(|(a, _)| a.joins(tick, motion, start, direction));
@@ -307,7 +293,7 @@ impl State {
         let mut along = 0.;
         while along < distance {
             let index = open.take().unwrap_or_else(|| {
-                self.air.append(Sample {
+                self.append(Sample {
                     id: motion.id,
                     tick,
                     radius: r,
@@ -320,7 +306,7 @@ impl State {
                     lifetime,
                 })
             });
-            let (sample, wake) = &mut self.air.samples[index];
+            let (sample, wake) = &mut self.samples[index];
             let finish = (along + (sample.spacing() - sample.length)).min(distance);
             let length = finish - along;
             let share = length / (sample.length + length);
@@ -339,20 +325,16 @@ impl State {
             *wake = sample.wake();
             along = finish;
         }
-        self.air
-            .samples
+        self.samples
             .retain(|(sample, _)| sample.age < sample.lifetime);
         Ok(())
     }
 
-    /// Compact air-relative samples for the committed weather, in insertion order.
-    pub fn air_wakes(&self) -> impl ExactSizeIterator<Item = AirWake> + '_ {
-        self.air.samples.iter().map(|(_, wake)| *wake)
+    pub(super) fn wakes(&self) -> impl ExactSizeIterator<Item = AirWake> + '_ {
+        self.samples.iter().map(|(_, wake)| *wake)
     }
 
-    /// Number of live samples retired early under capacity pressure.
-    #[must_use]
-    pub fn displaced_air_wakes(&self) -> u64 {
-        self.air.displaced
+    pub(super) fn displaced(&self) -> u64 {
+        self.displaced
     }
 }

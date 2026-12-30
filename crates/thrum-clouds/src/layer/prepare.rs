@@ -1,17 +1,19 @@
-use std::fmt::Write as _;
-
 use super::{
-    AfterOpaqueKind, COMPOSE, Error, FIELD, Layer, SceneSurface, SkyProfile, Stops, TRACE, Uniform,
-    WeatherMap, declaration,
+    Layer,
+    parameters::Uniform,
+    pass::{COMPOSE, FIELD, TRACE, compose_pipeline, declaration, transport_textures},
+    profile::{SkyProfile, Stops},
 };
+use crate::{Error, WeatherMap};
 use crate::{
     ground::{
         GroundField,
         band::Band,
-        lighting::{self, FIRST, LightTable},
+        lighting::{FIRST, LightTable},
     },
     noise::{DETAIL_SIZE, Noise},
 };
+use thrum_render::contribution::{AfterOpaqueKind, SceneSurface};
 use thrum_render::{binding, runtime::PipelineInput};
 
 fn validate_profile(profile: SkyProfile, max_extent: u32) -> Result<(), Error> {
@@ -27,31 +29,6 @@ fn validate_profile(profile: SkyProfile, max_extent: u32) -> Result<(), Error> {
         return Err(Error::DeviceLimit("cloud layer texture extent"));
     }
     Ok(())
-}
-
-pub(super) fn transport_textures(
-    device: &wgpu::Device,
-    extent: [u32; 2],
-    ground: bool,
-) -> [wgpu::Texture; 2] {
-    std::array::from_fn(|_| {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cloud layer transport"),
-            size: wgpu::Extent3d {
-                width: extent[0].div_ceil(2),
-                height: extent[1].div_ceil(2),
-                depth_or_array_layers: if ground { 4 } else { 1 },
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        })
-    })
 }
 
 fn prepare_detail_noise(
@@ -98,7 +75,7 @@ impl Layer {
             "cloud Sky requires the physical environment",
         ))?;
         let params = ground.map_or_else(
-            || super::parameter_buffer(device),
+            || super::parameters::parameter_buffer(device),
             |(_, _, _, params)| params.clone(),
         );
         let lighting =
@@ -381,7 +358,7 @@ impl Layer {
             stops.per_pixel(),
         );
         let trace_groups = trace_bindings.bind(device, &textures, &temporal.targets);
-        let resize_bindings = super::resize::Bindings {
+        let resize_bindings = super::trace_group::ResizeBindings {
             trace: trace_bindings,
             compose_layout,
         };
@@ -437,111 +414,6 @@ impl Layer {
             initialization,
         ))
     }
-}
-
-const OVERLAY_SHADER: &str = concat!(
-    include_str!("../layer.wgsl"),
-    include_str!("billow.wgsl"),
-    include_str!("trace_library.wgsl"),
-    include_str!("shared_light.wgsl"),
-    include_str!("ice.wgsl"),
-    "fn cloud_placed(point: vec3<f32>, footprint: f32) -> vec4<f32> { return cloud_coarse_placed(point, footprint); }",
-    include_str!("cube.wgsl"),
-    include_str!("overlay.wgsl"),
-);
-
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "independent shader composition switches"
-)]
-pub(super) fn layer_shader(
-    environment_shader: &str,
-    transport: &str,
-    reader: &str,
-    shapes: bool,
-    ground: bool,
-    coarse: bool,
-    use_textures: bool,
-) -> String {
-    let placed = placed_source(3, shapes, !coarse, coarse || ground);
-    format!(
-        "{environment_shader}\n{}\n{transport}\n{}\n{}\n{}\n{}\n{}\n{}\n{placed}\n{}",
-        include_str!("params.wgsl"),
-        light_source(2, use_textures, ground, reader),
-        include_str!("light.wgsl"),
-        super::SCATTERING,
-        include_str!("transport.wgsl"),
-        super::sun_source(2),
-        include_str!("../erosion.wgsl"),
-        lighting::trace_source(ground),
-    )
-}
-
-// Generate the coarse sampler for the view volume and the Ground handover
-// from the same code used by the overlay.
-pub(crate) fn placed_source(group: u32, shapes: bool, detailed: bool, coarse: bool) -> String {
-    let mut source = if shapes {
-        format!(
-            "{}\nfn cloud_placed_interval(point: vec3<f32>, ray: vec3<f32>) -> vec2<f32> {{
-                return placed_ray_interval(point.xz - cloud.weather[0].xy, ray.xz);
-            }}",
-            crate::shapes::shader(group)
-        )
-    } else {
-        "fn cloud_placed_interval(point: vec3<f32>, ray: vec3<f32>) -> vec2<f32> { return vec2(1e20); }".into()
-    };
-    let variants = [
-        (
-            detailed,
-            "cloud_placed",
-            "60.0 * cloud.physical.y",
-            include_str!("placed.wgsl"),
-        ),
-        (
-            coarse,
-            "cloud_coarse_placed",
-            "0.0",
-            include_str!("placed_coarse.wgsl"),
-        ),
-    ];
-    for (_, name, edge, erosion) in variants.into_iter().filter(|variant| variant.0) {
-        writeln!(
-            source,
-            "\nfn {name}(point: vec3<f32>, footprint: f32) -> vec4<f32> {{"
-        )
-        .expect("shader function header");
-        if shapes {
-            writeln!(
-                source,
-                "    let medium = placed_sample(point - vec3(cloud.weather[0].x, 0.0, cloud.weather[0].y), footprint, {edge});"
-            )
-            .expect("placed-volume sample");
-            source.push_str(include_str!("placed_column.wgsl"));
-            source.push_str(erosion);
-        } else {
-            source.push_str("    return vec4(0.0);\n}\n");
-        }
-    }
-    source
-}
-
-pub(super) fn overlay_source(
-    environment: &thrum_render::atmosphere::EnvironmentProducts,
-    shapes: bool,
-    ground: bool,
-    use_textures: bool,
-    deck_light: super::DeckLight,
-) -> String {
-    let source = layer_shader(
-        &environment.shader_source,
-        OVERLAY_SHADER,
-        crate::weather_volume::READ_SHADER,
-        shapes,
-        ground,
-        true,
-        use_textures,
-    );
-    format!("{source}\n{}", deck_light.constant())
 }
 
 fn field_bindings(
@@ -675,81 +547,6 @@ pub(super) fn compose(
     (compose, compose_group, compose_layout.into_raw())
 }
 
-/// The carrier of a sky ray can differ. The colour, motion and reactive
-/// attachments all have the same blend contract at this boundary.
-pub(super) fn compose_pipeline(
-    surface: &SceneSurface<'_>,
-    input: &wgpu::BindGroupLayout,
-    compose_layout: &wgpu::BindGroupLayout,
-    compose_shader: &wgpu::ShaderModule,
-    write_motion: bool,
-) -> thrum_render::runtime::RenderPipeline {
-    let device = surface.device;
-    let compose_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(COMPOSE),
-        bind_group_layouts: &[Some(surface.view_layout), Some(input), Some(compose_layout)],
-        immediate_size: 0,
-    });
-    let mut targets = surface.color_formats.map(|format| {
-        Some(wgpu::ColorTargetState {
-            format,
-            blend: Some(wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::SrcAlpha,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent::REPLACE,
-            }),
-            write_mask: wgpu::ColorWrites::ALL,
-        })
-    });
-    if let Some(motion) = &mut targets[1] {
-        if !write_motion {
-            motion.write_mask = wgpu::ColorWrites::empty();
-        }
-        motion.blend = Some(wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::SrcAlpha,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent::REPLACE,
-        });
-    }
-    if let Some(reactive) = &mut targets[2] {
-        reactive.blend = Some(wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Max,
-            },
-            alpha: wgpu::BlendComponent::REPLACE,
-        });
-    }
-    device.render(&wgpu::RenderPipelineDescriptor {
-        label: Some(COMPOSE),
-        layout: Some(&compose_pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: compose_shader,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: compose_shader,
-            entry_point: Some("fragment"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &targets,
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
 fn field_pipeline(
     surface: &SceneSurface<'_>,
     layer_layout: &wgpu::BindGroupLayout,
@@ -809,32 +606,4 @@ fn field_pipeline(
         multiview_mask: None,
         cache: None,
     })
-}
-
-pub(crate) fn density_and_light_source(group: u32, use_textures: bool, ground: bool) -> String {
-    light_source(
-        group,
-        use_textures,
-        ground,
-        crate::weather_volume::READ_SHADER,
-    )
-}
-
-fn light_source(group: u32, use_textures: bool, ground: bool, reader: &str) -> String {
-    format!(
-        "@group({group}) @binding(1) var columns: texture_2d_array<f32>;
-         @group({group}) @binding(2) var optical: texture_2d_array<f32>;
-         @group({group}) @binding(9) var<storage, read> cloud_phase: array<f32>;
-         @group({group}) @binding(10) var<uniform> cloud_ambient: array<vec4<f32>, {}>;
-         {}
-         {}\n{}\n{}\n{}\n{}\n{}",
-        if ground { 35 } else { 2 },
-        crate::weather_volume::read_bindings(group, 20, 21, 22, use_textures),
-        reader,
-        crate::weather_volume::read_impl(use_textures),
-        include_str!("../weather_volume/density.wgsl"),
-        include_str!("../weather_volume/threshold.wgsl"),
-        include_str!("column.wgsl"),
-        include_str!("source_light.wgsl"),
-    )
 }

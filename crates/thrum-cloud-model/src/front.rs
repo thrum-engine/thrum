@@ -2,72 +2,33 @@
 //! Integrate buoyant ascent in height once, then evaluate the resulting trajectories
 //! at the committed weather time. There is no view-dependent simulation or GPU readback.
 mod ascent;
+mod cell;
 mod cirrus;
 mod deck;
 mod haze;
 mod ice;
+mod layers;
+mod lifetime;
 mod mixed;
+pub(crate) mod moisture;
 mod outflow;
+mod parcel;
+mod parcels;
+pub(super) mod precipitation;
+mod roll;
+mod sounding;
 
 pub use cirrus::{Cirrus, IceFeed, IcePlume};
 pub use deck::{Deck, Inversion, Marine, Overrun, Ridge, RidgeLayer};
 pub use ice::IceSpread;
 pub use mixed::{ElevatedLayer, MixedLayer};
-pub(crate) mod moisture;
-mod parcels;
-mod precipitation;
-pub use precipitation::{Precipitation, PrecipitationSample};
-mod roll;
+pub use parcel::{Condensate, Parcel};
+pub use sounding::Sounding;
 
 use crate::{Error, State, smooth};
 use ascent::Ascent;
-
-/// Atmosphere on the warm side of an advancing boundary, from the ground to the cap.
-/// This is a reduced game model for convective weather, not a forecast sounding.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sounding {
-    /// Air temperature at the ground, degrees Celsius.
-    pub temperature: f64,
-    /// Dew point at the ground, degrees Celsius, at most the air temperature.
-    pub dew_point: f64,
-    /// Decrease of ambient temperature per kilometre up to the cap, K/km.
-    pub lapse_rate: f64,
-    /// Height of the stable cap above the ground datum, metres.
-    pub cap: f64,
-    /// Upper minus lower horizontal wind in world X/Z, metres per weather second.
-    pub shear: [f64; 2],
-}
-
-const FREEZING_RANGE: f64 = 38.;
-
-impl Sounding {
-    pub(crate) fn valid(self) -> bool {
-        (-20.0..=45.0).contains(&self.temperature)
-            && (-60.0..=self.temperature).contains(&self.dew_point)
-            && (0.0..=10.0).contains(&self.lapse_rate)
-            && (1_000.0..=16_000.0).contains(&self.cap)
-            && self.shear.iter().all(|v| v.abs() <= 60.0)
-    }
-
-    fn base(self) -> f64 {
-        (self.temperature - self.dew_point) * ascent::METRES_PER_K
-    }
-
-    fn freezing(self) -> [f64; 3] {
-        // Normalize the ambient temperature deficit over the range
-        // from the melting point to homogeneous freezing at -38 C.
-        [
-            -self.temperature / FREEZING_RANGE,
-            self.lapse_rate / (1000. * FREEZING_RANGE),
-            self.cap,
-        ]
-    }
-
-    fn frozen_cap(self) -> f64 {
-        let [base, gradient, cap] = self.freezing();
-        smooth(base + gradient * cap)
-    }
-}
+use cell::{CELLS, Cell, Flank, random};
+use roll::SPACING;
 
 /// A game-supplied cold pool with its leading edge at weather time zero.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,9 +42,6 @@ pub struct ColdPool {
     /// Temperature deficit relative to the warm side, kelvins.
     pub deficit: f64,
 }
-
-const CELLS: usize = 11;
-const SPACING: f64 = 4_800.0;
 
 /// One checked source profile. Share it between the headless weather query and the
 /// selected cloud recipe. Wind travel and time always come from the supplied state.
@@ -99,78 +57,6 @@ pub struct Front {
     speed: f64,
     shear: [f64; 2],
     cells: Box<[Cell]>,
-}
-
-#[derive(Clone, Debug)]
-struct Cell {
-    along: f64,
-    offset: f64,
-    nose: f64,
-    start: f64,
-    trigger_delay: f64,
-    supply: f64,
-    radius: f64,
-    ascent: Ascent,
-    core: f64,
-    flanks: [Flank; 2],
-    phase: f64,
-    // Source size and transit time through the head of the cold pool.
-    depth: f64,
-    roll: Option<roll::Roll>,
-    advance: f64,
-    turnover: f64,
-    organisation: f64,
-    descent: [f64; 3],
-    trail: Vec<outflow::Fragment>,
-    frozen_cap: f64,
-}
-
-/// A secondary updraft on the edge of the feeder. Its height, wind
-/// integral and time to reach condensation come from its own path.
-#[derive(Clone, Debug)]
-struct Flank {
-    ascent: Ascent,
-    core: f64,
-    side: f64,
-    delay: f64,
-}
-
-/// Coarse atmospheric constituents. Rain describes an airborne veil. Its optical
-/// extinction is never a surface mass flux.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Condensate {
-    /// Convective condensate, including mixed-phase towers and shallow outflow.
-    Cloud,
-    /// Spread outflow at the stable cap.
-    Ice,
-    /// Falling precipitation above and below cloud base.
-    Rain,
-}
-
-/// A smooth support in the moving front frame. The axes are distance
-/// along the boundary, altitude above datum, and distance along its normal, in m.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Parcel {
-    /// Centre of the support before the horizontal drift of precipitation.
-    pub centre: [f64; 3],
-    /// Local displacement in metres of hydrometeors falling from cloud
-    /// base to the datum. The Y component is negative for a sloping rain
-    /// shaft. Drops falling inside the cloud use the incline instead.
-    pub descent: [f64; 3],
-    /// Local X/Z displacement from the centre to the top of a rising
-    /// or falling support, metres. The bottom has the opposite shift.
-    /// Zero for the subcloud shaft, detached cloud and spreading ice.
-    pub incline: [f64; 2],
-    /// Horizontal spread of ice released over a continuous interval.
-    pub spread: Option<IceSpread>,
-    /// Positive semi-axes, in the same order.
-    pub radii: [f64; 3],
-    /// Lower cutoff in metres. Only the shaft can carry rain to the datum.
-    pub floor: f64,
-    /// Relative concentration before the fine-scale erosion, in [0,1].
-    pub concentration: f64,
-    /// Constituent carried by this parcel.
-    pub phase: Condensate,
 }
 
 /// The view-independent condensate field at one committed tick. Refill the same
@@ -191,33 +77,15 @@ pub struct FrontFrame {
     parcels: Vec<Parcel>,
 }
 
-impl Cell {
-    // Equal shares of the gust and incoming warm air, in the frame
-    // of the boundary. Free air above it sees the full advance.
-    fn inflow(&self) -> f64 {
-        0.5 * self.advance
-    }
-
-    /// A local pocket can only saturate as far as the inflow travels.
-    /// The joined lanes of a line are already moist across their width.
-    fn moist_reach(&self, seconds: f64) -> f64 {
-        if self.roll.is_some() {
-            f64::INFINITY
-        } else {
-            self.inflow() * seconds.max(0.)
-        }
-    }
-}
-
 impl Front {
     /// Suspended water in kg/m³ represented by a full liquid support.
     /// This normalizes the unresolved cloud margin for light transport.
-    pub const CLOUD_WATER: f64 = 0.0002;
+    pub const CLOUD_WATER: f64 = parcel::CLOUD_WATER;
 
     /// Mean terminal speed of the liquid shower in metres per weather second.
-    pub const RAIN_FALL_SPEED: f64 = 7.0;
+    pub const RAIN_FALL_SPEED: f64 = parcel::RAIN_FALL_SPEED;
     /// Reference loading of a dense veil of airborne drops in kg/m³.
-    pub const RAIN_WATER: f64 = 0.00067 * 2. / 3.;
+    pub const RAIN_WATER: f64 = parcel::RAIN_WATER;
     /// Whether a cold pool can supply convective cells.
     pub fn has_cold_pool(&self) -> bool {
         !self.cells.is_empty()
@@ -245,19 +113,19 @@ impl Front {
                 fragment.expand(&mut lo, &mut hi);
             }
             let r = cell.radius;
-            let last = cell.supply + parcels::FADE;
+            let last = cell.supply + lifetime::FADE;
             let [mut travel, mut wind] = cell.ascent.drift_at(cell.ascent.height(last));
             // After leaving the main updraft the ice travels in the
             // cap wind. The advancing current runs ahead of it.
             let [u, v] = if cell.ascent.cap_time().is_some_and(|t| t < last) {
-                self.outflow_velocity().map(|v| v * parcels::ICE_TRAVEL)
+                self.outflow_velocity().map(|v| v * lifetime::ICE_TRAVEL)
             } else {
                 [0.0; 2]
             };
             // A narrow flank can take longer. Include the wind path it
             // can follow before cutoff, without extending the ice path.
             for flank in &cell.flanks {
-                let last = cell.supply + parcels::FADE - flank.delay * cell.turnover;
+                let last = cell.supply + lifetime::FADE - flank.delay * cell.turnover;
                 let [dt, s] = flank.ascent.drift_at(flank.ascent.height(last));
                 travel = travel.max(dt);
                 wind = wind.max(s);
@@ -367,7 +235,7 @@ impl Front {
             // advection and the propagation of the boundary remain.
             let fraction = 0.5 * ascent.base / air.cap;
             let travel = ascent.base / Self::RAIN_FALL_SPEED;
-            let descent = if ascent.time_at(ascent.base + parcels::RAIN_DEPTH).is_some() {
+            let descent = if ascent.time_at(ascent.base + lifetime::RAIN_DEPTH).is_some() {
                 [
                     shear[0] * fraction * travel,
                     -ascent.base,
@@ -412,14 +280,14 @@ impl Front {
                 trail: Vec::new(),
                 frozen_cap: air.frozen_cap(),
             };
-            cell.trail = outflow::Fragment::from_cell(&cell, shear, speed);
+            cell.release(shear, speed);
             cell
         };
         let cells = if isolated {
             Box::<[Cell]>::from([column(CELLS / 2)])
         } else {
             let mut cells = std::array::from_fn(column);
-            roll::couple(&mut cells, speed);
+            cell::couple(&mut cells, speed);
             Box::from(cells)
         };
         Ok(Self {
@@ -479,9 +347,9 @@ impl Front {
             return [0.0; 2];
         }
         let mean = self.cells.iter().map(|c| c.radius).sum::<f64>() / self.cells.len() as f64;
-        let fraction = parcels::ICE_DEPTH * mean / self.air.cap;
+        let fraction = lifetime::ICE_DEPTH * mean / self.air.cap;
         self.shear
-            .map(|v| v * fraction * (0.5 * parcels::ICE_TRAVEL))
+            .map(|v| v * fraction * (0.5 * lifetime::ICE_TRAVEL))
     }
 
     /// The geometry and concentrations implied by the committed weather.
@@ -522,9 +390,29 @@ impl Front {
         } else {
             [0.; 3]
         };
-        self.sample_layer(state, &mut frame.layer);
-        self.sample_ice(state, &mut frame.ice);
-        self.sample_deck(state, &mut frame.deck);
+        mixed::sample(
+            self.supply.as_ref(),
+            self.normal,
+            self.origin,
+            state,
+            &mut frame.layer,
+        );
+        cirrus::sample(
+            self.ice.as_ref(),
+            self.air.cap,
+            self.normal,
+            self.origin,
+            self.shear,
+            state,
+            &mut frame.ice,
+        );
+        deck::sample(
+            self.deck.as_ref(),
+            self.air,
+            self.seed,
+            state,
+            &mut frame.deck,
+        );
         if self.deck.is_some() {
             frame.origin = self.origin;
         }
@@ -676,40 +564,4 @@ impl FrontFrame {
         }
         Ok((out, crystals))
     }
-}
-
-impl Parcel {
-    fn at(&self, mut local: [f64; 3]) -> f64 {
-        let [dx, dy, dz] = self.descent;
-        if self.incline.iter().any(|v| v.abs() > 0.0) {
-            let offset = (local[1] - self.centre[1]) / self.radii[1];
-            local[0] -= self.incline[0] * offset;
-            local[2] -= self.incline[1] * offset;
-        }
-        if dy < 0.0 {
-            let descended = (1.0 + local[1] / dy).clamp(0.0, 1.0);
-            local[0] -= dx * descended;
-            local[2] -= dz * descended;
-        }
-        self.profile(local)
-    }
-
-    fn profile(&self, local: [f64; 3]) -> f64 {
-        if local[1] <= self.floor || self.concentration == 0.0 {
-            return 0.0;
-        }
-        let floor = smooth((local[1] - self.floor) / (0.4 * self.radii[1]).min(350.0));
-        if let Some(spread) = self.spread {
-            return self.concentration * floor * spread.profile(self, local);
-        }
-        let norm2 = (0..3)
-            .map(|i| ((local[i] - self.centre[i]) / self.radii[i]).powi(2))
-            .sum::<f64>();
-        self.concentration * floor * (1.0 - norm2).max(0.0)
-    }
-}
-
-fn random(seed: u32, index: usize, stream: u32) -> f64 {
-    let site = u32::try_from(index).expect("fixed number of cells");
-    crate::field::lattice_random(seed, site, 0, 0, stream)
 }

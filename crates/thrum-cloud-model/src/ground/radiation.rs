@@ -1,5 +1,4 @@
 //! Energy at a surface exchanging heat with a shallow layer of air.
-use super::{Ground, GroundState};
 use crate::{Error, Sounding, front::moisture};
 
 const SIGMA: f64 = 5.670_374_419e-8;
@@ -56,7 +55,7 @@ impl GroundRadiation {
         Ok(flux)
     }
 
-    fn balance(self, calm: f64) -> Result<f64, Error> {
+    pub(super) fn balance(self, calm: f64) -> Result<f64, Error> {
         let target = (calm * self.sky_loss - self.absorbed_sun) / self.clear_loss;
         if !self.clear_loss.is_finite()
             || self.clear_loss <= 0.
@@ -66,42 +65,5 @@ impl GroundRadiation {
             return Err(Error::Invalid);
         }
         Ok(target.min(1.))
-    }
-}
-
-impl GroundState {
-    pub(crate) fn radiation(
-        &mut self,
-        ground: &Ground,
-        dt: f64,
-        wind: [f64; 2],
-        flux: GroundRadiation,
-    ) -> Result<(), Error> {
-        if !dt.is_finite() || dt < 0. {
-            return Err(Error::Invalid);
-        }
-        let target = flux.balance(ground.calm(wind))?;
-        let p = ground.profile;
-        let response = if target > self.cooling {
-            p.cooling_seconds
-        } else {
-            p.warming_seconds
-        };
-        // A surplus of solar heat can exhaust the cold reservoir before
-        // this interval ends. Solve for that instant before applying the
-        // remaining exchange at ambient temperature. Clamping the target
-        // instead would discard all sensitivity to the size of the surplus.
-        let until = if target < 0. {
-            response * (self.cooling / -target).ln_1p()
-        } else {
-            dt
-        };
-        self.advance_surface(ground, dt.min(until), wind, target, response);
-        if until < dt {
-            self.cooling = 0.;
-            self.advance_surface(ground, dt - until, wind, 0., response);
-        }
-        self.cooling = self.cooling.max(0.);
-        Ok(())
     }
 }

@@ -5,24 +5,14 @@
 //! generates heat and vapour. Keep a single shear and overturning phase
 //! for coherent rolls across cell boundaries.
 
-use super::{
-    CP, Cooling, Error, Fog, G, GroundState, MistSample, MistSurface, Mix, moisture, phase,
-};
-use crate::Surface;
+use super::phase::{self, CP, Cooling, G, MistSample, MistSurface, Mix};
+use crate::{Error, Fog, Surface, front::moisture};
 use std::sync::Arc;
+use travel::{COUNT, Cell, EDGE};
 
 #[cfg(test)]
 mod tests;
 mod travel;
-
-const EDGE: usize = 16;
-const COUNT: usize = EDGE * EDGE;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Cell {
-    low: Mix,
-    high: Mix,
-}
 
 /// Finite-volume surface exchange on the weather clock. Cell centres
 /// and their projected wet fractions are in the fixed terrain frame.
@@ -100,24 +90,22 @@ impl MistPatch {
     }
 }
 
-impl GroundState {
-    /// Resolve an existing surface exchange on the terrain footprint.
-    /// Call again when the wet area changes. The same lattice retains
-    /// the moving air. Remapping onto a different lattice is refused.
-    /// Use `Affinity::Any` to let moisture cross the shoreline.
-    ///
-    /// # Errors
-    /// Requires a live surface exchange and a finite surface span in
-    /// 0.1..=200000 m per axis.
-    pub fn resolve_surface_air(&mut self, row: usize, surface: &Surface) -> Result<(), Error> {
-        if self.exchange(row).is_none() {
-            return Err(Error::Invalid);
-        }
-        let layer = self
-            .exchanges
-            .iter_mut()
-            .find(|p| p.index == row)
-            .ok_or(Error::Invalid)?;
+/// The regional air used at an open edge or when a patch is first resolved.
+#[derive(Clone, Copy)]
+pub(super) struct Air {
+    pub(super) surface: MistSurface,
+    pub(super) incoming: Mix,
+    pub(super) parcel: Mix,
+    pub(super) sample: MistSample,
+}
+
+impl MistPatch {
+    pub(super) fn resolve(
+        patch: &mut Option<Arc<Self>>,
+        surface: &Surface,
+        air: Air,
+        supply: f64,
+    ) -> Result<(), Error> {
         let (corner, size, pitch) = surface.grid();
         let extent = size.map(|n| (n - 1) as f64 * pitch);
         if extent.iter().any(|d| !(0.1..=200_000.).contains(d)) {
@@ -125,33 +113,25 @@ impl GroundState {
         }
         let spacing = extent.map(|x| x / EDGE as f64);
         let origin = std::array::from_fn(|i| corner[i] + 0.5 * spacing[i]);
-        if let Some(old) = &mut layer.patch {
+        if let Some(old) = patch {
             if old.grid() != (origin, spacing) {
                 return Err(Error::Invalid);
             }
             Arc::make_mut(old).wet = MistPatch::coverage(surface, origin, spacing);
         } else {
             let wet = MistPatch::coverage(surface, origin, spacing);
-            let parcel = layer.sample;
-            let r = layer.envelope[0] * layer.envelope[1];
-            layer.patch = Some(Arc::new(MistPatch {
+            *patch = Some(Arc::new(MistPatch {
                 origin,
                 spacing,
                 wet,
                 cells: [Cell {
-                    low: layer.parcel,
-                    high: layer.incoming,
+                    low: air.parcel,
+                    high: air.incoming,
                 }; COUNT],
-                projected: [parcel.project(r); COUNT],
+                projected: [air.sample.project(supply); COUNT],
             }));
         }
         Ok(())
-    }
-
-    /// Spatial supply for this row. Absent for a regional parcel.
-    #[must_use]
-    pub fn mist_patch(&self, row: usize) -> Option<&MistPatch> {
-        self.exchange(row)?.patch.as_deref()
     }
 }
 
@@ -245,17 +225,25 @@ impl Transfer {
     }
 }
 
-impl super::Exchange {
-    pub(super) fn advance_patch(
+/// Regional values derived from the transported cells for the next turn.
+pub(super) struct Mean {
+    pub(super) parcel: Mix,
+    pub(super) sample: MistSample,
+    pub(super) speeds: [f64; 2],
+    pub(super) peak: f64,
+}
+
+impl MistPatch {
+    pub(super) fn advance(
         &mut self,
         row: Fog,
         seconds: f64,
         flow: [f64; 2],
         cooling: Cooling,
         end: f64,
-    ) {
-        let grid = Arc::make_mut(self.patch.as_mut().expect("resolved air"));
-        let (source, deficit) = match self.surface {
+        air: Air,
+    ) -> Mean {
+        let (source, deficit) = match air.surface {
             MistSurface::Water(t) => (Some(Mix::new(t, t)), 0.),
             MistSurface::Ground(d) => (None, d),
         };
@@ -264,11 +252,11 @@ impl super::Exchange {
             deficit,
             wind: flow[0].hypot(flow[1]).min(200.),
             depth: row.depth,
-            incoming: self.incoming,
+            incoming: air.incoming,
         };
-        forcing.move_air(grid, seconds, flow, cooling);
+        forcing.move_air(self, seconds, flow, cooling);
         let weight = 1. / COUNT as f64;
-        let mut sample = self.sample;
+        let mut sample = air.sample;
         sample.temperature = 0.;
         sample.vapour = 0.;
         sample.liquid_water = 0.;
@@ -276,9 +264,9 @@ impl super::Exchange {
         let mut total = [0.; 4];
         let mut peak = 0_f64;
         let mut mean = Mix { dry: 0., total: 0. };
-        for (i, c) in grid.cells.iter().enumerate() {
+        for (i, c) in self.cells.iter().enumerate() {
             let station = phase::resolve(c.low, c.high);
-            let (source, contact, _) = forcing.local(c.high, grid.wet[i]);
+            let (source, contact, _) = forcing.local(c.high, self.wet[i]);
             let density = moisture::dry_density(station.temperature, station.vapour);
             let surface = source.dry - deficit * end;
             mean.dry += weight * c.low.dry;
@@ -291,7 +279,7 @@ impl super::Exchange {
             let r = (station.liquid_water / row.liquid_water).min(1.);
             peak = peak.max(r);
             let node = station.project(r);
-            grid.projected[i] = node;
+            self.projected[i] = node;
             for (dst, v) in total.iter_mut().zip(node) {
                 *dst += v;
             }
@@ -304,14 +292,12 @@ impl super::Exchange {
             let theta = s.temperature + moisture::KELVIN;
             (row.depth * G * s.sensible_flux.max(0.) / (density * CP * theta)).cbrt()
         };
-        self.parcel = mean;
-        self.turn(
-            row,
-            seconds,
-            flow,
+
+        Mean {
+            parcel: mean,
             sample,
-            [speed(self.sample), speed(sample)],
+            speeds: [speed(air.sample), speed(sample)],
             peak,
-        );
+        }
     }
 }

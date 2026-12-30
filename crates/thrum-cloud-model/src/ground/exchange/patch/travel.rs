@@ -1,7 +1,16 @@
 //! Conservative translation along a row of cells. Reconstruct the
 //! transported quantities, never temperature or liquid after equilibrium.
 
-use super::{COUNT, Cell, EDGE, Mix};
+use super::Mix;
+
+pub(super) const EDGE: usize = 16;
+pub(super) const COUNT: usize = EDGE * EDGE;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Cell {
+    pub(super) low: Mix,
+    pub(super) high: Mix,
+}
 
 impl Mix {
     fn slope(self, left: Self, right: Self) -> Self {

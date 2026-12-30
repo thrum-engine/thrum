@@ -1,5 +1,4 @@
 //! Continuous ice detrainment at a stable cap.
-use super::Parcel;
 
 /// The axis and change in area of a single anvil. The centre of the
 /// supplied parcel is halfway along the axis. The radii bound the widest
@@ -20,9 +19,9 @@ impl IceSpread {
     /// For D = (C - 2Bt + At²)/(s + gt), the derivative has the sign
     /// of At(2s+gt) - (2Bs+gC). Use the conjugate of the positive root
     /// and clamp its right side before solving for the finite interval.
-    pub(super) fn profile(self, parcel: &Parcel, point: [f64; 3]) -> f64 {
-        let [rx, ry, rz] = parcel.radii;
-        let [cx, cy, cz] = parcel.centre;
+    pub(super) fn profile(self, centre: [f64; 3], radii: [f64; 3], point: [f64; 3]) -> f64 {
+        let [rx, ry, rz] = radii;
+        let [cx, cy, cz] = centre;
         let y = (point[1] - cy) / ry;
         if y.abs() >= 1.0 {
             return 0.0;
@@ -49,8 +48,8 @@ impl IceSpread {
 
 #[cfg(test)]
 mod tests {
-    use super::{IceSpread, Parcel};
-    use crate::Condensate;
+    use super::IceSpread;
+    use crate::{Condensate, Parcel};
 
     #[test]
     fn the_analytic_anvil_matches_a_search_over_release_age() {
@@ -94,7 +93,7 @@ mod tests {
                             }
                         }
                         let expected = (1.0 - 0.25_f64.powi(2) - d(f64::midpoint(lo, hi))).max(0.0);
-                        let got = ice.profile(&parcel, [x, 1000.25, z]);
+                        let got = ice.profile(parcel.centre, parcel.radii, [x, 1000.25, z]);
                         assert!(
                             (got - expected).abs() < 1e-8,
                             "{ice:?} {x} {z} {expected} {got}"

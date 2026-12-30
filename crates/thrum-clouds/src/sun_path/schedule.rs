@@ -1,4 +1,5 @@
-use crate::{Error, RowStamp, SunProfile};
+use super::profile::SunProfile;
+use crate::{Error, RowStamp};
 use thrum_cloud_model::State;
 use thrum_render::contribution::{EffectState, EffectStep, EffectTime};
 
@@ -198,7 +199,7 @@ impl SunSchedule {
             })
         });
         let moved = std::array::from_fn::<_, 3, _>(|i| {
-            !crate::weather::same_origin(self.pending_origins[i], self.origins[i])
+            !crate::weather::rows::same_origin(self.pending_origins[i], self.origins[i])
         });
         // A changed placed map ages existing rows rather than refilling a level.
         // Only capture frames refill so read-only captures show current forms.
@@ -235,8 +236,8 @@ impl SunSchedule {
             // Keep the shadow windows current with the weather map during a
             // coverage or type ramp. Older optical-depth strips can expose
             // straight shadow edges as the deck goes from thin to opaque.
-            let ramp_age = crate::weather::ramp_row_age(previous, stamp, elapsed);
-            let change = crate::weather::control_change(previous, stamp);
+            let ramp_age = crate::weather::rows::ramp_row_age(previous, stamp, elapsed);
+            let change = crate::weather::rows::control_change(previous, stamp);
             self.pending_blend = self.blend.next(change, elapsed);
             // What the field held then belongs to another place, hour or time.
             let elsewhere = sun_step > SUN_STEP || moved.contains(&true);
@@ -381,7 +382,7 @@ pub(crate) fn placed_strip_rows(tick_duration: f64, age: f64, size: u32) -> u32 
     if size <= 1 {
         return size;
     }
-    crate::weather::rows_to_update(tick_duration, age, size).clamp(1, size - 1)
+    crate::weather::rows::rows_to_update(tick_duration, age, size).clamp(1, size - 1)
 }
 
 fn update_sun_rows(
@@ -397,7 +398,7 @@ fn update_sun_rows(
     let count = if elapsed >= maximum_age {
         size
     } else {
-        crate::weather::rows_to_update(elapsed, maximum_age, size)
+        crate::weather::rows::rows_to_update(elapsed, maximum_age, size)
     };
     write_oldest_sun_rows(rows, row_placed, stamp, placed_revision, count)
 }
@@ -422,7 +423,7 @@ pub(crate) fn batch_sun_rows(
     // The usual rotating quota amortizes dispatches. A shorter age or an
     // irregular submission must also catch up every already due row.
     let due = u32::try_from(due).expect("at most the texture row count");
-    let count = crate::weather::rows_to_update(elapsed, age, size).max(due);
+    let count = crate::weather::rows::rows_to_update(elapsed, age, size).max(due);
     write_oldest_sun_rows(rows, row_placed, stamp, placed_revision, count)
 }
 

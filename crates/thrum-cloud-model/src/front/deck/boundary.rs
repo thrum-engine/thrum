@@ -1,7 +1,7 @@
 //! Surface heating, growth of the mixed layer and the height where
 //! rising parcels can condense. Heat is prescribed per unit area.
-use super::{Front, Lift, Supply, smooth};
-use crate::{Error, State};
+use super::grid::{Deck, Patches};
+use crate::{State, smooth};
 
 /// A cool moist sheet under a morning inversion.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,54 +34,12 @@ pub struct Marine {
     pub shear: f64,
 }
 
-impl Front {
-    /// Form fog or low stratus as surface cooling gives way to heating.
-    /// The daytime heat supply follows a half-sine over twelve hours.
-    ///
-    /// # Errors
-    /// Requires stratified air, a 15..250 m depth under the cap, at
-    /// most 6 K cooling, a finite sunrise within a day of time zero
-    /// and a peak flux between 0 and 450 W/m².
-    pub fn with_inversion(self, layer: Inversion) -> Result<Self, Error> {
-        if !(15.0..=250.0).contains(&layer.depth)
-            || layer.depth * 2.0 > self.air.cap
-            || !(0.0..=6.0).contains(&layer.cooling)
-            || !(-86400.0..=86400.0).contains(&layer.sunrise)
-            || !(0.0..=450.0).contains(&layer.heat)
-        {
-            return Err(Error::Invalid);
-        }
-        self.lift(Lift::Inversion(layer))
-    }
-
-    /// Form a boundary deck and organised convective rolls across a coast.
-    /// Wind transport comes from the current weather state.
-    ///
-    /// # Errors
-    /// Requires stratified air, a depth of 300..3000 m below the cap,
-    /// a unit normal and finite, supported heat and wind difference.
-    pub fn with_marine_layer(self, layer: Marine) -> Result<Self, Error> {
-        let [nx, nz] = layer.inland;
-        if !(300.0..=3000.0).contains(&layer.depth)
-            || layer.depth * 1.6 > self.air.cap
-            || !(0.999_999..=1.000_001).contains(&nx.hypot(nz))
-            || !(-1e6..=1e6).contains(&layer.coast)
-            || !(0.0..=450.0).contains(&layer.heat)
-            || !(0.0..=450.0).contains(&layer.contrast)
-            || !(0.0..=40.0).contains(&layer.shear)
-        {
-            return Err(Error::Invalid);
-        }
-        self.lift(Lift::Marine(layer))
-    }
-}
-
 // Volumetric heat capacity of the air at the ground, J/(m³ K).
 const CAPACITY: f64 = 1.2 * 1005.0;
-const LCL: f64 = super::super::ascent::METRES_PER_K;
+const LCL: f64 = super::super::sounding::METRES_PER_K;
 
 impl Inversion {
-    pub(super) fn columns(self, source: &Supply, deck: &mut super::Deck, state: &State, base: f64) {
+    pub(super) fn columns(self, source: &Patches, deck: &mut Deck, state: &State, base: f64) {
         let w = std::f64::consts::TAU / 86400.0;
         let phase = w * (state.time() - self.sunrise).clamp(0., 43200.);
         let energy = self.heat * (1.0 - phase.cos()) / w;
@@ -124,8 +82,8 @@ impl Marine {
 
     pub(super) fn columns(
         self,
-        source: &Supply,
-        deck: &mut super::Deck,
+        source: &Patches,
+        deck: &mut Deck,
         state: &State,
         base: f64,
         seed: u32,

@@ -1,5 +1,9 @@
-use super::{COMPOSE, HISTORY_TEXTURE_OWNER, Layer, SceneSurface, Uniform, declaration};
+use super::{
+    parameters::Uniform,
+    pass::{self, COMPOSE, HISTORY_TEXTURE_OWNER, declaration},
+};
 use thrum_render::binding;
+use thrum_render::contribution::SceneSurface;
 use thrum_render::contribution::{
     AfterOpaqueKind, EffectAccess, EffectCadence, EffectGraph, EffectState, HistoryBinding,
 };
@@ -240,6 +244,7 @@ impl Temporal {
         self.clock.produced(0);
         self.clock.produced(1);
     }
+
     /// The rejected-block list, whose count the upload clears each frame.
     pub(super) fn rejected(&self) -> Option<&wgpu::Buffer> {
         self.targets.rejected.as_ref()
@@ -329,7 +334,7 @@ impl Targets {
                     &textures[1 - side][0],
                     &textures[1 - side][1],
                 ]
-                .map(super::stop_view);
+                .map(pass::stop_view);
                 let mut entries = vec![wgpu::BindGroupEntry {
                     binding: 0,
                     resource: params.as_entire_binding(),
@@ -380,7 +385,7 @@ impl Targets {
         Self {
             kept_views: textures
                 .each_ref()
-                .map(|side| side.each_ref().map(super::stop_view)),
+                .map(|side| side.each_ref().map(pass::stop_view)),
             textures,
             scales,
             groups,
@@ -396,7 +401,7 @@ pub(super) fn compose_group(
     textures: &[wgpu::Texture; 2],
     layout: &wgpu::BindGroupLayout,
 ) -> wgpu::BindGroup {
-    let views = textures.each_ref().map(super::stop_view);
+    let views = textures.each_ref().map(pass::stop_view);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(COMPOSE),
         layout,
@@ -417,18 +422,26 @@ pub(super) fn compose_group(
     })
 }
 
-impl Layer {
-    pub(crate) fn submitted(&mut self) {
-        if let Some(sample) = self.pending.take() {
-            self.committed = Some(sample);
-            self.refresh.commit(sample.weather, sample.cleared_history);
-            self.ordinal = self.ordinal.wrapping_add(1);
-            if self.programs.fill_light.is_some() {
-                self.light_cache.record_into(&mut self.light_record);
-                self.light_cache
-                    .submitted(self.ordinal, &mut self.light_record);
-            }
-        }
-        self.temporal.clock.submitted();
-    }
+pub(super) fn target_bytes(
+    fresh: &[wgpu::Texture; 2],
+    history: &[[wgpu::Texture; 2]; 2],
+) -> Vec<(String, u64)> {
+    fresh
+        .iter()
+        .chain(history.iter().flatten())
+        .enumerate()
+        .map(|(index, texture)| {
+            (
+                format!("cloud layer texture {index}"),
+                u64::from(texture.width())
+                    * u64::from(texture.height())
+                    * u64::from(texture.depth_or_array_layers())
+                    * 8,
+            )
+        })
+        .chain(std::iter::once((
+            "cloud history storage scales".into(),
+            2 * SCALE_BYTES,
+        )))
+        .collect()
 }

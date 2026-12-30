@@ -1,6 +1,6 @@
 //! Backtrace through the combined impulse. Solenoidal kernels alone don't
 //! prevent the map p - v(p) from folding at the core of a fast wake.
-use super::State;
+use super::Air;
 
 fn upstream(at: [f64; 3], shift: [f64; 4], step: f64, surface: f64) -> [f64; 3] {
     let mut p = std::array::from_fn(|i| at[i] - step * shift[i]);
@@ -8,10 +8,10 @@ fn upstream(at: [f64; 3], shift: [f64; 4], step: f64, surface: f64) -> [f64; 3] 
     p
 }
 
-impl State {
+impl Air {
     fn impulse(&self, at: [f64; 3], surface: f64) -> [f64; 4] {
         let mut sum = [0.; 4];
-        for (_, wake) in &self.air.samples {
+        for (_, wake) in &self.samples {
             let (shift, renewal) = wake.disturb(at, surface);
             for i in 0..3 {
                 sum[i] += shift[i];
@@ -24,7 +24,7 @@ impl State {
     /// The wake carries a finite displacement over one normalized interval.
     /// Two half steps of the classical fourth-order Runge-Kutta method follow
     /// the rotation and accumulate renewal on that same trajectory.
-    pub(crate) fn mist_shift(&self, at: [f64; 3], surface: f64) -> [f64; 4] {
+    pub(in crate::state) fn mist_shift(&self, at: [f64; 3], surface: f64) -> [f64; 4] {
         let mut sum = [0.; 4];
         for _ in 0..2 {
             let start = upstream(at, sum, 1., surface);

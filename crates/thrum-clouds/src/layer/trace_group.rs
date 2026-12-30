@@ -1,5 +1,13 @@
 //! The bindings of the trace, kept so that a new size can bind its own textures.
-use super::{TRACE, temporal};
+use super::{
+    pass::{self, TRACE},
+    temporal,
+};
+
+pub(super) struct ResizeBindings {
+    pub(super) trace: TraceBindings,
+    pub(super) compose_layout: wgpu::BindGroupLayout,
+}
 
 #[derive(Clone)]
 enum FixedResource {
@@ -121,7 +129,7 @@ impl TraceBindings {
         fresh: &[wgpu::Texture; 2],
         history: &temporal::Targets,
     ) -> TraceGroups {
-        let views = fresh.each_ref().map(super::stop_view);
+        let views = fresh.each_ref().map(pass::stop_view);
         let mut entries: Vec<_> = self
             .fixed
             .iter()
