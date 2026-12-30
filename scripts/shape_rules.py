@@ -52,18 +52,6 @@ def ancestors(relative):
     return tuple(local_path(relative).parents)
 
 
-def manifests_in(root, paths, sources=None):
-    """Each package's manifest, by its folder."""
-    sources = sources or rust_imports.Sources(root)
-    found = {}
-    for path in paths:
-        if path == "Cargo.toml" or path.endswith("/Cargo.toml"):
-            manifest = sources.toml(path)
-            if "package" in manifest:
-                found[local_path(path).parent] = manifest
-    return found
-
-
 def manifest_paths(paths, only, registry):
     """Select the changed packages and their nested owners, including deleted sources.
 
@@ -95,7 +83,7 @@ def inventory(root, only=None, known=None, sources=None):
     cargo = configuration("Cargo.toml")
     workspace = cargo.get("workspace", {}).get("dependencies", {})
     selected = paths if "package" in cargo else manifest_paths(paths, only, registry)
-    manifests = manifests_in(root, selected, sources)
+    manifests = sources.package_manifests(selected)
     local = TextSites(sources, reuse=only is None and sources.caching)
     game_name = game_names(local, registry, manifests)
     sites = {name: [] for name in RULES}

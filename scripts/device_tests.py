@@ -12,6 +12,7 @@ import re
 import sys
 
 import rust_imports
+from checkout_files import files_in
 from shape_matchers import LONG_TESTS, POLICY, main_tier_lines, mask, package_for, test_targets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,11 +198,10 @@ def added(text, row):
 
 def still(root, text):
     """For `tidied`: the builds of a row that exist, or none when its test is gone."""
-    # shape_rules runs this module's guard, so it imports this module.
-    from shape_rules import files_in, manifests_in
     paths = files_in(root)
     sources = rust_imports.Sources(root)
-    ignored, targets = standing(root, paths, manifests_in(root, paths, sources), read_rows(text)[0], sources)
+    manifests = sources.package_manifests(paths)
+    ignored, targets = standing(root, paths, manifests, read_rows(text)[0], sources)
     builds = known_builds(root, sources)
 
     def kept(binary, case, variants):

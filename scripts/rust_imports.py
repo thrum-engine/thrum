@@ -885,6 +885,16 @@ class Sources:
                 raise
         return self.configuration[path]
 
+    def package_manifests(self, paths):
+        """Read package declarations from this snapshot, keyed by their owning directory."""
+        found = {}
+        for path in paths:
+            if path == "Cargo.toml" or path.endswith("/Cargo.toml"):
+                manifest = self.toml(path)
+                if "package" in manifest:
+                    found[Path(path).parent] = manifest
+        return found
+
     def symlink(self, path):
         return os.path.islink(os.path.join(self.prefix, path))
 
