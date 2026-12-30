@@ -4,6 +4,10 @@ Each rank can import its own rank and the ones above it in the table. Every prod
 have a rank, including inline modules. Files and modules must both form directed acyclic graphs.
 """
 from collections import defaultdict
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
+import gc
 import hashlib
 import json
 import os
@@ -200,12 +204,21 @@ class Crate:
                 key = owner + (name,)
                 self.choices[key] = self.choices.get(key, True) and finite
         self.resolved = {}
+        self.reader = None
+        self.observed = set()
+
+    def observe(self, scope, name):
+        # Even a failed lookup through an alias or a glob can start succeeding after an edit.
+        # Treat physical alternatives and process-wide cell writes as outside readers too.
+        if self.files.get(scope) != [self.reader]:
+            self.observed.add("::".join(name))
 
     def resolve(self, owner, text, seen=()):
         """Resolve a path to the item or module it reads. Keep external names for the owner checks."""
         key = owner, text
-        if key in self.resolved:
-            return self.resolved[key]
+        memo = self.reader, key
+        if memo in self.resolved:
+            return self.resolved[memo]
         if key in seen:
             return ()
         active = seen + (key,)
@@ -223,11 +236,12 @@ class Crate:
             base = owner
             if owner and owner not in self.globs:
                 local = owner + parts[:1]
+                self.observe(owner, local)
                 if local not in self.named and local not in self.modules and local not in self.imports:
                     return (("",) + parts,)
         found = self.lookup(base, parts, active)
         if not seen:
-            self.resolved[key] = found
+            self.resolved[memo] = found
         return found
 
     def lookup(self, base, parts, seen, through_glob=False):
@@ -239,6 +253,7 @@ class Crate:
         seen = seen + (key,)
         while parts:
             name = base + (parts[0],)
+            self.observe(base, name)
             tail = parts[1:]
             if name in self.imports:
                 found = set()
@@ -263,6 +278,7 @@ class Crate:
                 for glob in self.globs[base]:
                     for src in self.resolve(base, glob, seen):
                         candidate = src + parts[:1]
+                        self.observe(src, candidate)
                         if (src in self.globs or candidate in self.named
                                 or candidate in self.modules or candidate in self.imports):
                             found.update(self.lookup(src, parts, seen, through_glob=True))
@@ -318,6 +334,7 @@ class Crate:
 
     def captures(self):
         """A process cell cannot retain an argument supplied by whichever game started first."""
+        self.reader = None
         writes = set()
         for owner, _, data in self.scopes:
             for slot in data["stores"]:
@@ -330,6 +347,7 @@ class Crate:
         for owner, path, data in self.scopes:
             if path in reused:
                 continue
+            self.reader = path
             imports = ((text, line) for line, text, _, _ in data["imports"])
             for values in (imports, data["paths"]):
                 for text, line in values:
@@ -384,6 +402,7 @@ class Crate:
                 if self.rows is GAME:
                     named.update(name for _, name in data["schemas"])
                 continue
+            self.reader = path
             if self.rows is GAME:
                 for line, name in data["schemas"]:
                     if not name or name in named:
@@ -457,6 +476,10 @@ class Crate:
             if previous.get("interface") == interface:
                 reused = {p for p, digest in digests.items() if previous["digests"].get(p) == digest}
             facts.update(interface=interface, digests=digests, bindings=self.bindings(previous.get("bindings"), reused))
+            # Reused edges keep every earlier lookup, including names with no provider yet.
+            if reused:
+                self.observed.update(previous["observed"])
+            facts["observed"] = sorted(self.observed)
         return facts
 
 
@@ -493,6 +516,58 @@ ROOT = Path(__file__).resolve().parents[1]
 PARSER = ROOT / "tools/xtask/src/shape_syntax.rs"
 
 
+_session = ContextVar("rust_syntax", default=None)
+
+
+@contextmanager
+def parser_session():
+    """Share one parser across many small inventories, each with its own source snapshots."""
+    with ExitStack() as children:
+        token = _session.set((children, {}))
+        try:
+            yield
+        finally:
+            _session.reset(token)
+
+
+def syntax_record(line):
+    """Treat bad transport records separately from diagnostics for invalid Rust."""
+    try:
+        record = json.loads(line)
+    except ValueError as error:
+        raise ValueError(f"unreadable Rust syntax reply: {error}") from error
+    if isinstance(record, dict):
+        if isinstance(record.get("files"), list) and isinstance(record.get("scopes"), list):
+            return record
+        if isinstance(record.get("error"), str) and isinstance(record.get("line"), int):
+            return record
+    raise ValueError("malformed Rust syntax reply")
+
+
+def stream(session, exe, version, payload):
+    """Read one reply per request. An empty line flushes through a record boundary."""
+    children, requests = session
+    key = exe, version
+    if key not in requests:
+        process = subprocess.Popen([exe, "shape-syntax"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, cwd=ROOT)
+        process.stdin.write(b"\n")
+        process.stdin.flush()
+        if process.stdout.readline().rstrip() != version.encode():
+            process.communicate()
+            return None
+        children.enter_context(process)
+
+        @lru_cache(maxsize=512)
+        def request(line):
+            process.stdin.write(line + b"\n")
+            process.stdin.flush()
+            return process.stdout.readline()
+
+        requests[key] = request
+    return [syntax_record(requests[key](line)) for line in payload.splitlines(keepends=True)]
+
+
 def parse(sources, version):
     """Use the same parser as ./dev quick, building it only for a cold standalone Python run."""
     payload = b"".join((json.dumps(text.decode(), ensure_ascii=False) + "\n").encode() for text in sources)
@@ -501,11 +576,19 @@ def parse(sources, version):
     exe = ROOT / target / "debug" / ("xtask.exe" if windows else "xtask")
     for attempt in range(2):
         if exe.is_file():
-            run = subprocess.run([exe, "shape-syntax"], input=payload, capture_output=True, cwd=ROOT)
-            stamp, _, records = run.stdout.partition(b"\n")
-            if stamp == version.encode():
-                run.check_returncode()
-                return [json.loads(row) for row in records.splitlines()]
+            if session := _session.get():
+                rows = stream(session, exe, version, payload)
+                if rows is not None:
+                    return rows
+            else:
+                run = subprocess.run([exe, "shape-syntax"], input=payload, capture_output=True, cwd=ROOT)
+                stamp, _, records = run.stdout.partition(b"\n")
+                if stamp == version.encode():
+                    run.check_returncode()
+                    rows = [syntax_record(row) for row in records.splitlines()]
+                    if len(rows) != payload.count(b"\n"):
+                        raise ValueError("wrong number of Rust syntax replies")
+                    return rows
         if not attempt:
             dev = ["pwsh", "-File", "./dev.ps1"] if windows else ["./dev"]
             subprocess.run([*dev, "cargo", "build", "--quiet", "--offline", "--locked", "--no-default-features",
@@ -665,24 +748,52 @@ def declarations(scopes):
     return [{k: v for k, v in info.items() if k not in LOCAL} for info in scopes]
 
 
+def local_imports(owner, before, after, observed):
+    """Changing an import observed from outside its file invalidates all consumers."""
+    def names(info):
+        return {(text, local) for _, text, local, _ in info["imports"]}
+
+    if len(before) != len(after):
+        return False
+    for old, new in zip(before, after):
+        if old | {"imports": new["imports"]} != new:
+            return False
+        for _, name in names(old) ^ names(new):
+            if name == "*" or "::".join((*owner, *new["scope"], name)) in observed:
+                return False
+    return True
+
+
 def rebind(prefix, changed, sources, previous, providers):
-    """Reuse a binding only while all provider names, aliases, cfg branches and stores agree.
+    """Reuse bindings only when no unchanged reader could observe a different provider.
 
     Keep both loan writes and schema names for checks that span multiple files. Even
     when one body changes, run direction and both cycle checks on the full edge set.
     """
     parsed = read_cache(providers, previous["providers"])
+    if not parsed:
+        return False
+    row = previous["facts"][prefix]
+    # The shared table stays immutable until the next complete resolution. Keep the
+    # few edited local imports with the bindings they produced, under the same digest.
+    overrides = row.setdefault("overrides", {})
+    parsed.update(overrides)
+    observed = set(row["observed"])
     for path in changed:
         key = path[len(prefix):]
-        scopes = sources.parsed[path][0]["scopes"]
-        if parsed.get(key) != declarations(scopes):
-            return False
-        parsed[key] = scopes
+        new = declarations(sources.parsed[path][0]["scopes"])
+        if parsed.get(key) != new:
+            if key not in parsed or not local_imports(module(key), parsed[key], new, observed):
+                return False
+            overrides[key] = new
+            row["interface"] = None  # The broader fallback cannot reuse a pre-edit signature.
+    for path in changed:
+        parsed[path[len(prefix):]] = sources.parsed[path][0]["scopes"]
     crate = Crate(prefix, parsed)
-    row = previous["facts"][prefix]
     reused = parsed.keys() - {p[len(prefix):] for p in changed}
     row["bindings"] = crate.bindings(row["bindings"], reused)
     row["owners"] = [site for site in row["owners"] if site[1] in reused] + list(crate.owners(reused))
+    row["observed"].extend(sorted(crate.observed - observed))
     for path in changed:
         row["digests"][path[len(prefix):]] = sources.get(path)[0]
     return True
@@ -745,6 +856,19 @@ def answers(root, prefix, selected, sources, policy, snapshot):
     return targets
 
 
+@contextmanager
+def resolving():
+    # The temporary syntax trees, maps and bindings are acyclic. Repeated cycle
+    # collections while decoding them cost more than resolving an edited body.
+    enabled = gc.isenabled()
+    try:
+        gc.disable()
+        yield
+    finally:
+        if enabled:
+            gc.enable()
+
+
 def scan(root, paths, only, test_only=None, sources=None):
     groups = grouped(paths, only)
     if not groups:
@@ -755,7 +879,9 @@ def scan(root, paths, only, test_only=None, sources=None):
     snapshots = {prefix: snapshot(root, prefix, selected, sources, resolver) for prefix, selected in groups}
     parse_files([path for _, _, _, changed in snapshots.values() for path in changed or ()], sources)
     for prefix, selected in groups:
-        for facts in answers(root, prefix, selected, sources, resolver.hexdigest(), snapshots[prefix]):
+        with resolving():
+            targets = answers(root, prefix, selected, sources, resolver.hexdigest(), snapshots[prefix])
+        for facts in targets:
             base = facts["prefix"]
             excluded = {base + file for file in facts["test_only"]}
             if test_only is not None:

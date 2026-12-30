@@ -32,13 +32,13 @@ class Case:
             folder += "/"
         return False
 
-    def command(self):
+    def command(self, additional=()):
         target = ["--test", self.integration] if self.integration else ["--lib"]
         args = ["./dev", "cargo", "test", "--offline", "--locked", "--color", "never",
                 "--package", self.package, *target, "--no-default-features"]
         if self.features:
             args += ["--features", self.features]
-        return [*args, self.name, "--", "--exact", "--format", "pretty"]
+        return [*args, self.name, "--", "--exact", "--format", "pretty", *additional]
 
 
 # Cargo unifies dependencies of selected packages. A --workspace pass can silently compile a case out.
@@ -67,6 +67,8 @@ ISOLATED_TESTS = (
 LIGHT_TESTS = "synthetic::preparation::light_group_binding::"
 WATER_TESTS = "prepare::portable::tests::"
 STAGE_BUDGETS = (
+    Case("thrum-shader-check", "", "weight::tests::a_function_counts_once_for_every_place_it_is_called_from"),
+    Case("thrum-shader-check", "", "tests::the_fragment_cost_limit_follows_every_expanded_call_and_saturates"),
     Case("thrum-render", "", "binding::tests::the_four_webgpu_ceilings_apply_per_stage_across_groups_and_arrays"),
     Case("thrum-render", "", "abi::light::tests::the_sky_and_weather_have_disjoint_lanes_in_one_binding"),
     Case("thrum-render", "", "graph::tests::environment_reads_require_every_byte_and_only_the_producers_they_use"),
@@ -78,6 +80,25 @@ STAGE_BUDGETS = (
     Case("thrum-render", "", LIGHT_TESTS + "a_page_has_room_for_its_ground_whatever_the_weather"),
     Case("thrum-water", "", WATER_TESTS + "cloud_lit_shore_fits_the_fragment_budget_even_without_a_mirror"),
     Case("thrum-water", "", WATER_TESTS + "wet_front_surface_and_film_share_the_portable_limits"),
+)
+
+
+# Pin the observer as well as the result. A test compiled out by a feature or a renamed
+# module should fail even if another crate still exercises the same public operation.
+WORK_BUDGETS = (
+    Case("thrum-core", "", "sim::column_store::tests::live_words_scanned_after_spike_exclude_the_vacated_tail"),
+    Case("thrum-core", "", "sim::publication::page_tests::live_words_scanned_after_spike_follow_each_page_even_while_an_old_page_is_held"),
+    Case("thrum-core", "", "sim::publication::page_tests::one_high_slot_scans_only_its_column_and_temporal_override"),
+    Case("thrum-core", "", "sim::snapshot_ring::tests::dirty_union_words_cleared_after_spike_belong_to_one_union"),
+    Case("thrum-core", "", "sim::snapshot_ring::tests::one_high_slot_touches_one_word_in_each_union"),
+    Case("thrum-game", "dev", "game::event_tests::frame_columns_resolved_depend_on_the_signature_not_the_population"),
+    Case("thrum-game", "dev", "game::host::playtest::worker::tests::trial_without_a_reader_retains_no_unread_event_bytes"),
+    Case("thrum-game", "dev", "game::host::playtest::worker::tests::a_thousand_seeds_share_one_program_and_schedule_across_workers"),
+    Case("thrum-game", "dev", "save::kept::tests::only_a_respawnable_family_can_replace_an_openable_slot"),
+    Case("thrum-game", "dev", "save::tests::record_ids::nested_record_ids_keep_the_save_layout_and_retain_distinct_runtime_schemas"),
+    Case("thrum-game", "dev", "save::tests::record_ids::a_content_id_reads_an_older_slot_then_moves_without_losing_the_record"),
+    Case("thrum-game", "default", "water3d::fifty_leaves_ride_from_the_source_to_the_lake", integration="it"),
+    Case("thrum-water", "", "map_gpu::moving_either_lake_writes_no_survey_texels", integration="it"),
 )
 
 
@@ -94,15 +115,24 @@ def for_changes(paths, cases=ISOLATED_TESTS):
 
 
 def run(root, cases=ISOLATED_TESTS):
-    """The one named test must actually execute, even if the feature removes its module."""
-    errors = []
+    """Run each feature set and binary in isolation, requiring every named case exactly once."""
+    errors, groups = [], {}
     for case in cases:
-        args = case.command()
+        key = case.package, case.features, case.integration
+        groups.setdefault(key, []).append(case)
+    for first, *others in groups.values():
+        args = first.command(other.name for other in others)
         result = subprocess.run(args, cwd=root, text=True, capture_output=True)
-        passed = result.stdout.splitlines().count(f"test {case.name} ... ok")
-        if result.returncode or passed != 1:
-            errors.append(f"{' '.join(args)}: expected one passing {case.name}, found {passed}\n"
-                          f"{result.stderr}{result.stdout}")
+        lines = result.stdout.splitlines()
+        failures = []
+        for case in [first, *others]:
+            passed = lines.count(f"test {case.name} ... ok")
+            if passed != 1:
+                failures.append(f"expected one passing {case.name}, found {passed}")
+        if result.returncode or failures:
+            reason = ", ".join(failures) or f"exit {result.returncode}"
+            errors.append(f"{' '.join(args)}: {reason}\n{result.stderr}{result.stdout}")
         else:
-            print(f"{case.package} ({case.features or 'no features'}): {case.name} passed once")
+            for case in [first, *others]:
+                print(f"{case.package} ({case.features or 'no features'}): {case.name} passed once")
     return errors

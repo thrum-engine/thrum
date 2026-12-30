@@ -18,6 +18,10 @@ import repo_check
 import sim2d_profile
 
 
+def setUpModule():
+    unittest.enterModuleContext(repo_check.rust_imports.parser_session())
+
+
 class PlatformSources(unittest.TestCase):
     def test_an_edit_to_either_consumer_checks_the_other(self):
         root = Path(__file__).resolve().parents[1]
@@ -172,20 +176,22 @@ class RuleProfile(unittest.TestCase):
 
 
 class DevLauncher(unittest.TestCase):
+    @staticmethod
+    def tool(tools, name, script):
+        """Keep the real dev launcher. Its fake tools only need shell builtins."""
+        (tools / name).symlink_to(Path(__file__).with_name("child_fixture_exec.sh").resolve())
+        (tools / f"{name}.body").write_text("#!/bin/sh\n" + script + "\n")
+
     @unittest.skipUnless(shutil.which("bash"), "the Unix dev launcher requires Bash")
     def test_configured_wrapper_is_opt_in_and_explicit_wrapper_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
-            rustup = tools / "rustup"
-            rustup.symlink_to(Path(__file__).with_name("child_fixture_exec.sh").resolve())
-            (tools / "rustup.body").write_text(
-                f"#!{sys.executable}\n"
-                "import json, os, sys\n"
-                "if sys.argv[1:2] == ['which']:\n"
-                f"    print({str(tools / 'rustc')!r})\n"
-                "else:\n"
-                "    print(json.dumps({'wrapper': os.environ.get('RUSTC_WRAPPER', 'configured-wrapper')}))\n"
-            )
+            self.tool(tools, "rustup", """
+if [ "$1" = which ]; then
+    echo "${0%/*}/rustc"
+else
+    echo "${RUSTC_WRAPPER-configured-wrapper}"
+fi""")
             for supplied in [None, "", "/explicit/compiler-wrapper"]:
                 with self.subTest(supplied=supplied):
                     environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
@@ -196,7 +202,7 @@ class DevLauncher(unittest.TestCase):
                         ["bash", str(repo_check.ROOT / "dev"), "help"],
                         env=environment, text=True, capture_output=True, check=True,
                     )
-                    self.assertEqual(json.loads(result.stdout)["wrapper"], supplied or "")
+                    self.assertEqual(result.stdout, (supplied or "") + "\n")
 
 
     @unittest.skipUnless(shutil.which("bash"), "the Unix dev launcher requires Bash")
@@ -204,23 +210,21 @@ class DevLauncher(unittest.TestCase):
         shape = ["-p", "dev-features", "--features", "dev-features/lines"]
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
-            body = f"#!{sys.executable}\nimport json, os, sys\n"
-            told = "print(json.dumps([sys.argv[1:], os.environ.get('CARGO_BUILD_INCREMENTAL')]))"
-            for name, does in {"rustup": f"print({str(tools / 'rustc')!r})", "cargo": told}.items():
-                (tools / name).symlink_to(Path(__file__).with_name("child_fixture_exec.sh").resolve())
-                (tools / f"{name}.body").write_text(body + does + "\n")
+            self.tool(tools, "rustup", 'echo "${0%/*}/rustc"')
+            self.tool(tools, "cargo", r"""printf '%s\000' "${CARGO_BUILD_INCREMENTAL-unset}" "$@" """)
             environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
             environment.pop("CARGO_BUILD_INCREMENTAL", None)
 
             def given(command):
                 ran = subprocess.run(["bash", str(repo_check.ROOT / "dev"), "cargo", *command.split()],
                                      env=environment, text=True, capture_output=True, check=True)
-                arguments, variable = json.loads(ran.stdout)
+                variable, *arguments, end = ran.stdout.split("\0")
+                self.assertEqual(end, "")
                 # Cargo hands --config to its own commands, and only a variable reaches the Cargo that nextest starts.
                 if command.startswith("nextest"):
                     self.assertEqual(variable, "true")
                     return arguments
-                self.assertEqual((arguments[:2], variable), (["--config", "build.incremental=true"], None))
+                self.assertEqual((arguments[:2], variable), (["--config", "build.incremental=true"], "unset"))
                 return arguments[2:]
 
             for before, after in (("test", "-p a --test it -- --release"), ("nextest run", "--profile x --package=a"),
@@ -340,6 +344,33 @@ class RepositoryChecks(unittest.TestCase):
             user.write_text("import os.path\nimport numpy\nfrom helper import x\nfrom gone import y\n")
             self.assertEqual(repo_check.check_script_imports(Path(folder), [user]),
                              ["scripts/user.py:4: imports gone, which does not exist"])
+
+    def test_cached_script_imports_follow_content_and_the_current_neighbours(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (root / "target").mkdir()
+            helper, user = scripts / "helper.py", scripts / "user.py"
+
+            def check():
+                return repo_check.check_script_imports(root, [user])
+
+            helper.touch()
+            user.write_text("from helper import x\n")
+            self.assertEqual(check(), [])
+            helper.unlink()
+            self.assertEqual(check(), ["scripts/user.py:1: imports helper, which does not exist"])
+            helper.touch()
+            self.assertEqual(check(), [])
+            stamp = user.stat()
+            user.write_text("from absent import x\n")
+            os.utime(user, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(check(), ["scripts/user.py:1: imports absent, which does not exist"])
+            (root / "target/script-imports.json").write_text("interrupted")
+            self.assertEqual(check(), ["scripts/user.py:1: imports absent, which does not exist"])
+            user.write_text("example = 'from absent import x'\n")
+            self.assertEqual(check(), [])
 
     def test_contributor_examples_survive_only_while_their_sources_exist(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -720,6 +751,25 @@ class RepositoryChecks(unittest.TestCase):
                 with patch("sys.stderr"):
                     self.assertEqual(repo_check.main(), 1)
                 run.assert_called_once_with(repo_check.ROOT, cargo_cases.for_changes([source]))
+
+    def test_grouped_budget_cases_cannot_mask_a_filtered_out_neighbour(self):
+        cases = [
+            cargo_cases.Case("tools", "", "tests::visible"),
+            cargo_cases.Case("tools", "", "tests::missing"),
+            cargo_cases.Case("tools", "play", "tests::visible"),
+            cargo_cases.Case("tools", "", "tests::visible", integration="it"),
+        ]
+        ok = "test tests::visible ... ok\n"
+        with patch("cargo_cases.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, ok, "")
+            errors = cargo_cases.run(".", cases)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("expected one passing tests::missing, found 0", errors[0])
+        self.assertEqual(run.call_count, 3)
+        self.assertIn("tests::missing", run.call_args_list[0].args[0])
+        for call in run.call_args_list:
+            self.assertIn("--no-default-features", call.args[0])
+            self.assertIn("--exact", call.args[0])
 
     def test_isolated_feature_case_must_execute_exactly_once(self):
         cases = [cargo_cases.Case("a-package", "play", "tests::visible")]

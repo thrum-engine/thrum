@@ -105,7 +105,7 @@ def inventory(root, only=None, known=None, sources=None):
     sources = sources or rust_imports.Sources(root)
     for rule, path, line in architecture_sites(root, paths, only, test_only, sources):
         sites[rule].append((path, line))
-    sites["feature-forwarding"] = list(feature_forwarding(root, only, everything, sources))
+    sites["feature-forwarding"] = list(feature_forwarding(root, only, everything, sources, test_only))
     text_cache = TextSites(root) if only is None and (root / "target").is_dir() else None
     if only is None:
         sites["script-caller"] = [(p, 1) for p in uncalled_scripts(root, paths)]
@@ -271,11 +271,17 @@ def historical_lows(root, revision):
     return lows
 
 
-def history_errors(root, baseline, sites=None):
-    if not owns_history(root):
+def head(root):
+    if owns_history(root):
+        return git(root, "rev-parse", "--is-shallow-repository", "--verify", "HEAD")
+
+
+def history_errors(root, baseline, sites=None, *, current=None):
+    if current is None:
+        current = head(root)
+    if current is None:
         return [], "shape_rules: no Git history; tree counts only"
     # Reject shallow history rather than silently lose a rule's accepted low mark.
-    current = git(root, "rev-parse", "--is-shallow-repository", "--verify", "HEAD")
     if current.stdout.splitlines()[:1] == ["true"]:
         return ["shape_rules: fetch full history before checking the ratchet"], ""
     if current.returncode:
@@ -301,15 +307,22 @@ def history_errors(root, baseline, sites=None):
     return errors, ""
 
 
+@lru_cache(maxsize=32)
+def previous_lines(root, revision, path):
+    """Only historical_lows' immutable commit IDs enter this cache."""
+    shown = git(root, "show", f"{revision}:{path}")
+    if not shown.returncode:
+        return frozenset(line.strip() for line in shown.stdout.splitlines())
+
+
 def added_lines(root, revision, path, lines):
     """The site lines whose text the file did not hold at `revision`, so a refusal names what was added.
 
     Falls back to every site line when none is new by its text, such as a copy of an existing line.
     """
-    shown = git(root, "show", f"{revision}:{path}")
-    if shown.returncode:
+    before = previous_lines(root, revision, path)
+    if before is None:
         return lines
-    before = {line.strip() for line in shown.stdout.splitlines()}
     try:
         text = (root / path).read_text(errors="ignore").splitlines()
     except OSError:
@@ -462,7 +475,9 @@ def check(root, rule=None, tighten=False, *, known=None, sources=None):
     path = root / BASELINE
     if not path.exists() and not tighten:
         return sorted(set(refused)) + [f"{BASELINE}: missing; initialise with shape_rules.py tighten"]
-    errors, note = history_errors(root, current, sites)
+    # The tree and its reviewed allowance are compared against the same commit.
+    tip = head(root)
+    errors, note = history_errors(root, current, sites, current=tip)
     if note:
         print(note)
     # Refusals are reported beside every count error, and tighten records nothing while any stands.
@@ -492,7 +507,7 @@ def check(root, rule=None, tighten=False, *, known=None, sources=None):
                     errors.append(f"{relative}:{line}: {name}: {guidance(name)}")
     # Check the reviewed baseline too, so stale or inflated allowances are refused.
     if expected != current:
-        extra, _ = history_errors(root, expected, sites)
+        extra, _ = history_errors(root, expected, sites, current=tip)
         errors.extend(extra)
     return sorted(set(errors + refused))
 

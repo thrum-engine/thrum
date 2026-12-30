@@ -360,6 +360,8 @@ fn run_step(
             ))?;
             if all {
                 python_cpu_only(&["scripts/repo_check.py", "--isolated-tests"])?;
+                python_cpu_only(&["scripts/repo_check.py", "--stage-budgets"])?;
+                python_cpu_only(&["scripts/repo_check.py", "--work-budgets"])?;
             }
             Ok(())
         }

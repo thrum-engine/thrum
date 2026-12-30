@@ -13,6 +13,51 @@ import shape_matchers
 import shape_rules as shapes
 
 
+def setUpModule():
+    unittest.enterModuleContext(shapes.rust_imports.parser_session())
+
+
+class Parser(unittest.TestCase):
+    def test_stream_keeps_source_boundaries_and_returns_fresh_records(self):
+        syntax = shapes.rust_imports
+        version = syntax.hashlib.sha256(syntax.PARSER.read_bytes()).hexdigest()
+        sources = [b"mod first;\n\nmod second;\n", b"fn {"]
+        first, error = syntax.parse(sources, version)
+        self.assertEqual(len(first["files"]), 2)
+        self.assertIn("error", error)
+        first["files"].clear()
+        again, = syntax.parse(sources[:1], version)
+        self.assertEqual(len(again["files"]), 2)
+
+    def test_stream_rebuilds_once_then_fails_on_a_stale_or_malformed_parser(self):
+        syntax = shapes.rust_imports
+
+        def stream(*args, **kwargs):
+            process = unittest.mock.MagicMock()
+            process.stdout = io.BytesIO(response)
+            process.stdin = io.BytesIO()
+            return process
+
+        response = b"stale\n"
+        with syntax.parser_session(), patch.object(Path, "is_file", return_value=True), \
+                patch.object(subprocess, "Popen", stream), patch.object(subprocess, "run") as build:
+            with self.assertRaisesRegex(RuntimeError, "matching Rust syntax parser"):
+                syntax.parse([b"mod a;"], "current")
+            build.assert_called_once()
+            for data, why in [(b"", "unreadable"), (b"{", "unreadable"), (b"{}", "malformed")]:
+                response = b"current\n" + data
+                with syntax.parser_session(), self.assertRaisesRegex(ValueError, why):
+                    syntax.parse([b"mod b;"], "current")
+
+    def test_batch_refuses_a_truncated_response(self):
+        syntax = shapes.rust_imports
+        reply = subprocess.CompletedProcess([], 0, stdout=b'current\n{"files":[],"scopes":[]}\n')
+        with patch.object(Path, "is_file", return_value=True), patch.object(subprocess, "run", return_value=reply), \
+                patch.object(syntax, "_session", syntax.ContextVar("batch", default=None)):
+            with self.assertRaisesRegex(ValueError, "number of Rust syntax replies"):
+                syntax.parse([b"", b""], "current")
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -734,6 +779,71 @@ test_role="fixtures"
         self.write(base + "definition.rs", "pub const A:u32=3; pub fn f()->u32 { A }")
         self.assertEqual(scan(self.root), [])
 
+    def test_a_parse_error_preserves_the_callers_collection_policy(self):
+        imports = shapes.rust_imports
+        path = "crates/thrum-game/src/lib.rs"
+        self.write(path, "fn {")
+        enabled = imports.gc.isenabled()
+        with self.assertRaisesRegex(ValueError, "unable to parse Rust syntax"):
+            list(imports.scan(self.root, [path], None))
+        self.assertEqual(imports.gc.isenabled(), enabled)
+
+    def test_a_local_import_rechecks_every_edge_and_becomes_observable_on_the_next_edit(self):
+        imports = shapes.rust_imports
+        base = "crates/thrum-game/src/"
+        target = self.root / "target"
+        target.mkdir()
+        provider, caller = base + "data.rs", base + "definition.rs"
+        self.write(base + "lib.rs", "mod data; mod definition; mod host; mod ids;")
+        self.write(base + "host.rs", "pub struct H;")
+        self.write(base + "ids.rs", "pub struct H;")
+        self.write(caller, "fn read() {}")
+        self.write(provider, "")
+        self.assertFalse(self.found("module-direction", caller))
+        with patch.object(imports, "syntax", side_effect=AssertionError):
+            for source in ("host", "ids"):
+                self.write(provider, f"use crate::{source}::H as X; const _: usize = size_of::<X>();")
+                self.assertEqual(bool(self.found("module-direction", provider)), source == "host")
+            self.write(caller, "fn read() { let _ = crate::data::X; }")
+            self.assertFalse(self.found("module-direction", caller))
+        # The formerly local name has an external reader. A changed provider now
+        # redirects the unedited reader as well as the import itself.
+        self.write(provider, "use crate::host::H as X;")
+        expected = [(provider, 1), (caller, 1)]
+        for only in ([provider], None):
+            sites = shapes.inventory(self.root, only)[1]
+            self.assertEqual(sorted(sites["module-direction"]), sorted(expected))
+
+    def test_a_failed_glob_lookup_and_an_indirect_live_reader_invalidate_local_reuse(self):
+        base = "crates/thrum-game/src/"
+        (self.root / "target").mkdir()
+        provider, caller = base + "data.rs", base + "presentation.rs"
+        self.write(base + "lib.rs", "mod data; mod presentation; mod run;")
+        self.write(base + "run.rs", "pub struct TestGame; pub struct View;")
+        self.write(caller, "use crate::data::*; fn draw(_: &X) {}")
+        for draw, declaration in [
+                ("X", ""), ("Wrapper", "pub struct Wrapper(X);"),
+                ("Alias", "pub type Alias = X;")]:
+            self.write(caller, "use crate::data::*; fn draw(_: &" + draw + ") {}")
+            for name in (None, "TestGame", "View", "TestGame", None):
+                use = f"use crate::run::{name} as X;" if name else ""
+                self.write(provider, declaration + use)
+                for only in ([provider], None):
+                    sites = shapes.inventory(self.root, only)[1]
+                    self.assertEqual(sites["live-authority"], [(caller, 1)] if name == "TestGame" else [])
+
+    def test_a_renamed_store_updates_the_unchanged_process_cell(self):
+        base = "crates/thrum-game/src/"
+        (self.root / "target").mkdir()
+        provider, setter = base + "run.rs", base + "host.rs"
+        self.write(base + "lib.rs", "mod run; mod host;")
+        self.write(provider, "pub static DATA: OnceLock<String> = OnceLock::new();")
+        for slot in ("OTHER", "DATA", "OTHER"):
+            self.write(setter, f"use crate::run::{slot} as KEY; fn save(key:String) {{ KEY.set(key); }}")
+            for only in ([setter], None):
+                sites = shapes.inventory(self.root, only)[1]
+                self.assertEqual(sites["runtime-registry"], [(provider, 1)] if slot == "DATA" else [])
+
     def test_new_stores_invalidate_unchanged_process_cells_in_the_warm_graph(self):
         base = "crates/thrum-game/src/"
         (self.root / "target").mkdir()
@@ -1114,6 +1224,45 @@ test_role="fixtures"
         self.write(moved, "pub trait FeatureDraw { fn draw(&self) {} fn pick(&self) {} fn trace(&self) {} }")
         self.assertTrue(self.found("feature-forwarding", moved))
 
+    def check_forwarding(self, site, *changed):
+        rule = "feature-forwarding"
+        with self.subTest(full=True, expected=site):
+            self.assertEqual(self.sites(rule), [(site, 1)] if site else [])
+        for path in changed:
+            with self.subTest(only=path, expected=site):
+                errors = self.found(rule, path)
+                if site:
+                    self.assertIn(f"{site}:1: {rule}:", " ".join(errors))
+                else:
+                    self.assertEqual(errors, [])
+
+    def test_feature_forwarding_uses_the_declaring_modules_test_condition(self):
+        src = "crates/thrum-render/src/"
+        root, owner, api, helper = [src + f for f in (
+            "lib.rs", "features.rs", "features/draw_tests.rs", "features/helper.rs")]
+        self.write(root, "mod features;")
+        self.write(owner, '#[cfg(any(test, feature = "draw"))] mod draw_tests; #[cfg(test)] mod helper;')
+        self.write(helper, "trait FeatureHelper { fn helper(&self) {} }")
+        hooks = "trait FeatureDraw { fn draw(&self) {} fn pick(&self) {} }\nstruct FeatureTable;\n"
+        table = "impl FeatureDraw for FeatureTable { fn draw(&self) {}"
+        self.write(api, hooks + table + " }")
+        self.check_forwarding(api, api, owner)
+        self.write(api, hooks + table + " fn pick(&self) {} }")
+        self.check_forwarding(None, helper)
+        self.write(owner, '#[cfg(test)] mod draw_tests; mod helper;')
+        self.check_forwarding(helper, owner)
+
+    def test_the_forwarder_becoming_test_only_still_checks_the_live_protocol(self):
+        src = "crates/thrum-render/src/"
+        root, api, table = [src + f for f in ("lib.rs", "features.rs", "features/forward_tests.rs")]
+        self.write(root, "mod features;")
+        self.write(api, "trait FeatureDraw { fn draw(&self) {} } struct FeatureTable; mod forward_tests;")
+        body = "impl super::FeatureDraw for super::FeatureTable { fn draw(&self) {} }"
+        self.write(table, body)
+        self.check_forwarding(None, table)
+        self.write(table, "#![cfg(test)]\n" + body)
+        self.check_forwarding(api, table)
+
     def test_view_state_and_blanket_can_move_independently_of_the_table(self):
         src = "crates/thrum-render/src/"
         view, erased, table = [src + f for f in ("features/view_state.rs", "features/erased.rs", "contribution/list.rs")]
@@ -1310,13 +1459,8 @@ mod drawing { use crate::synthetic::Draw; }
 
     def frozen(self, rule, bad, more, path):
         """One more site than the committed count fails the check, which names the kit and the patterns."""
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.write(path, bad)
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(shapes.check(self.root, tighten=True), [])
-        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t"]
-        subprocess.run([*git, "add", "-A"], check=True)
-        subprocess.run([*git, "commit", "-qm", "baseline"], check=True)
+        self.committed()
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(shapes.check(self.root, rule), [])
         self.write(path, bad + "\n" + more)
@@ -1402,14 +1546,15 @@ mod drawing { use crate::synthetic::Draw; }
             subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(shapes.check(self.root, tighten=True), [])
-        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t"]
+        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false"]
         subprocess.run([*git, "add", "-A"], check=True)
         subprocess.run([*git, "commit", "-qm", "landing"], check=True)
 
     def refused(self, rule):
         with contextlib.redirect_stdout(io.StringIO()):
-            errors = shapes.check(self.root, rule)
-            whole = shapes.check(self.root)
+            known = shapes.files_in(self.root)
+            errors = shapes.check(self.root, rule, known=known)
+            whole = shapes.check(self.root, known=known)
         self.assertTrue(errors, rule)
         self.assertTrue(whole, rule)
         return "\n".join(errors)

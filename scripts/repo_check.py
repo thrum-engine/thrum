@@ -8,6 +8,7 @@ fenced code. Remote URLs are not fetched. This is not a general Markdown parser.
     python3 scripts/repo_check.py --quick PATH...  --only plus the affected isolated feature cases
     python3 scripts/repo_check.py --feature-trees   list and verify the exact engine packages in each build
     python3 scripts/repo_check.py --isolated-tests  prove named feature-off cases outside the unified build
+    python3 scripts/repo_check.py --work-budgets    require bounded simulation and upload work, save and replay controls
     python3 scripts/repo_check.py --stage-budgets   require the composed WebGPU layouts and buffer ranges
 """
 import ast
@@ -1025,28 +1026,49 @@ SCRIPT_PACKAGES = {"numpy"}
 IMPORT_LINE = re.compile(r"\bfrom\s+([\w.]+)\s+import\b|\bimport\s+([\w.](?:[\w., \t]|\\\n)*)")
 
 
+def import_sites(text):
+    """The actual absolute imports, excluding appearances in comments and strings."""
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield [node.lineno, alias.name]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            yield [node.lineno, node.module]
+
+
 def check_script_imports(root, files):
-    """A script that imports a deleted neighbour fails only when somebody runs it, so name it here."""
+    """Cache source facts only. A deleted or added neighbour changes the answer immediately."""
     errors = []
     beside = cache(lambda folder: {other.stem for other in folder.glob("*.py")})
-    for path in files:
-        known = beside(path.parent) | beside(root / "scripts") | SCRIPT_PACKAGES | sys.stdlib_module_names
-        text = path.read_text(encoding="utf-8")
-        # Parsing them all takes a second. A line that seems to import is parsed only when it names something
-        # unknown, which it may do in a string.
-        names = [name for match in IMPORT_LINE.finditer(text) for name in (match[1] or match[2].replace("\\\n", "")).split(",")]
-        if all(name.split()[0].split(".")[0] in known for name in names if name.strip()):
-            continue
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                names = [node.module]
-            else:
-                continue
-            errors += [f"{path.relative_to(root)}:{node.lineno}: imports {name}, which does not exist"
-                       for name in names
-                       if name.split(".")[0] not in known]
+    common = beside(root / "scripts") | SCRIPT_PACKAGES | sys.stdlib_module_names
+    path = root / "target/script-imports.json"
+    version = sha256(Path(__file__).read_bytes() + sys.version.encode()).hexdigest()
+    prior = rust_imports.read_cache(path, version)
+    current = {}
+    for script in files:
+        name = script.relative_to(root).as_posix()
+        raw = script.read_bytes()
+        digest = sha256(raw).hexdigest()
+        text = None
+        known = beside(script.parent) | common
+        if name in prior and prior[name][0] == digest:
+            _, candidates, imports = prior[name]
+        else:
+            text = raw.decode().replace("\r\n", "\n").replace("\r", "\n")
+            names = (name for match in IMPORT_LINE.finditer(text)
+                     for name in (match[1] or match[2].replace("\\\n", "")).split(","))
+            candidates = sorted({n.split()[0].split(".")[0] for n in names if n.strip()})
+            imports = None
+        if not known.issuperset(candidates):
+            # A possible missing import is worth parsing. Even a cached AST's
+            # imports are checked against the current directory and standard library.
+            if imports is None:
+                imports = list(import_sites(text if text is not None else raw.decode()))
+            errors.extend(f"{name}:{line}: imports {module}, which does not exist"
+                          for line, module in imports if module.split(".")[0] not in known)
+        current[name] = [digest, candidates, imports]
+    if path.parent.is_dir() and current != prior:
+        rust_imports.write_cache(path, version, current)
     return errors
 
 
@@ -1203,6 +1225,8 @@ def main():
     if sys.argv[1:] == ["--feature-trees"]:
         metadata, channel = workspace_metadata(ROOT)
         return int(report(check_feature_trees(ROOT, channel, metadata=metadata, report=True)))
+    if sys.argv[1:] == ["--work-budgets"]:
+        return int(report(cargo_cases.run(ROOT, cargo_cases.WORK_BUDGETS)))
     if sys.argv[1:] == ["--stage-budgets"]:
         return int(report(cargo_cases.run(ROOT, cargo_cases.STAGE_BUDGETS)))
     if sys.argv[1:] == ["--isolated-tests"]:

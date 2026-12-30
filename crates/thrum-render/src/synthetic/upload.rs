@@ -45,6 +45,11 @@ const MAX_PARTIAL_WRITES: usize = 64;
 /// for less than a KiB of extra traffic (five unchanged instance rows).
 const SPLIT_TIE_BYTES: usize = 1024;
 
+/// On a saturated, nearly continuous upload, save the queue calls if the
+/// remaining holes cost at most 4% extra traffic and average at most 2 KiB per saved write.
+const DENSE_BYTES_PER_WRITE: usize = 2048;
+const DENSE_OVERHEAD_DIVISOR: usize = 25;
+
 /// How many materials and authored meshes a row can name.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Tables {
@@ -121,13 +126,18 @@ impl PackedInstances {
     }
 }
 
+/// Slot order and table size checked before any mesh, shadow or packed row can move.
+#[derive(Clone, Copy)]
+pub(super) struct InstanceEdits<'a> {
+    instances: &'a [InstanceRecord],
+    changed_slots: &'a [u32],
+}
+
 pub(super) struct InstanceUpload {
     buffer: wgpu::Buffer,
     packed: Vec<InstanceRecord>,
-    staged: Vec<InstanceRecord>,
-    staged_two_sided: Vec<bool>,
-    valid_slots: Vec<u32>,
     dirty_physical: Vec<u32>,
+    dirty_words: Vec<u64>,
     /// Reused scratch: gaps between dirty rows, then the ranges to write.
     gaps: Vec<u32>,
     runs: Vec<Range<u32>>,
@@ -160,12 +170,10 @@ impl InstanceUpload {
         let active_two_sided = two_sided.iter().filter(|&&value| value).count();
         Self {
             buffer,
-            staged: Vec::with_capacity(initial.rows.len()),
-            staged_two_sided: Vec::with_capacity(count),
             packed: initial.rows,
-            valid_slots: Vec::with_capacity(count),
-            dirty_physical: Vec::with_capacity(count * 3),
-            gaps: Vec::with_capacity(count * 3),
+            dirty_physical: Vec::with_capacity(count * 2),
+            dirty_words: vec![0; count.div_ceil(64)],
+            gaps: Vec::with_capacity(count / 2),
             runs: Vec::with_capacity(MAX_PARTIAL_WRITES),
             tables,
             instance_count,
@@ -246,97 +254,84 @@ impl InstanceUpload {
         &self.slot_to_physical
     }
 
-    pub(super) fn replace(
-        &mut self,
-        queue: &wgpu::Queue,
-        instances: &[InstanceRecord],
-        changed_slots: &[u32],
-        boxes: Option<&[super::CasterBox]>,
-    ) -> Result<InstanceUploadReport, RenderError> {
+    pub(super) fn edits<'a>(
+        &self,
+        instances: &'a [InstanceRecord],
+        changed_slots: &'a [u32],
+    ) -> Result<InstanceEdits<'a>, RenderError> {
         if instances.len() != self.instance_count as usize {
             return Err(RenderError::InstanceCountMismatch);
         }
-        self.staged.clear();
-        self.staged_two_sided.clear();
-        self.valid_slots.clear();
+        if changed_slots
+            .last()
+            .is_some_and(|&last| last >= self.instance_count)
+            || changed_slots.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(RenderError::InvalidInstanceUpdate);
+        }
+        Ok(InstanceEdits {
+            instances,
+            changed_slots,
+        })
+    }
+
+    /// The mesh choice and its packed row must agree on which edits are valid.
+    pub(super) fn accepted_row(&self, slot: u32, row: &InstanceRecord) -> Option<InstanceRecord> {
+        if row.is_active() && row.canonical() != (slot < self.override_base) {
+            return None;
+        }
+        validate_synthetic_instance(row, self.tables, slot).ok()
+    }
+
+    pub(super) fn replace(
+        &mut self,
+        queue: &wgpu::Queue,
+        edits: InstanceEdits<'_>,
+        boxes: Option<&[super::CasterBox]>,
+    ) -> InstanceUploadReport {
+        let InstanceEdits {
+            instances,
+            changed_slots,
+        } = edits;
         self.dirty_physical.clear();
-        let mut previous_slot = None;
+        let mut changed_rows = 0;
         let mut dropped_invalid = 0;
         for &slot in changed_slots {
-            if slot >= self.instance_count || previous_slot.is_some_and(|old| slot <= old) {
-                return Err(RenderError::InvalidInstanceUpdate);
-            }
-            previous_slot = Some(slot);
             let index = slot as usize;
-            let Ok(mut record) = validate_synthetic_instance(&instances[index], self.tables, slot)
-            else {
+            let Some(mut record) = self.accepted_row(slot, &instances[index]) else {
                 dropped_invalid += 1;
                 continue;
             };
-            if record.is_active() && record.canonical() != (slot < self.override_base) {
-                dropped_invalid += 1;
-                continue;
-            }
-            let physical = self.slot_to_physical[index] as usize;
+            let old = self.slot_to_physical[index];
+            let active = record.is_active();
             set_cast_width(&mut record, super::caster_box(boxes, index).cast_width);
-            if bytemuck::bytes_of(&self.packed[physical]) != bytemuck::bytes_of(&record) {
-                self.staged.push(record);
-                self.staged_two_sided
-                    .push(instances[index].is_active() && needs_two_sided(&instances[index]));
-                self.valid_slots.push(slot);
-            }
+            let physical = if self.active_slots[index] == active {
+                if bytemuck::bytes_of(&self.packed[old as usize]) == bytemuck::bytes_of(&record) {
+                    continue;
+                }
+                old
+            } else {
+                self.active_slots[index] = active;
+                self.move_to_boundary(slot, old, active)
+            };
+            let two_sided = active && needs_two_sided(&record);
+            self.active_two_sided -= usize::from(self.two_sided[index]);
+            self.active_two_sided += usize::from(two_sided);
+            self.two_sided[index] = two_sided;
+            self.packed[physical as usize] = record;
+            self.dirty_physical.push(physical);
+            changed_rows += 1;
         }
-        let changed_rows = self.valid_slots.len();
         if changed_rows == 0 {
-            return Ok(InstanceUploadReport {
+            return InstanceUploadReport {
                 changed_rows,
                 dropped_invalid,
                 writes: 0,
                 bytes: 0,
-            });
+            };
         }
-        for (&slot, &row) in self.valid_slots.iter().zip(&self.staged) {
-            let logical = slot as usize;
-            let new_active = instances[logical].is_active();
-            let old_physical = self.slot_to_physical[logical];
-            if new_active != self.active_slots[logical] {
-                let (base, active) = if slot < self.override_base {
-                    (0, &mut self.active_count)
-                } else {
-                    (self.override_base, &mut self.active_overrides)
-                };
-                let boundary = if new_active {
-                    let next = base + *active;
-                    *active += 1;
-                    next
-                } else {
-                    *active -= 1;
-                    base + *active
-                };
-                swap_physical(
-                    &mut self.packed,
-                    &mut self.physical_to_slot,
-                    &mut self.slot_to_physical,
-                    &mut self.dirty_physical,
-                    old_physical,
-                    boundary,
-                );
-            }
-            let physical = self.slot_to_physical[logical];
-            self.packed[physical as usize] = row;
-            self.active_slots[logical] = new_active;
-            self.dirty_physical.push(physical);
-        }
-        // Stable all-active scenes preserve logical order. Avoid sorting the
-        // common sparse-motion path; churn can disorder physical rows.
-        if self
-            .dirty_physical
-            .windows(2)
-            .any(|pair| pair[0] >= pair[1])
-        {
-            self.dirty_physical.sort_unstable();
-            self.dirty_physical.dedup();
-        }
+        // Stable all-active scenes preserve logical order. Churn can disorder it.
+        order_dirty(&mut self.dirty_physical, &mut self.dirty_words);
         build_runs(&self.dirty_physical, &mut self.gaps, &mut self.runs);
         let mut bytes = 0;
         for run in &self.runs {
@@ -348,18 +343,41 @@ impl InstanceUpload {
             );
             bytes += rows.len();
         }
-        for (&slot, &two_sided) in self.valid_slots.iter().zip(&self.staged_two_sided) {
-            let index = slot as usize;
-            self.active_two_sided -= usize::from(self.two_sided[index]);
-            self.active_two_sided += usize::from(two_sided);
-            self.two_sided[index] = two_sided;
-        }
-        Ok(InstanceUploadReport {
+        InstanceUploadReport {
             changed_rows,
             dropped_invalid,
             writes: self.runs.len(),
             bytes,
-        })
+        }
+    }
+
+    /// Grow or shrink just the changed row's partition. The caller overwrites
+    /// the boundary, so only its displaced owner needs to move.
+    fn move_to_boundary(&mut self, slot: u32, old: u32, new_active: bool) -> u32 {
+        let (base, active) = if slot < self.override_base {
+            (0, &mut self.active_count)
+        } else {
+            (self.override_base, &mut self.active_overrides)
+        };
+        let boundary = if new_active {
+            let next = base + *active;
+            *active += 1;
+            next
+        } else {
+            *active -= 1;
+            base + *active
+        };
+        if old != boundary {
+            let from = boundary as usize;
+            let to = old as usize;
+            let displaced = self.physical_to_slot[from];
+            self.packed[to] = self.packed[from];
+            self.physical_to_slot.swap(from, to);
+            self.slot_to_physical[slot as usize] = boundary;
+            self.slot_to_physical[displaced as usize] = old;
+            self.dirty_physical.push(old);
+        }
+        boundary
     }
 }
 
@@ -382,26 +400,29 @@ pub(super) fn determinant(instance: &InstanceRecord) -> f64 {
         + a[2] * (b[0] * c[1] - b[1] * c[0])
 }
 
-fn swap_physical(
-    packed: &mut [InstanceRecord],
-    physical_to_slot: &mut [u32],
-    slot_to_physical: &mut [u32],
-    dirty_physical: &mut Vec<u32>,
-    first: u32,
-    second: u32,
-) {
-    if first == second {
+/// Keep sparse edits proportional to their footprint. Once edits outnumber
+/// the words in the table, mark a bitmap and visit each destination once.
+fn order_dirty(dirty: &mut Vec<u32>, words: &mut [u64]) {
+    if dirty.windows(2).all(|pair| pair[0] < pair[1]) {
         return;
     }
-    let a = first as usize;
-    let b = second as usize;
-    let slot_a = physical_to_slot[a];
-    let slot_b = physical_to_slot[b];
-    physical_to_slot.swap(a, b);
-    slot_to_physical[slot_a as usize] = second;
-    slot_to_physical[slot_b as usize] = first;
-    packed.swap(a, b);
-    dirty_physical.extend([first, second]);
+    if dirty.len() < words.len() || dirty.len() <= MAX_PARTIAL_WRITES {
+        dirty.sort_unstable();
+        dirty.dedup();
+        return;
+    }
+    for &row in dirty.iter() {
+        words[row as usize / 64] |= 1 << (row % 64);
+    }
+    dirty.clear();
+    for (index, word) in words.iter_mut().enumerate() {
+        let start = u32::try_from(index).expect("instance indices fit in u32") * 64;
+        let mut mask = std::mem::take(word);
+        while mask != 0 {
+            dirty.push(start + mask.trailing_zeros());
+            mask &= mask - 1;
+        }
+    }
 }
 
 /// Cover the dirty rows with at most [`MAX_PARTIAL_WRITES`] writes. A write
@@ -446,6 +467,16 @@ fn build_runs(dirty: &[u32], gaps: &mut Vec<u32>, runs: &mut Vec<Range<u32>>) {
         }
     }
     runs.push(start..last + 1);
+    if gaps.len() > kept && runs.len() == MAX_PARTIAL_WRITES {
+        let payload = runs.iter().map(ExactSizeIterator::len).sum::<usize>();
+        let extra = (last - first + 1) as usize - payload;
+        if extra <= payload / DENSE_OVERHEAD_DIVISOR
+            && extra <= kept * DENSE_BYTES_PER_WRITE / abi::INSTANCE_BYTES
+        {
+            runs.truncate(1);
+            runs[0].end = last + 1;
+        }
+    }
 }
 
 // Two padded normal components carry the renderer-owned world and mesh widths.

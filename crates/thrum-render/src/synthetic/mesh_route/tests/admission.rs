@@ -113,10 +113,60 @@ fn invalid_selections_are_refused_and_a_valid_one_prepares() {
     );
     let valid = with(vec![triangle()], vec![Cube, Mesh(0), Cube]);
     assert_eq!(prepare(&valid).ok(), Some(true), "the bucket route");
+    refused_edits_keep_mesh_and_bounds(&gpu, valid);
     let large = with(vec![large], vec![Cube, Mesh(0), Cube]);
     assert_eq!(
         prepare(&large).ok(),
         Some(true),
         "within the coordinate limit"
     );
+}
+
+/// A failed upload must leave the slot's mesh and caster aligned with its packed row.
+fn refused_edits_keep_mesh_and_bounds(gpu: &super::Gpu, mut scene: SyntheticScene) {
+    let mut prepared = gpu.prepare(&scene, None);
+    let owner = |prepared: &PreparedSynthetic| {
+        let route = prepared.bucket_route.as_ref().expect("bucket route");
+        let (rows, places) = prepared.instance_upload.placed_rows();
+        (
+            route.mesh_for_slot(0),
+            prepared.caster_boxes.as_ref().expect("mesh bounds")[0],
+            rows[places[0] as usize],
+            route
+                .segments()
+                .iter()
+                .map(|segment| segment.len)
+                .sum::<u32>(),
+        )
+    };
+    let initial = owner(&prepared);
+    scene.instances[0].set_mesh(Some(0));
+    for edit in [&[0, 0][..], &[0, 2, 1], &[0, 3]] {
+        assert!(matches!(
+            prepared.upload_instances(&gpu.queue, &scene.instances, edit),
+            Err(RenderError::InvalidInstanceUpdate)
+        ));
+        assert_eq!(owner(&prepared), initial, "rejected edit list {edit:?}");
+    }
+    assert!(matches!(
+        prepared.upload_instances(&gpu.queue, &scene.instances[..2], &[0]),
+        Err(RenderError::InstanceCountMismatch)
+    ));
+    assert_eq!(owner(&prepared), initial, "short table");
+    let mut malformed = scene.instances.clone();
+    malformed[0].deactivate();
+    malformed[0].current[0][0] = f32::NAN;
+    let report = prepared
+        .upload_instances(&gpu.queue, &malformed, &[0])
+        .expect("drop just the malformed record");
+    assert_eq!((report.dropped_invalid, report.changed_rows), (1, 0));
+    assert_eq!(owner(&prepared), initial, "malformed record");
+    let retry = prepared
+        .upload_instances(&gpu.queue, &scene.instances, &[0])
+        .expect("retry with a valid record");
+    assert_eq!((retry.dropped_invalid, retry.changed_rows), (0, 1));
+    let current = owner(&prepared);
+    assert_ne!(current.0, initial.0);
+    assert_ne!(current.1, initial.1);
+    assert_eq!(current.2.mesh(), Some(0));
 }

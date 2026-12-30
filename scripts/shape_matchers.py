@@ -414,11 +414,12 @@ def end_brace(code, start):
     return len(code)
 
 
-def feature_forwarding(root, only, known, sources):
-    """Match the protocols and the table wherever they live in the renderer."""
+def feature_forwarding(root, only, known, sources, test_only):
+    """Match protocols and their table in the renderer's production modules."""
     def source(path):
-        return path.startswith(RENDER_SOURCE) and path.endswith(".rs") and not test_file(path)
+        return path.startswith(RENDER_SOURCE) and path.endswith(".rs")
 
+    # Losing a forwarder to a deletion or a new test gate matters to the live protocol.
     if only is not None and not any(map(source, only)):
         return
 
@@ -439,6 +440,8 @@ def feature_forwarding(root, only, known, sources):
                 depth += 1 if part[0] == "{" else -1
 
     for path in filter(source, known):
+        if path in test_only:
+            continue
         text = sources.text(path)
         if "Feature" not in text or not ("trait" in text or "FeatureTable" in text or "FeatureViews" in text):
             continue

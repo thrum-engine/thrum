@@ -161,9 +161,10 @@ fn members_follow_upload_activity_churn() {
                 let instance = &mut instances[slot as usize];
                 instance.set_generation(u32::from(!instance.is_active()));
             }
-            upload
-                .replace(&queue, &instances, &changed, None)
-                .expect("replace");
+            let edits = upload.edits(&instances, &changed).expect("valid edits");
+            let report = upload.replace(&queue, edits, None);
+            assert_eq!(report.changed_rows, changed.len());
+            assert_eq!(report.dropped_invalid, 0);
         }
         for (slot, instance) in (0..count).zip(&instances) {
             let key = instance

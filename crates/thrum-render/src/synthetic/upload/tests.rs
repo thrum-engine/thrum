@@ -170,3 +170,56 @@ fn spend_cuts_on_wide_ties_only_after_reserving_wider_gaps() {
         assert_eq!(rows, dirty.len() + bridged * (stride as usize - 1));
     }
 }
+
+#[test]
+fn dirty_destinations_match_sorted_unique_addresses_on_every_reuse() {
+    // All four boundaries and the short final word can be revisited by a
+    // displaced row. Sparse and already ordered edits share the same scratch.
+    let mut words = [0; 5];
+    for mut dirty in [
+        (0..257).rev().chain(0..257).collect::<Vec<_>>(),
+        vec![256, 64, 64, 0],
+        vec![0, 63, 64, 128, 255, 256],
+        (0..200).map(|i| (i * 181) % 257).collect(),
+        vec![],
+        vec![192; 257],
+    ] {
+        let mut expected = dirty.clone();
+        expected.sort_unstable();
+        expected.dedup();
+        super::order_dirty(&mut dirty, &mut words);
+        assert_eq!(dirty, expected);
+        assert_eq!(words, [0; 5]);
+    }
+    let mut sparse: Vec<_> = (0..80).rev().map(|i| i * 127).collect();
+    super::order_dirty(&mut sparse, &mut [0; 160]);
+    assert!(sparse.into_iter().eq((0..80).map(|i| i * 127)));
+}
+
+#[test]
+fn coalesce_dense_ranges_only_under_both_byte_caps_and_over_the_write_limit() {
+    for (groups, width, gap, writes) in [
+        // Each candidate cut spans ten untouched rows. The first upload
+        // barely exceeds the four-percent ceiling, the next fits.
+        (65, 240, 10, 64),
+        (65, 245, 10, 1),
+        // Eleven rows per saved write cost over two KiB even at high density.
+        (65, 320, 11, 64),
+        // An upload that already fits the write budget stays exact.
+        (64, 320, 10, 64),
+    ] {
+        let mut dirty = Vec::new();
+        for group in 0..groups {
+            let start = group * (width + gap);
+            dirty.extend(start..start + width);
+        }
+        let mut runs = Vec::new();
+        build_runs(&dirty, &mut Vec::new(), &mut runs);
+        assert_eq!(runs.len(), writes, "{groups} × {width}, gap {gap}");
+        let written = runs.iter().map(ExactSizeIterator::len).sum::<usize>();
+        let bridged = if writes == 1 { groups - 1 } else { groups - 64 };
+        assert_eq!(written, dirty.len() + (bridged * gap) as usize);
+        assert_eq!(runs[0].start, 0);
+        assert_eq!(runs.last().unwrap().end, groups * (width + gap) - gap);
+    }
+}

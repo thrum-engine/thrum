@@ -1407,7 +1407,13 @@ impl PreparedSynthetic {
             }
         }
         if let (Some(route), Some(boxes)) = (&mut self.bucket_route, &mut self.caster_boxes) {
-            route.follow_meshes(&self.mesh_arena, instances, changed_slots, boxes);
+            route.follow_meshes(
+                &self.mesh_arena,
+                &self.instance_upload,
+                instances,
+                changed_slots,
+                boxes,
+            );
         }
     }
 
@@ -1424,11 +1430,10 @@ impl PreparedSynthetic {
         instances: &[InstanceRecord],
         changed_slots: &[u32],
     ) -> Result<InstanceUploadReport, RenderError> {
+        let edits = self.instance_upload.edits(instances, changed_slots)?;
         self.follow_meshes(instances, changed_slots);
         let boxes = self.caster_boxes.as_deref();
-        let report = self
-            .instance_upload
-            .replace(queue, instances, changed_slots, boxes)?;
+        let report = self.instance_upload.replace(queue, edits, boxes);
         if let Some(shadow) = &self.shadow {
             let mut kept = shadow.kept();
             let rows = self.caster_rows();
@@ -1443,7 +1448,7 @@ impl PreparedSynthetic {
         }
         self.follow_surfaces(queue);
         if let Some(route) = &mut self.bucket_route {
-            route.update(queue, &self.instance_upload, instances, changed_slots)?;
+            route.update(queue, &self.instance_upload, changed_slots)?;
             if let Some(visibility) = &mut self.visibility {
                 visibility.set_member_counts(route.counts());
             }

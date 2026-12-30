@@ -447,23 +447,25 @@ impl BucketRoute {
     pub(super) fn follow_meshes(
         &mut self,
         arena: &MeshArena,
+        upload: &InstanceUpload,
         instances: &[InstanceRecord],
         changed_slots: &[u32],
         boxes: &mut [super::CasterBox],
     ) {
         for &slot in changed_slots {
-            let slot = slot as usize;
+            let index = slot as usize;
             let Some((instance, &prepared)) =
-                instances.get(slot).zip(self.prepared_meshes.get(slot))
+                instances.get(index).zip(self.prepared_meshes.get(index))
             else {
                 continue;
             };
             let mesh = drawn_mesh(instance, prepared);
-            if mesh != self.slot_meshes[slot]
+            if mesh != self.slot_meshes[index]
+                && upload.accepted_row(slot, instance).is_some()
                 && let Some(row) = arena.row(mesh)
             {
-                self.slot_meshes[slot] = mesh;
-                boxes[slot] = super::CasterBox::from_mesh(row);
+                self.slot_meshes[index] = mesh;
+                boxes[index] = super::CasterBox::from_mesh(row);
             }
         }
     }
@@ -476,7 +478,6 @@ impl BucketRoute {
         &mut self,
         queue: &wgpu::Queue,
         upload: &InstanceUpload,
-        instances: &[InstanceRecord],
         changed_slots: &[u32],
     ) -> Result<(), RenderError> {
         let every: Vec<u32>;
@@ -485,12 +486,16 @@ impl BucketRoute {
             every = (0..).take(self.slot_meshes.len()).collect();
             changed_slots = &every;
         }
+        // The uploaded table owns the valid row, including after a dropped edit
+        // or a material update that re-keys otherwise omitted slots.
+        let (rows, places) = upload.placed_rows();
         for &slot in changed_slots {
-            let (mesh, instance) = self
+            let (mesh, &physical) = self
                 .slot_meshes
                 .get(slot as usize)
-                .zip(instances.get(slot as usize))
+                .zip(places.get(slot as usize))
                 .ok_or(RenderError::InvalidInstanceUpdate)?;
+            let instance = &rows[physical as usize];
             self.buckets
                 .set(slot, Self::key(*mesh, instance, self.parts.of(instance)))
                 .map_err(bucket_error)?;

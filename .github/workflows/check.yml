@@ -44,6 +44,8 @@ jobs:
         run: python3 scripts/repo_check.py --isolated-tests
       - name: Verify the four WebGPU limits, graph ranges and shader contracts
         run: python3 scripts/repo_check.py --stage-budgets
+      - name: Require bounded simulation and lake uploads, save compatibility and the digest witness
+        run: python3 scripts/repo_check.py --work-budgets
   # The whole check compiles every crate, which is much for a small machine. Start it by hand until it has proved itself.
   check:
     if: github.event_name == 'workflow_dispatch'

@@ -1,4 +1,4 @@
-//! Camera-free Metal proof of the map sampled by the surface shader.
+//! Upload budgets on a validation device and camera-free Metal readings of the same map.
 use crate::probe_support;
 use probe_support as support;
 
@@ -238,7 +238,7 @@ fn stage_ramp(gpu: &thrum_test_support::Opened) {
 }
 
 // Opposite ends of the mask, a one-ULP saddle and two independent shores.
-fn lake_slots(gpu: &thrum_test_support::Opened) {
+fn two_basins() -> thrum_water_model::Map {
     use thrum_water_model::{Bed, BodyKind, Chart, LakeCut, Map, Profile};
     let mut bed = Vec::new();
     let mut levels = Vec::new();
@@ -281,6 +281,35 @@ fn lake_slots(gpu: &thrum_test_support::Opened) {
     )
     .expect("two basins");
     map.install_lakes(cuts).expect("lake cuts");
+    map
+}
+
+#[test]
+fn moving_either_lake_writes_no_survey_texels() {
+    // Exercise the real map writer on CI as well as the sampling proof on Metal.
+    let (device, queue) = thrum_test_support::device_without_gpu();
+    let mut map = two_basins();
+    let mut products = thrum_water::map_gpu::MapGpu::new(&device, &queue, &map).expect("GPU map");
+    let mut stages = [0.; 64];
+    for (slot, level) in [
+        (0, -0.5),
+        (63, -0.125),
+        (0, -0.125),
+        (0, (-0.125_f32).next_up()),
+        (63, -0.25),
+        (63, -0.5),
+        (0, -0.5),
+    ] {
+        stages[slot] = level;
+        map.set_lake_stages((1 << 63) | 1, stages)
+            .expect("valid levels");
+        assert_eq!(products.write_display(&queue, &map).expect("display"), 0);
+        assert_eq!(products.lake_stage_upload_bytes(), 0);
+    }
+}
+
+fn lake_slots(gpu: &thrum_test_support::Opened) {
+    let mut map = two_basins();
     let mut products =
         thrum_water::map_gpu::MapGpu::new(&gpu.device, &gpu.queue, &map).expect("GPU map");
     let points: Vec<_> = (0..=208_i16)

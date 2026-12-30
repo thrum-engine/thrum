@@ -27,7 +27,13 @@ pub(super) fn run() -> crate::TaskResult {
         Sha256::digest(include_bytes!("shape_syntax.rs"))
     )?;
     for line in io::stdin().lock().lines() {
-        let source: String = serde_json::from_str(&line?)?;
+        let line = line?;
+        // A caller running many small checks can request the complete replies so far.
+        if line.is_empty() {
+            out.flush()?;
+            continue;
+        }
+        let source: String = serde_json::from_str(&line)?;
         let facts = parse(&source)
             .unwrap_or_else(|e| json!({"error": e.to_string(), "line":e.span().start().line}));
         serde_json::to_writer(&mut out, &facts)?;
@@ -738,7 +744,8 @@ impl<'a> Visit<'a> for Scanner<'a> {
         }
         if self.depth == 0 {
             let ident = match node {
-                Item::Const(i) => Some(&i.ident),
+                // An anonymous const contributes references, but it never binds a name.
+                Item::Const(i) if i.ident != "_" => Some(&i.ident),
                 Item::Enum(i) => Some(&i.ident),
                 Item::Fn(i) => Some(&i.sig.ident),
                 Item::Macro(i) => i.ident.as_ref(),

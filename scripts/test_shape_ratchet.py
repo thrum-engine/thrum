@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,11 +12,25 @@ from unittest.mock import patch
 import shape_rules as shapes
 
 
+def setUpModule():
+    unittest.enterModuleContext(shapes.rust_imports.parser_session())
+
+
 class Ratchet(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.initial = Path(directory.name) / "initial"
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name) / "repo"
+        # Every test gets an independent, writable Git history, starting at the same real commit.
+        if self.initial.exists():
+            shutil.copytree(self.initial, self.root)
+            return
         self.root.mkdir()
         self.git("init", "-q")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -24,9 +39,10 @@ class Ratchet(unittest.TestCase):
         self.write("crates/engine/src/lib.rs", 'pub fn first() -> Result<(), String> { todo!() }')
         self.assertEqual(self.tighten(), [])
         self.commit()
+        shutil.copytree(self.root, self.initial)
 
     def git(self, *args):
-        return subprocess.check_output(["git", "-C", str(self.root), *args], text=True, stderr=subprocess.STDOUT)
+        return subprocess.check_output(["git", "-C", str(self.root), "-c", "maintenance.auto=false", *args], text=True, stderr=subprocess.STDOUT)
 
     def write(self, relative, text):
         path = self.root / relative
