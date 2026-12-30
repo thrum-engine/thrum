@@ -909,6 +909,14 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
         .iter()
         .flat_map(|(_, fields)| types(fields))
         .collect();
+    let surface_bytes = variants.iter().map(|(_, fields)| {
+        let types = types(fields);
+        quote! { (
+            0_usize #(.saturating_add(<#types as ::thrum::Data>::__SURFACE_STORAGE))*,
+            0_usize #(.saturating_add(::core::mem::size_of::<#types>()
+               .saturating_sub(<#types as ::thrum::Data>::__SURFACE_STORAGE)))*,
+        ) }
+    });
     let variant_sizes = variants.iter().map(|(_, fields)| {
         let types = types(fields);
         quote!(0_usize #(.saturating_add(<#types as ::thrum::Data>::MAX_ENCODED_BYTES))*)
@@ -984,6 +992,7 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
             const SAVED_WITH_CONTENT_PATHS: u128 = ::thrum::__derive::schema_id(
                 #shape, &[#(<#saved_types as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS),*],
             );
+            const __SURFACE_STORAGE: usize = ::thrum::__derive::surface_storage::<Self>(&[#(#surface_bytes),*]);
             const MAX_ENCODED_BYTES: usize = {
                 let mut largest = 0_usize;
                 #(let size = #variant_sizes; if size > largest { largest = size; })*

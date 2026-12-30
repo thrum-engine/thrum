@@ -5,6 +5,7 @@ use crate::definition::{
 use std::{any::TypeId, mem::size_of};
 
 use super::SaveCheck;
+mod rows;
 use crate::{
     Data, Entity, Error, Prefab, Result, Transform2d, Transform3d,
     data::{DataReader, DataWriter},
@@ -13,6 +14,7 @@ use crate::{
     rule::access::Column,
     runtime::ValueRef,
 };
+use rows::{KeptRow, Rows};
 
 #[doc(hidden)]
 pub struct At<const INDEX: usize>;
@@ -115,18 +117,8 @@ prefabs!(A Ia 0, B Ib 1, C Ic 2, D Id 3, E Ie 4, F If 5);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kept<N> {
     names: Vec<String>,
-    rows: Vec<KeptRow<N>>,
+    rows: Rows<N>,
     error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct KeptRow<N> {
-    name: u32,
-    key: u32,
-    parent: Option<u32>,
-    disabled: bool,
-    position: Option<(Option<Transform2d>, Option<Transform3d>)>,
-    value: N,
 }
 
 impl<N> Kept<N> {
@@ -138,7 +130,7 @@ impl<N> Kept<N> {
     pub const fn none() -> Self {
         Self {
             names: Vec::new(),
-            rows: Vec::new(),
+            rows: Rows::Values(Vec::new()),
             error: None,
         }
     }
@@ -153,18 +145,14 @@ impl<N> Kept<N> {
         Kept {
             names: self.names,
             error: self.error,
-            rows: self
-                .rows
-                .into_iter()
-                .map(|row| KeptRow {
-                    name: row.name,
-                    key: row.key,
-                    parent: row.parent,
-                    disabled: row.disabled,
-                    position: row.position,
-                    value: convert(row.value),
-                })
-                .collect(),
+            rows: self.rows.map(|row| KeptRow {
+                name: row.name,
+                key: row.key,
+                parent: row.parent,
+                disabled: row.disabled,
+                position: row.position,
+                value: convert(row.value),
+            }),
         }
     }
 
@@ -263,15 +251,15 @@ impl<N: Data + Fields> Kept<N> {
             writer.digest.bytes(name.as_bytes());
         }
         length(self.rows.len())?.write(writer);
-        for row in &self.rows {
+        self.rows.visit(|row| {
             row.name.write(writer);
             row.key.write(writer);
             row.parent.write(writer);
             row.disabled.write(writer);
             row.position.write(writer);
             row.value.write(writer);
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     #[doc(hidden)]
@@ -302,32 +290,7 @@ impl<N: Data + Fields> Kept<N> {
             names.push(String::from_utf8(bytes).map_err(|_| invalid("kept name is not UTF-8"))?);
         }
         let count = super::read_save_data::<u32>(reader, field)? as usize;
-        // Decoded rows are larger than their wire representation. Charge their
-        // full host size before allocating, within the reader's separate heap budget.
-        reader
-            .0
-            .charge_allocation(count.saturating_mul(size_of::<KeptRow<N>>()))
-            .map_err(|_| invalid("too many kept entities"))?;
-        let mut rows = Vec::with_capacity(count);
-        for _ in 0..count {
-            let name = super::read_save_data(reader, field)?;
-            let key = super::read_save_data(reader, field)?;
-            let parent = super::read_save_data(reader, field)?;
-            let disabled = super::read_save_data(reader, field)?;
-            let position = super::read_save_data(reader, field)?;
-            let value = super::read_save_data(reader, field)?;
-            if name as usize >= names.len() {
-                return Err(invalid("a kept entity has no prefab name"));
-            }
-            rows.push(KeptRow {
-                name,
-                key,
-                parent,
-                disabled,
-                position,
-                value,
-            });
-        }
+        let rows = Rows::read(field, reader, count, names.len())?;
         Ok(Self {
             names,
             rows,
@@ -372,11 +335,11 @@ impl<N: Data + Fields> Kept<N> {
                 ));
             }
         }
-        for row in &self.rows {
+        self.rows.visit(|row| {
             check.data(field, &row.value)?;
             check.data(field, &row.position)?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     #[doc(hidden)]
@@ -387,7 +350,7 @@ impl<N: Data + Fields> Kept<N> {
     /// thrum::Kept::<()>::none().__links(&mut family);
     /// ```
     pub fn __links(&self, out: &mut Vec<(u32, Option<u32>)>) {
-        out.extend(self.rows.iter().map(|row| (row.key, row.parent)));
+        self.rows.links(out);
     }
 
     #[doc(hidden)]
@@ -401,7 +364,7 @@ impl<N: Data + Fields> Kept<N> {
             return Err(Error::invalid(field, error));
         }
         out.remember(&self.names);
-        for row in &self.rows {
+        self.rows.visit(|row| {
             let name = self
                 .names
                 .get(row.name as usize)
@@ -417,8 +380,8 @@ impl<N: Data + Fields> Kept<N> {
                 position: row.position,
                 fields,
             });
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
@@ -453,6 +416,7 @@ impl Keep<'_> {
     )]
     pub fn all<N: Data + KeptComponents, I>(&self, prefabs: impl KeptPrefabs<N, I>) -> Kept<N> {
         let mut kept = Kept::none();
+        let mut captured = Vec::new();
         let mut names = Vec::new();
         prefabs.names(&mut |name, key| {
             if !names.contains(&key) {
@@ -478,7 +442,7 @@ impl Keep<'_> {
                 kept.error = Some("too many prefab names in one field".into());
                 break;
             };
-            kept.rows.push(KeptRow {
+            captured.push(KeptRow {
                 name,
                 key: row.key,
                 parent: row.parent,
@@ -487,6 +451,7 @@ impl Keep<'_> {
                 position: row.position,
             });
         }
+        kept.rows = Rows::Values(captured);
         kept
     }
 }
@@ -639,7 +604,7 @@ impl ReadOnly for Keep<'_> {}
 
 #[cfg(test)]
 mod tests {
-    use super::{Kept, KeptRow};
+    use super::{Kept, KeptRow, Rows};
     use crate::prelude::*;
 
     #[derive(Save)]
@@ -652,16 +617,18 @@ mod tests {
         Mini {
             coins: Kept {
                 names: vec!["coin".to_owned()],
-                rows: (0..80)
-                    .map(|key| KeptRow {
-                        name: 0,
-                        key,
-                        parent: None,
-                        disabled: false,
-                        position: None,
-                        value: (),
-                    })
-                    .collect(),
+                rows: Rows::Values(
+                    (0..80)
+                        .map(|key| KeptRow {
+                            name: 0,
+                            key,
+                            parent: None,
+                            disabled: false,
+                            position: None,
+                            value: (),
+                        })
+                        .collect(),
+                ),
                 error: None,
             },
         }
@@ -691,16 +658,18 @@ mod tests {
         fn packs<T: Copy>(count: u32, value: T) -> Kept<T> {
             Kept {
                 names: vec!["pack".to_owned()],
-                rows: (0..count)
-                    .map(|key| KeptRow {
-                        name: 0,
-                        key,
-                        parent: None,
-                        disabled: false,
-                        position: None,
-                        value,
-                    })
-                    .collect(),
+                rows: Rows::Values(
+                    (0..count)
+                        .map(|key| KeptRow {
+                            name: 0,
+                            key,
+                            parent: None,
+                            disabled: false,
+                            position: None,
+                            value,
+                        })
+                        .collect(),
+                ),
                 error: None,
             }
         }
@@ -758,14 +727,14 @@ mod tests {
     fn item(key: u32, parent: Option<u32>) -> Kept<()> {
         Kept {
             names: vec!["coin".to_string()],
-            rows: vec![KeptRow {
+            rows: Rows::Values(vec![KeptRow {
                 key,
                 parent,
                 name: 0,
                 disabled: false,
                 position: None,
                 value: (),
-            }],
+            }]),
             error: None,
         }
     }

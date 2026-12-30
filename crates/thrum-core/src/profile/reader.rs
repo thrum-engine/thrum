@@ -107,6 +107,19 @@ impl<'a> StateReader<'a> {
         Ok(())
     }
 
+    /// The original slice yet to be decoded. Compare its length before and
+    /// after reading a record to retain just that record's validated bytes.
+    #[must_use]
+    pub const fn unread(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// The remaining limit for a checked record that will be read again.
+    #[must_use]
+    pub const fn remaining_budget(&self) -> usize {
+        self.budget
+    }
+
     /// Whether the caller has consumed exactly one complete payload.
     #[must_use]
     pub const fn is_finished(&self) -> bool {

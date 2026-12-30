@@ -106,6 +106,15 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[doc(hidden)]
     const SAVED_WITH_CONTENT_PATHS: u128 = Self::SAVED_ID;
 
+    /// Additional room for per-instance shader values in an expanded row.
+    /// This affects only checkpoint storage, never the authored field bytes.
+    /// ```
+    /// use thrum::Data;
+    /// assert_eq!(u32::__SURFACE_STORAGE, 0);
+    /// ```
+    #[doc(hidden)]
+    const __SURFACE_STORAGE: usize = 0;
+
     /// Maximum bytes in the portable representation, if bounded.
     /// ```
     /// use thrum::Data;
@@ -231,6 +240,34 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     fn provided() -> Option<Self> {
         None
     }
+}
+
+/// Bound the part of a kept row due to extra shader inputs. Each variant
+/// reports its possible expansion and the minimum size of its other fields.
+/// Include array element padding. A smaller painted variant cannot discount
+/// an unrelated larger one.
+///
+/// ```
+/// assert_eq!(thrum::__derive::surface_storage::<u128>(&[(8, 0), (0, 16)]), 0);
+/// ```
+#[doc(hidden)]
+pub const fn surface_storage<T>(variants: &[(usize, usize)]) -> usize {
+    let (mut extra, mut floor) = (0, 0);
+    let mut at = 0;
+    while at < variants.len() {
+        let (growth, fields) = variants[at];
+        if growth > extra {
+            extra = growth;
+        }
+        if fields > floor {
+            floor = fields;
+        }
+        at += 1;
+    }
+    let padding = align_of::<T>() - 1;
+    let stride = extra.saturating_add(padding) & !padding;
+    let cap = size_of::<T>().saturating_sub(floor.saturating_add(padding) & !padding);
+    if stride < cap { stride } else { cap }
 }
 
 pub(crate) use crate::ids::schema_hash;
@@ -435,6 +472,7 @@ pub(crate) struct SaveTick {
 
 /// The lookups a decoder may ask of the destination. It cannot reach the program.
 pub(crate) trait ImageSource: Send + Sync {
+    fn retain_for_save(&self) -> Option<std::sync::Arc<dyn ImageSource>>;
     fn has_record(&self, kind: std::any::TypeId, key: u128) -> bool;
     fn asset_name(&self, id: u128) -> Option<&'static str>;
     #[cfg(not(thrum_flat))]
@@ -713,6 +751,7 @@ impl Data for () {
 impl SceneType for () {}
 
 impl<T: Data> Data for Option<T> {
+    const __SURFACE_STORAGE: usize = T::__SURFACE_STORAGE;
     const SCHEMA: &'static str = "Option";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::SCHEMA_ID]);
     const SPATIAL: bool = T::SPATIAL;
@@ -821,6 +860,7 @@ impl<T: Data> Data for Option<T> {
 }
 
 impl<T: Data, const N: usize> Data for [T; N] {
+    const __SURFACE_STORAGE: usize = T::__SURFACE_STORAGE.saturating_mul(N);
     const SCHEMA: &'static str = "array";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[N as u128, T::SCHEMA_ID]);
     const SPATIAL: bool = T::SPATIAL;
@@ -929,6 +969,10 @@ impl<T: Data, const N: usize> Data for [T; N] {
 macro_rules! tuple_data {
     ($($($ty:ident $index:tt),+);+ $(;)?) => {$(
         impl<$($ty: Data),+> Data for ($($ty,)+) {
+            const __SURFACE_STORAGE: usize = surface_storage::<Self>(&[(
+                0_usize $(.saturating_add($ty::__SURFACE_STORAGE))+,
+                0_usize $(.saturating_add(size_of::<$ty>().saturating_sub($ty::__SURFACE_STORAGE)))+,
+            )]);
             const SCHEMA: &'static str = stringify!(($($ty,)+));
             const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[$($ty::SCHEMA_ID,)+]);
             const SPATIAL: bool = false $(|| $ty::SPATIAL)+;

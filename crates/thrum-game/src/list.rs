@@ -277,6 +277,7 @@ impl<T, const N: usize> IndexMut<usize> for List<T, N> {
 }
 
 impl<T: Data, const N: usize> Data for List<T, N> {
+    const __SURFACE_STORAGE: usize = <[Option<T>; N]>::__SURFACE_STORAGE;
     const SCHEMA: &'static str = "thrum::List";
     const SCHEMA_ID: u128 = schema_id(Self::SCHEMA, &[T::SCHEMA_ID, N as u128]);
     const SPATIAL: bool = T::SPATIAL;

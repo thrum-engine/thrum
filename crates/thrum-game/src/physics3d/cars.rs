@@ -510,6 +510,7 @@ impl Car {
 }
 
 impl Data for Car {
+    const __SURFACE_STORAGE: usize = Model::__SURFACE_STORAGE;
     const SPATIAL: bool = true;
     const SCHEMA: &'static str = "thrum::Car";
     const FORMER_SCHEMA: &'static str =

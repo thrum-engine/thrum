@@ -586,7 +586,7 @@ pub mod __derive {
 
     pub use crate::data::{
         DataReader, DataWriter, FrameComponent, InvalidData, PlayerSeats, WritableComponent,
-        schema_id,
+        schema_id, surface_storage,
     };
     pub use crate::execution::params::{
         Context, ControlArgument, Param, ParameterList, ReadContext, ReadOnly, StepWork,

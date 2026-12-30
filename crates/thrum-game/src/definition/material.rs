@@ -274,6 +274,7 @@ const _: () = assert!(crate::ViewName::MAX_ENCODED_BYTES < Laid::MAX_ENCODED_BYT
 /// The first byte is the one that said, before there were surfaces, whether a material was an asset's
 /// own. One with a shader starts with another byte, so that every other material is kept as it was.
 impl Data for Cover {
+    const __SURFACE_STORAGE: usize = size_of::<Self>() - size_of::<Under>();
     const SCHEMA: &'static str = "thrum::__internal::model::Cover";
     const FORMER_SCHEMA: &'static str = "thrum::Cover";
     const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);

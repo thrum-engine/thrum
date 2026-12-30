@@ -34,6 +34,9 @@ pub(super) trait Table: Any + Send + Sync {
 /// let _ = thrum::__derive::ContentCatalog::default();
 /// ```
 pub struct Catalog {
+    // A stored checkpoint can outlive the session that checked it. Its
+    // typed decoder keeps the same published links, never a live game.
+    published: std::sync::Weak<Self>,
     #[cfg(feature = "dev")]
     pub(crate) layers: crate::ids::layer::LayerNames,
     pub(crate) labels: Arc<crate::ids::model::Names>,
@@ -54,6 +57,9 @@ pub struct Catalog {
 type MatchRecord = (std::borrow::Cow<'static, str>, u128, String);
 
 impl crate::data::ImageSource for Catalog {
+    fn retain_for_save(&self) -> Option<Arc<dyn crate::data::ImageSource>> {
+        Some(self.published.upgrade()?)
+    }
     fn has_record(&self, kind: TypeId, key: u128) -> bool {
         self.has_record(kind, key)
     }
@@ -198,7 +204,10 @@ impl Catalog {
             table.validate_game(&self)?;
         }
         self.spellings = BTreeMap::new();
-        Ok(Arc::new(self))
+        Ok(Arc::new_cyclic(|published| {
+            self.published = std::sync::Weak::clone(published);
+            self
+        }))
     }
 }
 
