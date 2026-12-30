@@ -20,6 +20,19 @@ impl MeshId {
     /// selects it by index-buffer offset alone, as the fixture always has.
     pub(in crate::synthetic) const CUBE_REVERSED: Self = Self(1);
 
+    /// The orthographic diagnostic looks from -Z while retaining XY as clip XY.
+    /// Both cube rows share vertices. Its opposite winding uses the second index range.
+    pub(in crate::synthetic) fn cube_for(projection: crate::synthetic::view::Projection) -> Self {
+        if matches!(
+            projection,
+            crate::synthetic::view::Projection::OrthographicFixture
+        ) {
+            Self::CUBE_REVERSED
+        } else {
+            Self::CUBE
+        }
+    }
+
     /// Rows before the scene's own meshes.
     pub(super) const BUILT_IN: usize = 2;
 

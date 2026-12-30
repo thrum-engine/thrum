@@ -1,6 +1,9 @@
 //! Direct the primary-ray diagnostic to the output, and reflected radiance
 //! to the scene colour that still passes through tone mapping.
 
+#[cfg(all(feature = "creation-counters", target_os = "macos"))]
+mod diagnostics;
+
 use super::{SceneContext, raytrace::TracedView};
 use crate::{
     error::RenderError,

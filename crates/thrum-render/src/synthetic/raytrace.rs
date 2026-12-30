@@ -8,14 +8,18 @@ use crate::graph::PassBody;
 use crate::pass_key::PassKey;
 use std::sync::Mutex;
 
-use super::mesh_arena::{MeshArena, MeshId};
-use super::{PreparedSynthetic, RenderError, SceneFamily, mesh_rows::live::LiveRows};
-use crate::capabilities::DeviceContext;
-use crate::graph::{
-    Access, AccessKind, FrameGraph, GraphError, PassKind, PassScope, ResourceDescriptor,
-    ResourceId, ResourceScope,
+use super::mesh_arena::MeshArena;
+use super::{
+    lamp_shadows::LampShadows,
+    mesh_rows::live::LiveRows,
+    shadow::{CasterBox, caster::caster_box},
 };
-use crate::graph_record::RecordBinding;
+use crate::capabilities::DeviceContext;
+use crate::error::RenderError;
+use crate::graph::{
+    Access, AccessKind, FrameGraph, GraphError, PassScope, ResourceDescriptor, ResourceId,
+    ResourceScope,
+};
 use mesh::MeshStructure;
 
 pub(super) mod ambient;
@@ -30,6 +34,8 @@ mod structure;
 use structure::create_tlas;
 pub(crate) mod program;
 pub(super) mod radiance;
+pub(super) mod rows;
+use rows::{RayRows, transform};
 pub(super) mod soft;
 mod view;
 pub use compute::RayShape;
@@ -140,20 +146,27 @@ pub(super) async fn prepare(
     }
 }
 
-pub(super) fn binding(id: usize) -> RecordBinding<SceneFamily> {
-    RecordBinding::<SceneFamily>::new(id, PassKind::AccelerationBuild, |frame, _| {
-        frame
-            .prepared
-            .record_ray_structure(frame.encoder, frame.contribution.as_deref())
-    })
-}
-
 /// A same-device candidate's snapshot of prepared meshes and build observation.
 #[derive(Clone)]
 pub(crate) struct RetainedRayMeshes {
     meshes: Vec<MeshStructure>,
     #[cfg(all(feature = "creation-counters", target_os = "macos"))]
     probe: Option<RayBuildProbe>,
+}
+
+/// The lamps, visibility passes and hit table that consume the current structure.
+pub(super) struct Readers<'a> {
+    pub(super) sun: Option<&'a soft::SoftPipelines>,
+    pub(super) ambient: Option<&'a ambient::Pipelines>,
+    pub(super) lamps: Option<&'a LampShadows>,
+    pub(super) hits: Option<(&'a HitRadianceState, [[f32; 4]; 4])>,
+}
+
+/// Presented poses are measured against the last recording under the same history key.
+pub(super) struct Presentation<'a> {
+    pub(super) alpha: f32,
+    pub(super) key: Option<crate::history::HistoryKey>,
+    pub(super) caster_boxes: Option<&'a [CasterBox]>,
 }
 
 pub(super) struct SceneStructure {
@@ -185,6 +198,12 @@ struct SceneInstances {
 }
 
 impl SceneStructure {
+    fn instances(&self) -> Result<std::sync::MutexGuard<'_, SceneInstances>, RenderError> {
+        self.state
+            .lock()
+            .map_err(|_| RenderError::GraphPassMismatch)
+    }
+
     /// A diagnostic draw holds the recording lock across use of the retained TLAS group.
     pub(super) fn draw_view(
         &self,
@@ -194,10 +213,7 @@ impl SceneStructure {
         colour: crate::graph::GraphColorAttachment<'_>,
         recording: super::recording::PassRecording<'_>,
     ) -> Result<(), RenderError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
+        let mut state = self.instances()?;
         let SceneInstances {
             tlas, traced_group, ..
         } = &mut *state;
@@ -211,10 +227,7 @@ impl SceneStructure {
         &self,
         bind: impl FnOnce(&wgpu::Tlas) -> Result<wgpu::BindGroup, RenderError>,
     ) -> Result<wgpu::BindGroup, RenderError> {
-        let state = self
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
+        let state = self.instances()?;
         bind(&state.tlas)
     }
 
@@ -283,17 +296,19 @@ impl SceneStructure {
         encoder.build_acceleration_structures(builds, []);
     }
 
-    fn record(
+    pub(super) fn record(
         &self,
-        scene: &PreparedSynthetic,
-        arena: &MeshArena,
         encoder: &mut wgpu::CommandEncoder,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rows: &RayRows<'_>,
+        pending: Option<&LiveRows>,
+        pose: &Presentation<'_>,
+        readers: &Readers<'_>,
         contribution: Option<&dyn FeatureEntry>,
     ) -> Result<(), RenderError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
+        let arena = rows.arena;
+        let mut state = self.instances()?;
         let SceneInstances {
             tlas,
             count: previous_count,
@@ -312,10 +327,9 @@ impl SceneStructure {
         #[cfg(all(feature = "creation-counters", target_os = "macos"))]
         mesh_rows.clear();
         contributed_hits.clear();
-        let entity_count = scene.instance_upload.active_count() as usize;
+        let entity_count = rows.count();
         let mut carried = Vec::new();
         if let Some(contribution) = contribution {
-            let device = scene.capabilities.device();
             let limit = (device.limits().max_tlas_instance_count as usize - entity_count)
                 .min((MAX_IDENTITIES - self.slots) as usize);
             let mut instances = RayInstances(RayReceiver::Structure(StructureInstances {
@@ -341,9 +355,9 @@ impl SceneStructure {
             // The arena's slot capacity is already reserved. Round just the
             // placement addition so a few cooked meshes do not double it.
             let capacity = (self.slots as usize + contributed.len().next_power_of_two())
-                .min(scene.capabilities.device().limits().max_tlas_instance_count as usize);
+                .min(device.limits().max_tlas_instance_count as usize);
             *tlas = create_tlas(
-                scene.capabilities.device(),
+                device,
                 u32::try_from(capacity).map_err(|_| RenderError::RayInstanceLimit)?,
             );
             *previous_count = 0;
@@ -356,34 +370,26 @@ impl SceneStructure {
                 table.invalidate_group();
             }
         }
-        if let Some(soft) = &scene.soft_sun {
-            soft_group.get_or_insert_with(|| {
-                soft.pipelines()
-                    .bind_structure(scene.capabilities.device(), tlas)
-            });
+        if let Some(sun) = readers.sun {
+            soft_group.get_or_insert_with(|| sun.bind_structure(device, tlas));
         }
-
+        let lamps = readers.lamps;
         if lamp_group.is_none()
-            && let Some(lamps) = &scene.lamp_shadows
+            && let Some(lamps) = lamps
         {
-            *lamp_group = lamps.bind_structure(scene.capabilities.device(), tlas);
+            *lamp_group = lamps.bind_structure(device, tlas);
         }
-        if let Some(ambient) = &scene.ambient {
-            ambient_group.get_or_insert_with(|| {
-                ambient
-                    .pipelines()
-                    .bind_structure(scene.capabilities.device(), tlas)
-            });
+        if let Some(ambient) = readers.ambient {
+            ambient_group.get_or_insert_with(|| ambient.bind_structure(device, tlas));
         }
 
         let list = tlas
             .get_mut_slice(0..count.max(*previous_count))
             .ok_or(RenderError::RayInstanceLimit)?;
         let (active, retired) = list.split_at_mut(count);
-        let alpha = scene.history.presentation_alpha();
-        recorded.synchronize(scene.history.key(), self.slots as usize);
+        let alpha = pose.alpha;
+        recorded.synchronize(pose.key, self.slots as usize);
         let meshes = arena.mesh_structures();
-        let cube = scene.ray_cube();
         let entity_mask = if hit_table.is_some() {
             RAY_MASK_OPAQUE
         } else {
@@ -392,10 +398,7 @@ impl SceneStructure {
         if let Some(table) = hit_table.as_mut() {
             table.clear_staging();
         }
-        let device = scene.capabilities.device();
-        let queue = &scene.queue;
-        let lamps = scene.lamp_shadows.as_ref();
-        let mut kept = lamps.and_then(super::lamp_shadows::LampShadows::kept);
+        let mut kept = lamps.and_then(LampShadows::kept);
         let extras = !contributed.is_empty();
         let same_list = placements.begin(entity_count, extras);
         if let Some(maps) = &mut kept {
@@ -405,15 +408,9 @@ impl SceneStructure {
             }
         }
         let (entities, others) = active.split_at_mut(entity_count);
-        for (index, (entry, (slot, row))) in entities
-            .iter_mut()
-            .zip(scene.instance_upload.active_rows())
-            .enumerate()
+        for (index, (entry, (slot, row, mesh))) in
+            entities.iter_mut().zip(rows.active()).enumerate()
         {
-            let mesh = scene
-                .bucket_route
-                .as_ref()
-                .map_or(cube, |route| route.mesh_for_slot(slot));
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
             mesh_rows.push(mesh.row());
             let mesh_structure = &meshes[mesh.row() as usize];
@@ -422,24 +419,22 @@ impl SceneStructure {
                 carried.push((slot, [3, 7, 11].map(|row| placed[row])));
             }
             if let Some(table) = hit_table.as_mut() {
-                let color = scene.entity_reflection_color(mesh, row.material());
-                let emission = scene.live_materials.emission(row.material());
+                let material = rows.material(mesh, row.material());
                 table.push_instance(
                     device,
                     queue,
-                    (color, emission),
+                    (material.color, (material.emission, material.lamp)),
                     recorded.motion(slot, row.generation(), &placed),
                     mesh_structure.normals.as_ref(),
                 );
             }
-            let reach =
-                super::caster_box(scene.caster_boxes.as_deref(), slot as usize).axis_reach();
+            let reach = caster_box(pose.caster_boxes, slot as usize).axis_reach();
             let since_record = recorded.step(slot, row.generation(), &placed, reach);
             let moved = motion_classes(row, since_record, reach);
             let shape = arena.row(mesh);
             let drawn = shape.is_some_and(|row| row.index_count != 0);
             let mask = if drawn && row.casts_shadow() {
-                scene.met_by_rays(row, entity_mask | moved)
+                rows.met_by_rays(row, entity_mask | moved)
             } else {
                 0
             };
@@ -475,18 +470,17 @@ impl SceneStructure {
                     hit.normals.as_ref(),
                 );
             }
-            if let Some(hr) = &scene.hit_radiance {
-                let view = scene.pending_view.as_ref().unwrap_or(&scene.view_sample);
-                table.upload_and_bind(device, queue, tlas, hr, view.view_proj_columns());
+            if let Some((hits, projection)) = readers.hits {
+                table.upload_and_bind(device, queue, tlas, hits, projection);
             }
         }
         *previous_count = count;
-        self.encode_build(scene, arena, encoder, tlas, placements, extras)
+        self.encode_build(pending, arena, encoder, tlas, placements, extras)
     }
 
     fn encode_build(
         &self,
-        scene: &PreparedSynthetic,
+        pending: Option<&LiveRows>,
         arena: &MeshArena,
         encoder: &mut wgpu::CommandEncoder,
         tlas: &wgpu::Tlas,
@@ -496,9 +490,8 @@ impl SceneStructure {
         #[cfg(not(all(feature = "creation-counters", target_os = "macos")))]
         let _ = self;
         let buffers = arena.buffers().ok_or(RenderError::GraphPassMismatch)?;
-        let builds: Vec<_> = scene
-            .row_updates
-            .iter()
+        let builds: Vec<_> = pending
+            .into_iter()
             .flat_map(LiveRows::pending_ray_builds)
             .map(|mesh| mesh.build(buffers))
             .collect();
@@ -593,23 +586,9 @@ fn motion_classes(row: &crate::abi::InstanceRecord, since_record: f32, reach: [f
         .fold(0, |mask, class| mask | (RAY_MASK_MOTION << class))
 }
 
-/// The presented transform every raster reader draws, as ray instance rows.
-fn transform(row: &crate::abi::InstanceRecord, alpha: f32) -> [f32; 12] {
-    let model = row.presented(alpha);
-    std::array::from_fn(|component| model[component % 4][component / 4])
-}
-
-impl PreparedSynthetic {
-    pub(super) fn ray_hit_radiance_group(&self) -> Result<wgpu::BindGroup, RenderError> {
-        if let Some(tree) = &self.ray_tree {
-            return tree.group().ok_or(RenderError::GraphPassMismatch);
-        }
-        self.ray_structure
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?
+impl SceneStructure {
+    pub(super) fn hit_group(&self) -> Result<wgpu::BindGroup, RenderError> {
+        self.instances()?
             .hit_table
             .as_ref()
             .and_then(hit_radiance::HitTable::group)
@@ -617,61 +596,43 @@ impl PreparedSynthetic {
             .ok_or(RenderError::GraphPassMismatch)
     }
 
-    pub(super) fn ambient_structure_group(&self) -> Result<wgpu::BindGroup, RenderError> {
-        self.ray_structure
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?
+    pub(super) fn ambient_group(&self) -> Result<wgpu::BindGroup, RenderError> {
+        self.instances()?
             .ambient_group
             .clone()
             .ok_or(RenderError::GraphPassMismatch)
     }
 
-    pub(super) fn lamp_structure_group(&self) -> Result<wgpu::BindGroup, RenderError> {
-        self.ray_structure
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?
+    pub(super) fn lamp_group(&self) -> Result<wgpu::BindGroup, RenderError> {
+        self.instances()?
             .lamp_group
             .clone()
             .ok_or(RenderError::GraphPassMismatch)
     }
 
-    pub(super) fn soft_structure_group(&self) -> Result<wgpu::BindGroup, RenderError> {
-        let mut state = self
-            .ray_structure
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .state
-            .lock()
-            .map_err(|_| RenderError::GraphPassMismatch)?;
+    pub(super) fn soft_group(
+        &self,
+        device: &wgpu::Device,
+        pipelines: &soft::SoftPipelines,
+    ) -> Result<wgpu::BindGroup, RenderError> {
+        let mut state = self.instances()?;
         let SceneInstances {
             soft_group, tlas, ..
         } = &mut *state;
-        let soft = self
-            .soft_sun
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?;
         Ok(soft_group
-            .get_or_insert_with(|| {
-                soft.pipelines()
-                    .bind_structure(self.capabilities.device(), tlas)
-            })
+            .get_or_insert_with(|| pipelines.bind_structure(device, tlas))
             .clone())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn retained_ray_meshes(&self) -> Option<RetainedRayMeshes> {
-        self.ray_structure.as_ref()?;
-        Some(RetainedRayMeshes {
-            meshes: self.mesh_arena.mesh_structures().to_vec(),
+    pub(super) fn retained_meshes(&self, arena: &MeshArena) -> RetainedRayMeshes {
+        #[cfg(not(all(feature = "creation-counters", target_os = "macos")))]
+        let _ = self;
+        RetainedRayMeshes {
+            meshes: arena.mesh_structures().to_vec(),
             #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-            probe: self.ray_build_probe(),
-        })
+            probe: self.probe.clone(),
+        }
     }
 }
 
@@ -711,58 +672,50 @@ pub(super) fn append_graph(
     Ok(structure)
 }
 
-impl PreparedSynthetic {
-    fn ray_cube(&self) -> MeshId {
-        if matches!(
-            self.pending_view
-                .as_ref()
-                .unwrap_or(&self.view_sample)
-                .projection(),
-            super::Projection::OrthographicFixture
-        ) {
-            MeshId::CUBE_REVERSED
-        } else {
-            MeshId::CUBE
-        }
-    }
-
-    pub(super) fn record_ray_structure(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        contribution: Option<&dyn FeatureEntry>,
-    ) -> Result<(), RenderError> {
-        self.ray_structure
-            .as_ref()
-            .ok_or(RenderError::GraphPassMismatch)?
-            .record(self, &self.mesh_arena, encoder, contribution)
-    }
-}
-
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-mod diagnostics;
-#[cfg(all(feature = "creation-counters", target_os = "macos"))]
-pub use diagnostics::RayStructureInstance;
+pub use structure::RayStructureInstance;
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
 mod build_probe;
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
 pub use build_probe::{RayBuildProbe, RayBuildSample};
 
 #[cfg(all(feature = "creation-counters", target_os = "macos"))]
-impl PreparedSynthetic {
-    pub(crate) fn observe_ray_mesh_builds(&mut self) -> Option<RayBuildProbe> {
-        let structure = self.ray_structure.as_mut()?;
-        let device = self.capabilities.site();
+impl SceneStructure {
+    pub(super) fn observe(
+        &mut self,
+        device: &crate::device::PipelineDevice,
+    ) -> Option<RayBuildProbe> {
         if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             return None;
         }
-        let probe = structure
-            .probe
-            .get_or_insert_with(|| RayBuildProbe::new(device));
-        Some(probe.clone())
+        Some(
+            self.probe
+                .get_or_insert_with(|| RayBuildProbe::new(device))
+                .clone(),
+        )
     }
 
-    pub(in crate::synthetic) fn ray_build_probe(&self) -> Option<RayBuildProbe> {
-        self.ray_structure.as_ref()?.probe.clone()
+    pub(super) fn probe(&self) -> Option<RayBuildProbe> {
+        self.probe.clone()
+    }
+
+    pub(super) fn recorded_instances(&self) -> Option<Vec<RayStructureInstance>> {
+        let state = self.instances().ok()?;
+        Some(
+            state
+                .tlas
+                .get()
+                .iter()
+                .flatten()
+                .zip(&state.mesh_rows)
+                .map(|(instance, &mesh_row)| RayStructureInstance {
+                    slot: instance.custom_data,
+                    mesh_row,
+                    transform: instance.transform,
+                    mask: instance.mask,
+                })
+                .collect(),
+        )
     }
 }
 

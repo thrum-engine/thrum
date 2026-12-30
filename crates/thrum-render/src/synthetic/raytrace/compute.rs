@@ -18,16 +18,17 @@ use glam::{Affine3A, Mat4, Vec3};
 
 use super::radiance::{HitRadianceState, write_config};
 use super::structure::TRIANGLE_BYTES;
-use super::{RayMotion, transform};
+use super::{
+    motion::RayMotion,
+    rows::{RayRows, transform},
+};
+use crate::error::RenderError;
 use crate::graph::{
-    Access, AccessKind, FrameGraph, GraphError, PassBody, PassKind, PassScope, ResourceDescriptor,
+    Access, AccessKind, FrameGraph, GraphError, PassBody, PassScope, ResourceDescriptor,
     ResourceId, ResourceScope,
 };
-use crate::graph_record::RecordBinding;
 use crate::pass_key::PassKey;
 use crate::records::{RayNode, RayThing};
-use crate::synthetic::mesh_arena::MeshId;
-use crate::synthetic::{PreparedSynthetic, RenderError, SceneFamily};
 
 mod shape;
 mod things;
@@ -104,9 +105,12 @@ impl SceneTree {
     }
 
     /// Send the device what stands in the scene now, before the passes that trace it.
-    fn record(
+    pub(in crate::synthetic) fn record(
         &self,
-        scene: &PreparedSynthetic,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rows: &RayRows<'_>,
+        view_projection: [[f32; 4]; 4],
         hits: &HitRadianceState,
         contribution: Option<&dyn FeatureEntry>,
     ) -> Result<(), RenderError> {
@@ -117,20 +121,16 @@ impl SceneTree {
             buffers,
             group,
         } = &mut *state;
-        let shapes = (scene.mesh_arena.ray_shapes()).ok_or(RenderError::GraphPassMismatch)?;
-        for (slot, row) in scene.instance_upload.active_rows() {
-            let mesh = scene
-                .bucket_route
-                .as_ref()
-                .map_or(MeshId::CUBE, |route| route.mesh_for_slot(slot));
-            let drawn = (scene.mesh_arena.row(mesh)).is_some_and(|row| row.index_count != 0);
+        let shapes = (rows.arena.ray_shapes()).ok_or(RenderError::GraphPassMismatch)?;
+        for (slot, row, mesh) in rows.active() {
+            let drawn = (rows.arena.row(mesh)).is_some_and(|row| row.index_count != 0);
             let Some(shape) = shapes.get(mesh.row() as usize) else {
                 return Err(RenderError::GraphPassMismatch);
             };
             if !drawn || !row.casts_shadow() {
                 continue;
             }
-            let (emission, lamp) = scene.live_materials.emission(row.material());
+            let material = rows.material(mesh, row.material());
             // Where the last tick put it. Between two ticks nothing in the trees changes then, and
             // no light shows a part of one tick's step.
             things.offer(
@@ -138,10 +138,10 @@ impl SceneTree {
                 shape,
                 Affine3A::from_mat4(Mat4::from_cols_array_2d(&row.current)),
                 Look {
-                    color: scene.entity_reflection_color(mesh, row.material()),
-                    emission,
-                    lamp,
-                    mask: scene.met_by_rays(row, RAY_MASK_OPAQUE),
+                    color: material.color,
+                    emission: material.emission,
+                    lamp: material.lamp,
+                    mask: rows.met_by_rays(row, RAY_MASK_OPAQUE),
                     motion: RayMotion::between(&transform(row, 0.0), &transform(row, 1.0)),
                 },
             );
@@ -164,7 +164,6 @@ impl SceneTree {
             }
         }
         let changes = things.finish();
-        let device = scene.capabilities.device();
         let lengths = things.lengths();
         let outgrown =
             (0..3).any(|array| (lengths[array] * SIZES[array]) as u64 > buffers[array].size());
@@ -184,10 +183,9 @@ impl SceneTree {
         things.send(&changes, |array, first, bytes| {
             let array = array as usize;
             let at = (first * SIZES[array]) as u64;
-            scene.queue.write_buffer(&buffers[array], at, bytes);
+            queue.write_buffer(&buffers[array], at, bytes);
         });
-        let view = scene.pending_view.as_ref().unwrap_or(&scene.view_sample);
-        write_config(&scene.queue, hits, view.view_proj_columns(), things.root());
+        write_config(queue, hits, view_projection, things.root());
         if group.is_none() {
             let bound: [_; 4] = std::array::from_fn(|at| wgpu::BindGroupEntry {
                 binding: u32::try_from(at).unwrap_or(u32::MAX),
@@ -212,18 +210,6 @@ fn affine(rows: &[f32; 12]) -> Affine3A {
         column(2).into(),
         column(3).into(),
     )
-}
-
-pub(in crate::synthetic) fn binding(id: usize) -> RecordBinding<SceneFamily> {
-    RecordBinding::<SceneFamily>::new(id, PassKind::Copy, |frame, _| {
-        let prepared = frame.prepared;
-        let (tree, hits) = prepared
-            .ray_tree
-            .as_ref()
-            .zip(prepared.hit_radiance.as_ref())
-            .ok_or(RenderError::GraphPassMismatch)?;
-        tree.record(prepared, hits, frame.contribution.as_deref())
-    })
 }
 
 /// Declare the pass that sends the trees, and answer with what the passes that trace them read. It

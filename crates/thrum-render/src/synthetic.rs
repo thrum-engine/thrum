@@ -97,6 +97,7 @@ mod readback;
 pub use crate::render_config::scale::RenderScale;
 mod history_images;
 mod inspection;
+mod ray_scene;
 mod receivers;
 mod recording;
 #[cfg(feature = "creation-counters")]
@@ -912,20 +913,6 @@ impl PreparedSynthetic {
 
     pub(crate) fn set_hit_radiance_selection(&mut self, selection: HitRadianceSelection) {
         self.hit_radiance_selection = selection;
-    }
-
-    fn entity_reflection_color(&self, mesh: mesh_arena::MeshId, material: u32) -> [f32; 3] {
-        let base = self.live_materials.base_color(material);
-        let row_mean = self
-            .row_materials
-            .as_ref()
-            .and_then(|rows| rows.base_colour_mean(mesh))
-            .unwrap_or([1.0, 1.0, 1.0]);
-        [
-            base[0] * row_mean[0],
-            base[1] * row_mean[1],
-            base[2] * row_mean[2],
-        ]
     }
 
     fn surface_uses_cascades(&self) -> bool {

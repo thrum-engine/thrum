@@ -2149,8 +2149,16 @@ impl super::SyntheticTargetInputs {
                     frame.secondary_stage(view, stage, pass)
                 })
             }
-            PassKey::RayStructureBuild => super::raytrace::binding(id),
-            PassKey::RayTree => super::raytrace::compute::binding(id),
+            PassKey::RayStructureBuild => B::new(id, PassKind::AccelerationBuild, |frame, _| {
+                frame
+                    .prepared
+                    .record_ray_structure(frame.encoder, frame.contribution.as_deref())
+            }),
+            PassKey::RayTree => B::new(id, PassKind::Copy, |frame, _| {
+                frame
+                    .prepared
+                    .record_ray_tree(frame.contribution.as_deref())
+            }),
             PassKey::RayReflectionView => B::new(id, PassKind::Render, |frame, pass| {
                 frame.traced_reflection_view(pass)
             }),

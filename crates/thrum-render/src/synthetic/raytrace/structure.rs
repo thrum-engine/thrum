@@ -10,3 +10,17 @@ pub(super) fn create_tlas(device: &wgpu::Device, capacity: u32) -> wgpu::Tlas {
         update_mode: wgpu::AccelerationStructureUpdateMode::Build,
     })
 }
+
+#[cfg(all(feature = "creation-counters", target_os = "macos"))]
+/// One recorded instance from the list encoded by wgpu.
+#[derive(Debug)]
+pub struct RayStructureInstance {
+    /// Logical scene slot, the ray query's custom data.
+    pub slot: u32,
+    /// Mesh arena row, or `u32::MAX` for a contribution placement.
+    pub mesh_row: u32,
+    /// The row-major affine transform passed to wgpu.
+    pub transform: [f32; 12],
+    /// Ray mask for shadows and ambient occlusion.
+    pub mask: u8,
+}

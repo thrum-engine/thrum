@@ -10,7 +10,7 @@ mod light;
 mod lighting;
 use super::{
     CompiledPass, FeatureEntry, GpuTimings, GraphColorAttachment, GraphDepthAttachment,
-    OffscreenTarget, PreparedSynthetic, Projection, RenderError, TargetResources,
+    OffscreenTarget, PreparedSynthetic, RenderError, TargetResources,
 };
 pub(super) use light::{AerialBindings, LightBindings};
 
@@ -278,14 +278,7 @@ impl PreparedSynthetic {
         pass.set_bind_group(2, &self.materials, &[]);
         pass.set_bind_group(3, self.history.read_group(), &[]);
         let view = self.pending_view.as_ref().unwrap_or(&self.view_sample);
-        // The orthographic diagnostic keeps world XY as clip XY while its
-        // camera looks from -Z, so it draws the cube's reversed winding. Both
-        // rows share the cube's vertices; only the index range differs.
-        let mesh = if matches!(view.projection(), Projection::OrthographicFixture) {
-            MeshId::CUBE_REVERSED
-        } else {
-            MeshId::CUBE
-        };
+        let mesh = MeshId::cube_for(view.projection());
         let row = self
             .mesh_arena
             .row(mesh)

@@ -4,9 +4,7 @@ use super::{
     OffscreenTarget, PreparedSynthetic, SceneContext, buckets::PipelineClass,
     recording::PassRecording, surfaces::ShadedRow,
 };
-use crate::{
-    error::RenderError, features::rays::RAY_MASK_CAST_SHADOW, graph::CompiledPass, hook::Part,
-};
+use crate::{error::RenderError, graph::CompiledPass, hook::Part};
 
 impl PreparedSynthetic {
     /// Take in what the things of this picture wear, before its rows are laid out.
@@ -16,17 +14,6 @@ impl PreparedSynthetic {
             if let Some(route) = &mut self.bucket_route {
                 route.follow_parts(&surfaces.stage().shaders);
             }
-        }
-    }
-
-    /// What rays meet of a row that would answer to `mask`. A shadow with holes, or of a shape that moves
-    /// its points, is drawn round the lamps instead of traced.
-    pub(super) fn met_by_rays(&self, row: &crate::abi::InstanceRecord, mask: u8) -> u8 {
-        let part = self.bucket_route.as_ref().map(|route| route.part_of(row));
-        if part == Some(Part::Shaped) {
-            mask & !RAY_MASK_CAST_SHADOW
-        } else {
-            mask
         }
     }
 
