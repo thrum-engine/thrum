@@ -154,10 +154,11 @@ pub(crate) fn placed_fault(prefab: &Prepared) -> Option<String> {
 pub(crate) struct ShapeEdits {
     lanes: [Option<Box<dyn ShapeLane>>; 2],
     rule: String,
+    settled_rows: usize,
 }
 
 trait ShapeLane: Any + Send + Sync {
-    fn is_empty(&self) -> bool;
+    fn row_count(&self) -> usize;
     fn clear(&mut self);
     fn settle(
         &mut self,
@@ -176,7 +177,10 @@ impl ShapeEdits {
             .expect("one solver per dimension")
     }
     pub(crate) fn pending(&self) -> bool {
-        self.lanes.iter().flatten().any(|lane| !lane.is_empty())
+        self.lanes
+            .iter()
+            .flatten()
+            .any(|lane| lane.row_count() != 0)
     }
     pub(crate) fn name_rule(&mut self, name: &str) {
         if self.pending() && self.rule != name {
@@ -195,7 +199,9 @@ impl ShapeEdits {
         tree: &Tree,
     ) -> Result {
         for lane in self.lanes.iter_mut().flatten() {
-            if !lane.is_empty() {
+            let rows = lane.row_count();
+            if rows != 0 {
+                self.settled_rows = self.settled_rows.saturating_add(rows);
                 lane.settle(barrier, bindings, tree, &self.rule)?;
                 lane.clear();
             }
@@ -221,6 +227,7 @@ impl ShapeEdits {
         name: &str,
         world: Option<&WorldTxn<'_>>,
         bindings: &Bindings,
+        tree: &Tree,
         rows: impl Iterator<Item = (Entity, Handle, &'a T)>,
     ) {
         if crate::definition::steps::is_step(name) {
@@ -231,7 +238,20 @@ impl ShapeEdits {
             return;
         };
         let world = world.expect("rule world").read();
+        // A transform-only leaf affects no shape. A sibling projection that
+        // changes its body or collider records that edit independently. New
+        // attachments and components are staged by the structural edit path.
+        let moving = id == (hooks.transform)().type_id;
+        let body = (hooks.body)().key;
+        let collider = (hooks.collider)().key;
         for (entity, handle, value) in rows {
+            if moving
+                && tree.children(entity).is_empty()
+                && !world.has_component(handle, body)
+                && !world.has_component(handle, collider)
+            {
+                continue;
+            }
             (hooks.written)(self, &world, bindings, entity, handle, id, value);
         }
         self.name_rule(name);
@@ -363,8 +383,8 @@ fn written<B: Rigid>(
 }
 
 impl<B: Rigid> ShapeLane for Affected<B> {
-    fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+    fn row_count(&self) -> usize {
+        self.rows.len()
     }
     fn clear(&mut self) {
         self.rows.clear();
@@ -459,3 +479,12 @@ impl<B: Rigid> ShapeLane for Affected<B> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod inspection {
+    impl super::ShapeEdits {
+        pub(crate) const fn settled_rows(&self) -> usize {
+            self.settled_rows
+        }
+    }
+}

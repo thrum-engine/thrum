@@ -231,9 +231,13 @@ impl Context<'_, '_> {
         &mut self,
         rows: impl Iterator<Item = (Entity, thrum_core::Handle, &'a T)>,
     ) {
-        self.candidate
-            .shapes
-            .note_written(self.name, self.world.as_deref(), self.bindings, rows);
+        self.candidate.shapes.note_written(
+            self.name,
+            self.world.as_deref(),
+            self.bindings,
+            &self.candidate.state.hierarchy.tree,
+            rows,
+        );
     }
 }
 

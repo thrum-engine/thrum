@@ -37,6 +37,38 @@ fn mark(player: Player) -> Message {
 }
 
 #[test]
+fn scaling_unattached_pictures_only_settles_the_body() -> Result {
+    fn grow(mut poses: Query<'_, &mut Transform2d>) {
+        for pose in &mut poses {
+            pose.scale = num(2.0);
+        }
+    }
+
+    let mut game = Game::new("One body")
+        .scene(|scene: &mut Scene| {
+            scene.on_enter(|mut entities: Entities<'_>| {
+                entities.spawn((
+                    Transform2d::at(0, 0),
+                    Collider2d::rect(1, 1),
+                    Body2d::dynamic(),
+                ));
+                for _ in 0..64 {
+                    entities.spawn((Transform2d::at(2, 0),));
+                }
+            });
+            scene.rules((grow, physics::step));
+        })
+        .test()?;
+    let before = game.session.world().candidate().shapes.settled_rows();
+    game.step()?;
+    let after = game.session.world().candidate().shapes.settled_rows();
+    assert_eq!(after - before, 1);
+    let entity = game.single::<With<Body2d>>()?;
+    assert_eq!(game.get::<Body2d>(entity)?.mass_now(), num(4.0));
+    Ok(())
+}
+
+#[test]
 fn the_pause_bound_is_admitted_before_the_commit() -> Result {
     for count in [64, 65] {
         let mut game = arena().test()?;
