@@ -1,0 +1,225 @@
+//! Observe an actual SDK surface before tone mapping, in the main view and a displaced mirror.
+use super::support::{self, Fixture, Witness};
+use std::sync::{Arc, Mutex};
+use thrum_asset_gpu::shaded::ShadedShapes;
+use thrum_render::{
+    abi::{LogicalPartId, MaterialRecord},
+    contribution::{FeatureTable, SecondaryViewRequest, ViewAir, ViewClipPlane},
+    extract::{ExtractReport, RenderExtractor, SourceTick},
+    hook::{SurfacePicture, SurfaceShader, SurfaceShaders, Worn},
+    runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
+    synthetic::{FrameLighting, PictureRows, SyntheticScene, SyntheticView, mesh_rows::MeshRows},
+};
+
+const SIZE: u32 = 64;
+const FILE: &str = r"
+fn shade_surface(sample: SurfaceSample) -> Surface {
+    var paint = sample.surface;
+    paint.color = select(vec3(1., 0., 0.), vec3(0., 1., 0.), sample.eye.y > 0.);
+    paint.glow = 4. * paint.color;
+    return paint;
+}";
+
+const CUT: &str = r"
+fn shade_surface(sample: SurfaceSample) -> Surface {
+    var paint = sample.surface;
+    paint.there = sample.world.x >= 0.0;
+    return paint;
+}";
+
+struct Shape {
+    main: SyntheticView,
+    audience: u8,
+}
+
+impl SceneSource<SourceTick> for Shape {
+    fn extract(&self, into: &mut RenderExtractor, page: &SourceTick) -> ExtractReport {
+        into.extract(*page, [0.; 3], |sink| {
+            sink.push(0, 1, 7, [0.; 3], 0);
+        })
+    }
+
+    fn frame(
+        &self,
+        _: SourceTick,
+        _: f32,
+        _: [u32; 2],
+        _: Option<FrameLighting>,
+    ) -> Result<SceneFrame, FrameError> {
+        Ok(SceneFrame {
+            view: self.main,
+            lighting: support::LIGHT,
+        })
+    }
+
+    fn sample_rows(&self, _: SourceTick, _: f32, rows: &mut PictureRows<'_>) {
+        assert!(rows.dress(LogicalPartId::new(0), self.audience, &[]));
+    }
+}
+
+pub(super) fn program() -> SurfaceShaders {
+    let shaders = SurfaceShaders::new(vec![
+        SurfaceShader::new("assets/coat.wgsl", FILE).expect("eye shader"),
+        SurfaceShader::new("assets/cut.wgsl", CUT).expect("hole shader"),
+    ]);
+    shaders.show(SurfacePicture {
+        glow: [1.; 2],
+        ..Default::default()
+    });
+    shaders
+}
+
+fn pictures<const N: usize>(
+    fixture: &Fixture<'_>,
+    main: &SyntheticView,
+    witnesses: [Witness; N],
+    audience: u8,
+    worn: Option<Worn>,
+) -> [Vec<[f32; 8]>; N] {
+    let main = *main;
+    let source = Shape { main, audience };
+    let mut scene = SyntheticScene::for_rows(
+        1,
+        vec![MaterialRecord::default()],
+        &MeshRows::new(Vec::new()),
+    )
+    .expect("one shape");
+    scene.view = main;
+    let shaders = program();
+    shaders.wear(0, worn);
+    scene.sun_shadows = worn.is_some_and(|coat| coat.shader == 1);
+    scene.surfaces = Some(shaders);
+    let mut host = pollster::block_on(RenderWorld::new(
+        fixture.caps,
+        fixture.queue,
+        FrameConfig::offscreen([SIZE; 2]),
+        support::World,
+        source,
+        scene,
+        1.,
+    ))
+    .expect("offscreen scene");
+    let mut features: Vec<Box<dyn thrum_render::contribution::FeatureEntry>> =
+        vec![Box::<ShadedShapes>::default()];
+    let outputs = witnesses.map(|witness| {
+        let output = Arc::new(Mutex::new(None));
+        features.push(witness.probe(SIZE, Arc::clone(&output)));
+        output
+    });
+    host.set_scene_contribution(Box::new(FeatureTable::new(features)))
+        .expect("install the camera probes");
+    host.capture_pixels().expect("draw the shapes");
+    outputs.map(|output| {
+        fixture.read(
+            output
+                .lock()
+                .expect("probe")
+                .as_ref()
+                .expect("recorded camera"),
+        )
+    })
+}
+
+#[test]
+fn the_mirror_sees_the_material_from_its_own_eye() {
+    let Some((device, queue, caps)) = super::open() else {
+        return;
+    };
+    let fixture = Fixture {
+        caps: &caps,
+        device: &device,
+        queue: &queue,
+    };
+    let camera = support::camera([0., -2., 4.], [0.; 3]);
+    let away = support::camera([0., 2., 4.], [0., 2., 6.]);
+    let mirrored = |eye: &SyntheticView, clip| {
+        Witness::View(Box::new(
+            SecondaryViewRequest::new(eye, [SIZE; 2], clip, ViewAir::Camera).unwrap(),
+        ))
+    };
+    let paint = Some(Worn::default());
+    let [expected] = pictures(&fixture, &camera, [Witness::Main], 1, paint);
+    let above = support::camera([0., 2., 4.], [0.; 3]);
+    let plane = ViewClipPlane::new([1., 0., 0., 0.]).unwrap();
+    let [plain, reference, reference_clipped] = pictures(
+        &fixture,
+        &camera,
+        [
+            Witness::Main,
+            mirrored(&camera, None),
+            mirrored(&camera, Some(plane)),
+        ],
+        1,
+        None,
+    );
+
+    // Leave the first slot idle. Every following slot needs its own camera
+    // and clip even though the same geometry serves all three.
+    let [main, actual, clipped, green] = pictures(
+        &fixture,
+        &away,
+        [
+            Witness::Idle,
+            mirrored(&camera, None),
+            mirrored(&camera, Some(plane)),
+            mirrored(&above, None),
+        ],
+        1,
+        paint,
+    );
+    let centre = |pixels: &[[f32; 8]]| pixels[u32::midpoint(SIZE * SIZE, SIZE) as usize];
+    let coverage = |pixels: &[[f32; 8]]| pixels.iter().filter(|pixel| pixel[4] > 0.).count();
+    let red = |pixel: [f32; 8]| pixel[4] > 0. && pixel[0] > 2. * (pixel[1] + pixel[2]);
+    eprintln!(
+        "plain {:?}, primary {:?}, mirror {:?}, upper {:?}, coverage {} clipped {}",
+        centre(&plain),
+        centre(&expected),
+        centre(&actual),
+        centre(&green),
+        coverage(&actual),
+        coverage(&clipped)
+    );
+    assert!(centre(&plain)[4] > 0.);
+    assert!(
+        red(centre(&expected)),
+        "the custom primary surface vanished"
+    );
+    assert!(
+        red(centre(&actual)),
+        "the reflected camera did not see its own material"
+    );
+    assert_eq!(coverage(&main), 0);
+    assert!(centre(&green)[1] > 2. * centre(&green)[0] && centre(&green)[4] > 0.);
+    // A view whose eye sits on its clipping plane moves that plane five
+    // centimetres ahead. Use the same view of the unpainted cube as a reference.
+    assert!(coverage(&clipped) > 0 && coverage(&clipped) < coverage(&actual));
+    for (custom, ordinary) in [(&actual, &reference), (&clipped, &reference_clipped)] {
+        for (i, (a, b)) in custom.iter().zip(ordinary).enumerate() {
+            assert_eq!(a[4], b[4], "depth at pixel {i}");
+        }
+    }
+    let cut = Some(Worn {
+        shader: 1,
+        ..Worn::default()
+    });
+    let sun = SecondaryViewRequest::new(&camera, [SIZE; 2], None, ViewAir::Camera)
+        .unwrap()
+        .with_shadows(1, 128.)
+        .unwrap();
+    let [shaped] = pictures(&fixture, &away, [Witness::View(Box::new(sun))], 1, cut);
+    // The material's own cut lies exactly on x = 0. No plain cube may fill
+    // its holes, even with a Sun cascade and the main camera looking away.
+    assert_eq!(2 * coverage(&shaped), coverage(&actual));
+    for (i, (cut, whole)) in shaped.iter().zip(&actual).enumerate() {
+        let kept = i % SIZE as usize >= SIZE as usize / 2;
+        assert_eq!(cut[4], if kept { whole[4] } else { 0. }, "cut at pixel {i}");
+    }
+    let [hidden, unseen] = pictures(
+        &fixture,
+        &camera,
+        [Witness::Main, mirrored(&camera, None)],
+        2,
+        paint,
+    );
+    assert_eq!((coverage(&hidden), coverage(&unseen)), (0, 0));
+}

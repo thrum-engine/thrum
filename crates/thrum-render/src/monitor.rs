@@ -94,9 +94,9 @@ pub(crate) struct Rotation {
 }
 
 impl Rotation {
-    /// Continuous scopes keep their rate while they are visible. For
-    /// sparse requests, the longest overdue camera wins. Oldest frame
-    /// breaks ties even when the presentation clock is paused.
+    /// The most overdue visible camera wins. A continuous scope has no
+    /// interval to wait out, so it wins the first turn. Older submissions
+    /// break ties even when the presentation clock is paused.
     pub(crate) fn due(&self, requests: &Monitors, frame: u64, economy: u8) -> Option<usize> {
         if !frame.is_multiple_of(1 << economy.min(2)) {
             return None;
@@ -113,15 +113,7 @@ impl Rotation {
                     previous.map_or(Duration::MAX, |last| requests.now.saturating_sub(last.time));
                 let overdue = waited.checked_sub(request.interval)?;
                 let age = previous.map_or(u64::MAX, |last| frame.saturating_sub(last.frame));
-                Some((
-                    (
-                        request.interval.is_zero(),
-                        overdue,
-                        age,
-                        std::cmp::Reverse(slot),
-                    ),
-                    slot,
-                ))
+                Some(((overdue, age, std::cmp::Reverse(slot)), slot))
             })
             .max_by_key(|(key, _)| *key)
             .map(|(_, slot)| slot)
@@ -191,5 +183,34 @@ mod tests {
         let mut broken = gate(23, 100);
         broken.extent = [0, u32::MAX];
         assert_eq!(broken.render_extent(), None);
+    }
+
+    #[test]
+    fn a_continuous_camera_cannot_leave_a_visible_monitor_blank() {
+        for economy in 0..=2 {
+            let mut requests = Monitors::default();
+            requests.slots[0] = Some(gate(10, 0));
+            requests.slots[1] = Some(gate(11, 100));
+            let mut order = Rotation::default();
+            let mut draws = [0; 2];
+            let mut last = None;
+            for frame in 0..120 {
+                requests.now = Duration::from_millis(frame * 16);
+                let Some(slot) = order.due(&requests, frame, economy) else {
+                    continue;
+                };
+                if slot == 1 {
+                    if let Some(time) = last {
+                        assert!(requests.now.saturating_sub(time) >= Duration::from_millis(100));
+                    }
+                    last = Some(requests.now);
+                }
+                let camera = requests.slots[slot].unwrap();
+                order.submitted(slot, camera, requests.now, frame);
+                draws[slot] += 1;
+            }
+            eprintln!("economy {economy}, continuous and sparse updates {draws:?}");
+            assert!(draws[0] > 0 && draws[1] > 1, "{draws:?}");
+        }
     }
 }

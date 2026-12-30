@@ -453,6 +453,13 @@ pub trait FeatureCameras: FeatureViews {
         _views: &[SecondaryViewFrame],
     ) {
     }
+    /// Whether this camera sees any surfaces made by a game's shaders.
+    fn shades_secondary(&self, _index: usize) -> bool {
+        false
+    }
+    /// Make this camera's surfaces, with its own view bound like the main camera at group 0.
+    /// The lighting group stays empty. The opaque pass will light all these surfaces together.
+    fn draw_secondary_shaded(&self, _index: usize, _pass: &mut wgpu::RenderPass<'_>) {}
     /// Draw opaque geometry with the view's groups 0 and 1 already bound.
     /// Build pipelines from the corresponding prepared secondary surface.
     fn draw_secondary(&self, _index: usize, _pass: &mut wgpu::RenderPass<'_>) {}

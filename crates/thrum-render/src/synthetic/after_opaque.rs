@@ -8,7 +8,7 @@ use crate::graph::{
     Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
     ResourceScope,
 };
-use crate::pass_key::{PassKey, PipelineRole};
+use crate::pass_key::{ContributionIndex, PassKey, PipelineRole};
 use std::collections::BTreeSet;
 
 pub(super) struct LateGraph {
@@ -63,10 +63,6 @@ impl LateGraph {
 }
 
 impl SyntheticTargetInputs {
-    pub(super) fn late_key(&self, index: usize) -> PipelineKey {
-        PipelineRole::AfterOpaque(crate::pass_key::pass_index(index)).key(self.key)
-    }
-
     pub(super) fn append_after_opaque(
         &self,
         graph: &mut FrameGraph,
@@ -151,7 +147,8 @@ pub(super) fn append_after_opaque_passes(
             images.push(Vec::new());
             continue;
         }
-        let key = PipelineRole::AfterOpaque(crate::pass_key::pass_index(index)).key(base_key);
+        let slot = ContributionIndex::new(index).ok_or(RenderError::EffectPassCount)?;
+        let key = PipelineRole::AfterOpaque(slot).key(base_key);
         keys.insert(key);
         let mut accesses = uniforms.to_vec();
         accesses.extend(resources.accesses(&declaration.accesses));
@@ -195,7 +192,7 @@ pub(super) fn append_after_opaque_passes(
         };
         images.push(writes);
         let pass = graph.declare_named(
-            PassKey::AfterOpaque(crate::pass_key::pass_index(index)),
+            PassKey::AfterOpaque(slot),
             declaration.label(index),
             PassBody {
                 scope: PassScope::View(1),
@@ -256,10 +253,11 @@ impl SyntheticTargetInputs {
             if declaration.kind != AfterOpaqueKind::PreTone {
                 continue;
             }
-            let key = self.late_key(index);
+            let slot = ContributionIndex::new(index).ok_or(RenderError::EffectPassCount)?;
+            let key = PipelineRole::AfterOpaque(slot).key(self.key);
             keys.insert(key);
             let pass = graph.declare_named(
-                PassKey::AfterOpaque(crate::pass_key::pass_index(index)),
+                PassKey::AfterOpaque(slot),
                 format!("effect before tone {index}: {}", declaration.name),
                 PassBody {
                     scope: PassScope::View(1),

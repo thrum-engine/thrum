@@ -83,7 +83,7 @@ impl PreparedSynthetic {
                     .into(),
             );
             if let Some(eyes) = self.shadow_pool.for_seat(seat) {
-                if self.shadow_pool.is_driver(seat) {
+                if probes.must_produce(self.shadow_pool.is_driver(seat)) {
                     let metal = cfg!(target_os = "macos")
                         && self.capabilities.adapter().backend == wgpu::Backend::Metal;
                     let quality = probes.settings.knobs()[0].value;

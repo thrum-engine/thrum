@@ -1286,7 +1286,8 @@ fn distant_players_keep_their_own_light_and_share_one_step_up_close_gpu() {
         }
         let near = draw.scene.view.camera_position();
         let split = [0., 20., 40., 60.].map(|x| [near[0] + x, near[1], near[2]]);
-        for positions in [split, [near; 4], split] {
+        // A dropped driver cannot lend its unsubmitted fill to the next eye.
+        for (frame, positions) in [[near; 4], split, [near; 4], split].into_iter().enumerate() {
             let apart = positions[1][0].to_bits() != near[0].to_bits();
             draw.prepared.focus_players(&positions);
             let mut records = Vec::new();
@@ -1320,10 +1321,25 @@ fn distant_players_keep_their_own_light_and_share_one_step_up_close_gpu() {
                     assert_eq!(first, &record);
                 }
                 records.push(record);
-                draw.frame(false);
+                let discarded = frame == 0 && index == 1;
+                if discarded {
+                    draw.discard_frame();
+                } else {
+                    draw.frame(false);
+                }
+                let volume = draw.prepared.probe_volume.as_ref().unwrap();
+                if discarded {
+                    assert!(!volume.held());
+                }
+                if frame == 0 && index == 2 {
+                    assert!(
+                        volume.did_work() || !volume.held(),
+                        "another eye published a discarded driver's fill"
+                    );
+                }
                 assert_eq!(
-                    draw.prepared.probe_volume.as_ref().unwrap().did_work(),
-                    apart || index == 1
+                    volume.did_work(),
+                    apart || index == 1 || (frame == 0 && index == 2)
                 );
                 mount(&mut draw, &mut cameras);
             }

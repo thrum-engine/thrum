@@ -249,7 +249,7 @@ impl Fixture<'_> {
         }
     }
 
-    fn read(&self, source: &wgpu::Buffer) -> Vec<[f32; 8]> {
+    pub(super) fn read(&self, source: &wgpu::Buffer) -> Vec<[f32; 8]> {
         let bytes = thrum_test_support::readback::buffer(self.device, self.queue, source, ..);
         bytes
             .as_chunks::<32>()
@@ -350,6 +350,21 @@ impl Stage<'_> {
             foliage: stats.foliage_draws.clone(),
             coverage: stats.foliage_coverage,
         }
+    }
+}
+
+impl Witness {
+    pub(super) fn probe(
+        self,
+        size: u32,
+        output: Arc<Mutex<Option<wgpu::Buffer>>>,
+    ) -> Box<dyn FeatureEntry> {
+        Box::new(Probe {
+            witness: self,
+            size,
+            output,
+            prepared: None,
+        })
     }
 }
 

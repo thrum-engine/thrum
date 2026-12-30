@@ -2092,13 +2092,13 @@ impl thrum_render::contribution::FeatureDraw for CookedAssets {
         let bound = self.live.as_ref().and_then(|live| live.drawn());
         bound
             .and_then(|bound| bound.instances.as_ref())
-            .is_some_and(|copies| copies.shades())
+            .is_some_and(|copies| copies.shades(None))
     }
 
     fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
         let bound = self.live.as_ref().and_then(|live| live.drawn());
         if let Some(copies) = bound.and_then(|bound| bound.instances.as_ref()) {
-            copies.draw_shaded(pass);
+            copies.draw_shaded(None, pass);
         }
     }
 }
@@ -2262,6 +2262,20 @@ impl thrum_render::contribution::FeatureCameras for CookedAssets {
                 }
             }
             live.sample_skins(frame);
+        }
+    }
+
+    fn shades_secondary(&self, index: usize) -> bool {
+        let bound = self.live.as_ref().and_then(|live| live.drawn());
+        bound
+            .and_then(|bound| bound.instances.as_ref())
+            .is_some_and(|copies| copies.shades(Some(index)))
+    }
+
+    fn draw_secondary_shaded(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        let bound = self.live.as_ref().and_then(|live| live.drawn());
+        if let Some(copies) = bound.and_then(|bound| bound.instances.as_ref()) {
+            copies.draw_shaded(Some(index), pass);
         }
     }
 

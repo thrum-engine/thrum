@@ -16,7 +16,12 @@ impl super::OffscreenTarget {
         self.graph(false)
             .plan()
             .pass_bindings()
-            .find(|(_, pass)| pass.key == Some(PassKey::AfterOpaque(0)))
+            .find(|(_, pass)| {
+                pass.key
+                    == Some(PassKey::AfterOpaque(
+                        crate::pass_key::ContributionIndex::FIRST,
+                    ))
+            })
             .map(|(_, pass)| &pass.name)
     }
 }

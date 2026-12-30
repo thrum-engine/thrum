@@ -13,7 +13,7 @@ use crate::graph::{
     Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
     ResourceScope,
 };
-use crate::pass_key::{PassKey, PipelineRole};
+use crate::pass_key::{ContributionIndex, PassKey, PipelineRole};
 use access::{EffectAccess, EffectCadence};
 use after_opaque::{AfterOpaqueImages, AfterOpaqueKind};
 use declaration::EffectGraph;
@@ -539,10 +539,9 @@ impl EffectGraph {
             pairs,
         };
         for (index, pass) in self.passes.iter().enumerate() {
-            let key = PipelineRole::Effect(
-                u32::try_from(index).map_err(|_| crate::error::RenderError::EffectPassCount)?,
-            )
-            .key(base);
+            let slot =
+                ContributionIndex::new(index).ok_or(crate::error::RenderError::EffectPassCount)?;
+            let key = PipelineRole::Effect(slot).key(base);
             keys.insert(key);
             let mut accesses = resources.accesses(&pass.accesses);
             for access in &mut accesses {
@@ -557,7 +556,7 @@ impl EffectGraph {
                 accesses.extend_from_slice(overlay_inputs);
             }
             let id = graph.declare_named(
-                PassKey::Effect(crate::pass_key::pass_index(index)),
+                PassKey::Effect(slot),
                 pass.label(index),
                 PassBody {
                     scope: PassScope::View(1),

@@ -902,6 +902,20 @@ impl crate::contribution::FeatureCameras for FeatureTable {
             }
         }
     }
+    fn shades_secondary(&self, index: usize) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.secondary_views_enabled() && entry.shades_secondary(index))
+    }
+
+    fn draw_secondary_shaded(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        for entry in &self.entries {
+            if entry.secondary_views_enabled() && entry.shades_secondary(index) {
+                entry.draw_secondary_shaded(index, pass);
+            }
+        }
+    }
+
     fn draw_secondary(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
         for entry in &self.entries {
             if entry.secondary_views_enabled() {
@@ -1431,7 +1445,10 @@ mod tests {
         })?;
         let read = |owners: &ContributionOwners, index| {
             owners.resolve(
-                crate::pass_key::PassKey::Effect(index).attribution(),
+                crate::pass_key::PassKey::Effect(
+                    crate::pass_key::ContributionIndex::new(index).unwrap(),
+                )
+                .attribution(),
                 ScenePassContext::default(),
             )
         };

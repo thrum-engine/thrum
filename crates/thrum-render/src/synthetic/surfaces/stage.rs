@@ -111,6 +111,8 @@ pub struct ShadedRow {
     pub life: u32,
     /// Its row of the material table.
     pub material: u32,
+    /// Eyes that see it. Shadow casters can remain even when every eye hides them.
+    pub audience: u8,
     /// What it wears.
     pub worn: Worn,
     /// Column by column from its mesh to the world.

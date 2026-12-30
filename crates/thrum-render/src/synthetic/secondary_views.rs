@@ -65,42 +65,30 @@ impl PreparedSynthetic {
         sources: &[super::SyntheticPointLight],
     ) -> Result<(), SecondaryViewError> {
         SecondaryViewSlot::validate(slots, extent, self.capabilities.limits())?;
-        if !slots.is_empty()
-            && self.shadow.is_some()
-            && self.capabilities.limits().max_bindings_per_bind_group
-                <= shadow::FILTER_SAMPLER_BINDING
-        {
+        if slots.is_empty() {
+            self.secondary = SecondarySet::default();
+            return Ok(());
+        }
+        // Rain still needs the shelter map when the Sun casts no shadows.
+        let maps = self.shadow.is_some();
+        let limits = self.capabilities.limits();
+        if maps && limits.max_bindings_per_bind_group <= shadow::FILTER_SAMPLER_BINDING {
             return Err(SecondaryViewError::RecordLimit);
         }
         let [uniforms, textures] = secondary::shader_input_counts(
-            self.shadow.is_some(),
+            maps,
             self.air_shadow.is_some(),
             self.forward_weather.mapped,
+            self.surfaces.is_some(),
         );
-        if !slots.is_empty()
-            && self
-                .capabilities
-                .limits()
-                .max_uniform_buffers_per_shader_stage
-                < uniforms
-        {
+        if limits.max_uniform_buffers_per_shader_stage < uniforms {
             return Err(SecondaryViewError::RecordLimit);
         }
-        // Material arrays (4), atmosphere products (5), own cascades and the
-        // shared height field (2), atmospheric Sun visibility (1), and cloud.
-        if !slots.is_empty()
-            && self
-                .capabilities
-                .limits()
-                .max_sampled_textures_per_shader_stage
-                < textures
-        {
+        if limits.max_sampled_textures_per_shader_stage < textures {
             return Err(SecondaryViewError::ShaderLimit);
         }
         let geometry = match self.bucket_route.as_ref() {
-            Some(route)
-                if self.visibility.is_some() && self.shadow.is_some() && !slots.is_empty() =>
-            {
+            Some(route) if self.visibility.is_some() && maps => {
                 Some(secondary::sun::CasterGeometry {
                     route,
                     meshes: self
@@ -113,12 +101,15 @@ impl PreparedSynthetic {
             }
             _ => None,
         };
+        let raster = self.secondary_raster(queue);
+        let programs = secondary::Programs::new(&raster, maps);
         let prepared = slots
             .iter()
             .zip(0_u32..)
             .map(|(slot, index)| {
                 self.prepare_secondary_slot(
-                    queue,
+                    &raster,
+                    &programs,
                     index,
                     slot.extent(extent),
                     sources,
@@ -132,14 +123,7 @@ impl PreparedSynthetic {
 }
 
 impl PreparedSynthetic {
-    fn prepare_secondary_slot(
-        &self,
-        queue: &wgpu::Queue,
-        index: u32,
-        extent: [u32; 2],
-        sources: &[super::SyntheticPointLight],
-        geometry: Option<&secondary::sun::CasterGeometry<'_>>,
-    ) -> Result<SecondaryPrepared, SecondaryViewError> {
+    fn secondary_raster<'a>(&'a self, queue: &'a wgpu::Queue) -> secondary::RasterInputs<'a> {
         let device = self.capabilities.device();
         let variant = crate::shaders::SceneVariant {
             lighting: self.atmosphere.as_ref().map_or(
@@ -179,6 +163,38 @@ impl PreparedSynthetic {
                 .as_ref()
                 .is_some_and(super::ShadowPrepared::has_rain),
         };
+        secondary::RasterInputs {
+            device,
+            queue,
+            camera: self.view_sample.camera_position(),
+            key: self.key,
+            variant,
+            light_layout: &self.map_light_layout,
+            surfaces: self
+                .surfaces
+                .as_ref()
+                .map(super::surfaces::Prepared::lighting),
+            material_layout: &self.surface.material_layout,
+            instance_layout: self.pipeline.get_bind_group_layout(3),
+            visibility: self.visibility.as_ref(),
+            route: self.bucket_route.as_ref(),
+            instances: self.instance_upload.buffer(),
+            serials: self.history.serial_buffer(),
+            air_shadow: self.air_shadow.is_some(),
+        }
+    }
+
+    fn prepare_secondary_slot(
+        &self,
+        raster: &secondary::RasterInputs<'_>,
+        programs: &secondary::Programs,
+        index: u32,
+        extent: [u32; 2],
+        sources: &[super::SyntheticPointLight],
+        geometry: Option<&secondary::sun::CasterGeometry<'_>>,
+    ) -> Result<SecondaryPrepared, SecondaryViewError> {
+        let device = raster.device;
+        let queue = raster.queue;
         let aerial = self
             .atmosphere
             .as_ref()
@@ -226,26 +242,7 @@ impl PreparedSynthetic {
             .transpose()
             .map_err(|_| SecondaryViewError::RecordLimit)?;
         Ok(SecondaryPrepared::new(
-            &secondary::RasterInputs {
-                device,
-                queue,
-                camera: self.view_sample.camera_position(),
-                key: self.key,
-                variant,
-                light_layout: &self.map_light_layout,
-                material_layout: &self.surface.material_layout,
-                instance_layout: self.pipeline.get_bind_group_layout(3),
-                visibility: self.visibility.as_ref(),
-                route: self.bucket_route.as_ref(),
-                instances: self.instance_upload.buffer(),
-                serials: self.history.serial_buffer(),
-                air_shadow: self.air_shadow.is_some(),
-            },
-            index,
-            extent,
-            lighting,
-            aerial,
-            sun,
+            raster, programs, index, extent, lighting, aerial, sun,
         ))
     }
 }
@@ -298,6 +295,7 @@ impl SceneContext<'_> {
             return Ok(());
         };
         match stage {
+            Stage::Surfaces => self.secondary_surfaces(index, &request, compiled),
             Stage::Opaque => self.secondary(index, &request, compiled),
             Stage::Sun(layer) => self.secondary_sun(index, &request, layer as usize, compiled),
             Stage::Casters if request.cascades == 0 => Ok(()),
@@ -488,6 +486,42 @@ impl SceneContext<'_> {
 }
 
 impl SceneContext<'_> {
+    fn secondary_surfaces(
+        &mut self,
+        index: usize,
+        request: &SecondaryViewRequest,
+        compiled: &CompiledPass,
+    ) -> Result<(), RenderError> {
+        let Some(contribution) = self
+            .contribution
+            .as_deref()
+            .filter(|entry| entry.shades_secondary(index))
+        else {
+            return Ok(());
+        };
+        let (ids, (group, target)) = self.graph_ids.secondary[index]
+            .surfaces
+            .as_ref()
+            .zip(self.target.secondary[index].surfaces.as_ref())
+            .ok_or(RenderError::GraphPassMismatch)?;
+        let recording = PassRecording::new(
+            compiled,
+            self.encoder,
+            self.generation,
+            self.timings.as_deref_mut(),
+        );
+        let mut pass = target.begin(ids, recording)?;
+        let [width, height] = request.extent;
+        pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+        pass.set_bind_group(
+            0,
+            group,
+            secondary_offsets(self.prepared.bucket_route.is_some()),
+        );
+        contribution.draw_secondary_shaded(index, &mut pass);
+        Ok(())
+    }
+
     fn secondary(
         &mut self,
         index: usize,
@@ -534,7 +568,7 @@ impl SceneContext<'_> {
         if let Some(route) = &prepared.bucket_route {
             route.draw_secondary(
                 &mut pass,
-                &self.target.secondary[index],
+                &self.target.secondary[index].view,
                 &prepared.mesh_arena,
                 slot.pipelines(),
                 slot.indirect(),
@@ -551,7 +585,7 @@ impl SceneContext<'_> {
                     2
                 }],
             );
-            pass.set_bind_group(0, &self.target.secondary[index], &[0]);
+            pass.set_bind_group(0, &self.target.secondary[index].view, &[0]);
             let buffers = prepared
                 .mesh_arena
                 .buffers()
@@ -570,14 +604,19 @@ impl SceneContext<'_> {
             .as_deref()
             .filter(|entry| entry.secondary_views_enabled())
         {
-            let offsets: &[u32] = if prepared.bucket_route.is_some() {
-                &[0, 0]
-            } else {
-                &[0]
-            };
-            pass.set_bind_group(0, &self.target.secondary[index], offsets);
+            let offsets = secondary_offsets(prepared.bucket_route.is_some());
+            let target = &self.target.secondary[index];
+            pass.set_bind_group(0, &target.view, offsets);
+            if contribution.shades_secondary(index) {
+                slot.light_surfaces(&mut pass, target)?;
+                pass.set_bind_group(2, &prepared.materials, &[]);
+            }
             contribution.draw_secondary(index, &mut pass);
         }
         Ok(())
     }
+}
+
+fn secondary_offsets(buckets: bool) -> &'static [u32] {
+    if buckets { &[0, 0] } else { &[0] }
 }

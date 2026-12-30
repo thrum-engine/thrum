@@ -35,6 +35,7 @@ impl PreparedSynthetic {
                     slot,
                     life: row.generation(),
                     material: row.material(),
+                    audience: row.audience(),
                     worn: surfaces.stage().shaders.worn(row.material() as usize)?,
                     transform: row.presented(alpha),
                     casts_shadow: row.casts_shadow(),

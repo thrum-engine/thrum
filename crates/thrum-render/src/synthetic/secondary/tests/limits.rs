@@ -54,7 +54,7 @@ fn secondary_shader_layout_is_bounded_by_the_admission_counts() {
                     sampled_textures: 5 * u32::from(atmosphere) + u32::from(cloud),
                     ..Default::default()
                 };
-                let counts = shader_input_counts(shadows, atmosphere, lights);
+                let counts = shader_input_counts(shadows, atmosphere, lights, false);
                 assert_eq!(
                     uniforms, counts[0],
                     "atmosphere={atmosphere} shadows={shadows} cloud={cloud}"
@@ -65,7 +65,63 @@ fn secondary_shader_layout_is_bounded_by_the_admission_counts() {
                     counts[1],
                     "atmosphere={atmosphere} shadows={shadows} cloud={cloud}"
                 );
+                let kept = crate::synthetic::surfaces::lit_source(&source, shadows);
+                let admission = shader_input_counts(shadows, atmosphere, lights, true);
+                assert_eq!(admission, [counts[0] + 1, counts[1]]);
+                assert_resolve(&kept, admission);
             }
         }
     }
+}
+
+/// Reflect what the secondary resolve actually reads, including the plane-air
+/// path, the extra height map and the material pass's three images.
+fn assert_resolve(source: &str, [uniforms, textures]: [u32; 2]) {
+    use wgpu::naga::{AddressSpace, TypeInner};
+    let module = wgpu::naga::front::wgsl::parse_str(source)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+    let info = wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+    let entry = module
+        .entry_points
+        .iter()
+        .position(|entry| entry.name == "shaded_lit")
+        .expect("surface resolve");
+    let mut counts = binding::StageBindings::default();
+    let mut kept = Vec::new();
+    for (handle, global) in module.global_variables.iter() {
+        let Some(slot) = &global.binding else {
+            continue;
+        };
+        if info.get_entry_point(entry)[handle].is_empty() {
+            continue;
+        }
+        if slot.group == 2 {
+            kept.push(slot.binding);
+        }
+        match global.space {
+            AddressSpace::Uniform => counts.uniform_buffers += 1,
+            AddressSpace::Storage { .. } => counts.storage_buffers += 1,
+            AddressSpace::Handle => match module.types[global.ty].inner {
+                TypeInner::Image { .. } => counts.sampled_textures += 1,
+                TypeInner::Sampler { .. } => counts.samplers += 1,
+                _ => panic!("unexpected handle"),
+            },
+            _ => panic!("unexpected binding"),
+        }
+    }
+    kept.sort_unstable();
+    assert_eq!(kept, [0, 1, 2, 3]);
+    assert!(
+        counts.uniform_buffers <= uniforms && counts.sampled_textures < textures,
+        "{counts:?}"
+    );
+    assert!(
+        counts.fits(&binding::StageBindings::portable_limits()),
+        "{counts:?}"
+    );
 }

@@ -1358,7 +1358,9 @@ impl PreparedSynthetic {
                 .map_err(|_| RenderError::GraphPassMismatch)?;
             probes.settings.commit();
         }
-        if self.shadow_pool.is_driver(seat) && !probes.sees(&self.exposure.samples[0]) {
+        if probes.must_produce(self.shadow_pool.is_driver(seat))
+            && !probes.sees(&self.exposure.samples[0])
+        {
             let sky = self
                 .scene_surface(&self.queue)
                 .environment_products_with_cloud()
@@ -1765,7 +1767,7 @@ impl PreparedSynthetic {
 /// it; actual old/new allocation retirement belongs to the executor's fences.
 pub struct OffscreenTarget {
     pub(crate) draws: crate::device::draws::DrawCounts,
-    secondary: Vec<wgpu::BindGroup>,
+    secondary: Vec<secondary::Target>,
     pub(crate) native: Option<Arc<NativeBinding>>,
     effects: crate::features::effect::target::TargetEffects,
     soft_sun: Option<raytrace::soft::SoftTarget>,

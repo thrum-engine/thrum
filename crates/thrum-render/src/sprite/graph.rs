@@ -933,7 +933,7 @@ fn bind(plan: CompiledGraph) -> Result<ExecutableGraph<SpriteGraph>, RenderError
                 PassKey::ContributionUpload => (PassKind::Copy, record_upload),
                 PassKey::ContributionCompute => (PassKind::Compute, record_compute),
                 PassKey::Effect(index) => {
-                    let index = index as usize;
+                    let index = index.get();
                     return Ok(RecordBinding::new(
                         id,
                         PassKind::Compute,

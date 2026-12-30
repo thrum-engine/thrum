@@ -413,10 +413,12 @@ impl PictureRows<'_> {
         if mask == 0
             && let Some(first) = staged[0]
         {
-            let casts = canonical.casts_shadow();
-            canonical = first;
-            canonical.set_logical_slot(slot);
-            canonical.set_casts_shadow(casts);
+            // The first eye supplies a pose, never the owner's motion history.
+            let mut caster = first;
+            caster.set_logical_slot(slot);
+            caster.set_generation(canonical.generation());
+            caster.set_casts_shadow(canonical.casts_shadow());
+            canonical = caster;
         }
         canonical.set_audience(mask, true);
         for instance in std::iter::once(canonical).chain(staged.into_iter().flatten()) {

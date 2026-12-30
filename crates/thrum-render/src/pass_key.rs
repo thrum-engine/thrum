@@ -113,6 +113,8 @@ const REFLECTION_NAMES: [&str; REFLECTION_MIPS as usize] = [
 pub(crate) enum SecondaryStage {
     /// The view's opaque draw.
     Opaque,
+    /// Its game-defined surfaces, before lighting.
+    Surfaces,
     /// Its local-light clusters.
     Clusters,
     /// Its aerial perspective volume.
@@ -126,11 +128,11 @@ pub(crate) enum SecondaryStage {
 }
 
 impl SecondaryStage {
-    /// Pipeline roles a view reserves, one per stage.
-    pub(crate) const COUNT: u32 = 13;
-
-    const fn offset(self) -> u32 {
-        match self {
+    /// Keep the thirteen roles already assigned to each view stable. Surface
+    /// makers have a separate range, with one role per view.
+    const fn offset(self, view: u32) -> u32 {
+        let local = match self {
+            Self::Surfaces => return 0x1_0000 + view,
             Self::Opaque => 0,
             Self::Clusters => 1,
             Self::Aerial => 2,
@@ -139,17 +141,47 @@ impl SecondaryStage {
             Self::Visibility => 5,
             Self::Casters => 6,
             Self::Sun(layer) => 5 + layer,
-        }
+        };
+        13 * view + local
     }
 
     const fn prefix(self) -> &'static str {
         match self {
+            Self::Surfaces => "secondary view shaded surfaces",
             Self::Opaque => "secondary view opaque",
             Self::Clusters => "secondary view clusters",
             Self::Aerial => "secondary view aerial perspective",
             Self::Sun(_) => "secondary view Sun cascade",
             Self::Visibility => "secondary view visibility",
             Self::Casters => "secondary view Sun caster cull",
+        }
+    }
+}
+
+/// The ordinal carried by the frame graph and recorder. The role reserves two
+/// high bits to keep early and late work apart beyond the original ranges.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) struct ContributionIndex(u32);
+
+impl ContributionIndex {
+    const LIMIT: u32 = 1 << 30;
+    const LEGACY: u32 = AFTER_OPAQUE_BASE - EFFECT_BASE;
+    pub(crate) const FIRST: Self = Self(0);
+
+    pub(crate) fn new(index: usize) -> Option<Self> {
+        let index = u32::try_from(index).ok()?;
+        (index < Self::LIMIT).then_some(Self(index))
+    }
+
+    pub(crate) const fn get(self) -> usize {
+        self.0 as usize
+    }
+
+    const fn role(self, base: u32, tag: u32) -> u32 {
+        if self.0 < Self::LEGACY {
+            base + self.0
+        } else {
+            tag | self.0
         }
     }
 }
@@ -235,9 +267,9 @@ pub(crate) enum PipelineRole {
     /// The scene contribution's compute pass.
     ContributionCompute,
     /// One contributed simulate pass.
-    Effect(u32),
+    Effect(ContributionIndex),
     /// One contributed pass after opaque.
-    AfterOpaque(u32),
+    AfterOpaque(ContributionIndex),
     /// One stage of one secondary view.
     Secondary {
         /// View index.
@@ -275,11 +307,9 @@ impl PipelineRole {
             Self::ContributionCompute => 1000,
             Self::Interface => 1001,
             Self::SpriteLights => 1002,
-            Self::Effect(index) => EFFECT_BASE + index,
-            Self::AfterOpaque(index) => AFTER_OPAQUE_BASE + index,
-            Self::Secondary { view, stage } => {
-                SECONDARY_BASE + view * SecondaryStage::COUNT + stage.offset()
-            }
+            Self::Effect(index) => index.role(EFFECT_BASE, ContributionIndex::LIMIT),
+            Self::AfterOpaque(index) => index.role(AFTER_OPAQUE_BASE, 2 * ContributionIndex::LIMIT),
+            Self::Secondary { view, stage } => SECONDARY_BASE + stage.offset(view),
             Self::DepthPrepass => 0x4450,
             Self::TemporalExposure => 0x5440,
             Self::TemporalWitness => 0x5441,
@@ -428,9 +458,9 @@ pub(crate) enum PassKey {
     /// The scene contribution's compute pass.
     ContributionCompute,
     /// One contributed simulate pass; its name comes from the contribution.
-    Effect(u32),
+    Effect(ContributionIndex),
     /// One contributed pass after opaque; its name comes from the contribution.
-    AfterOpaque(u32),
+    AfterOpaque(ContributionIndex),
     /// The refraction copy before after-opaque effects.
     AfterOpaqueCopy,
     /// One stage of one secondary view.
@@ -618,8 +648,8 @@ impl PassKey {
             Self::Atmosphere(_) | Self::Stars | Self::AirShadow => Participation::Sky,
             Self::SpriteLights | Self::Sprites => Participation::Sprites,
             Self::Interface => Participation::Interface,
-            Self::Effect(index) => Participation::Effect(index),
-            Self::AfterOpaque(index) => Participation::AfterOpaque(index),
+            Self::Effect(index) => Participation::Effect(index.0),
+            Self::AfterOpaque(index) => Participation::AfterOpaque(index.0),
             Self::ContributionUpload => Participation::Upload,
             Self::ContributionCompute => Participation::Compute,
             Self::NativeProviderBefore(_) | Self::NativeProvider(_) => Participation::Unassigned,

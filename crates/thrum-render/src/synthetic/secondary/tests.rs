@@ -428,3 +428,78 @@ fn slot_local_lights_match_the_ordinary_view_with_the_main_camera_away() {
         );
     });
 }
+
+/// A camera can lend its temporary surfaces to the next camera once the
+/// opaque draw has consumed them. Its colour and depth remain independent.
+#[test]
+fn each_mirror_keeps_its_picture_but_shares_the_surface_images_and_resolve() {
+    use crate::hook::{SurfaceShader, SurfaceShaders};
+    let Some(crate::test_device::Opened { device, queue, .. }) = crate::test_device::open(
+        "each_mirror_keeps_its_picture_but_shares_the_surface_images_and_resolve",
+        None,
+        crate::capabilities::DeviceProfile::Portable,
+        &crate::synthetic::tests::support::NO_FEATURES,
+    ) else {
+        return;
+    };
+    let mut scene = SyntheticScene::grid(1).unwrap();
+    let file = "fn shade_surface(sample: SurfaceSample) -> Surface { return sample.surface; }";
+    scene.surfaces = Some(SurfaceShaders::new(vec![
+        SurfaceShader::new("assets/coat.wgsl", file).unwrap(),
+    ]));
+    let mut prepared =
+        pollster::block_on(PreparedSynthetic::prepare(&device, &queue, 1, &scene)).unwrap();
+    let slots = [SecondaryViewSlot::new(1.0).unwrap(); 2];
+    prepared
+        .prepare_secondary_views(&queue, &slots, [64; 2], &[])
+        .unwrap();
+    let target = OffscreenTarget::new(&device, &prepared, 64, 64).unwrap();
+    let [one, two] = prepared.secondary.slots() else {
+        panic!("expected two slots")
+    };
+    let first: &wgpu::RenderPipeline = one.programs.resolve.as_ref().unwrap();
+    let next: &wgpu::RenderPipeline = two.programs.resolve.as_ref().unwrap();
+    assert_ne!(one.handle.colour().texture(), two.handle.colour().texture());
+    assert_ne!(one.handle.depth().texture(), two.handle.depth().texture());
+    for readback in [false, true] {
+        let graph = prepared.graph(&target, readback).unwrap();
+        let makers: Vec<_> = graph
+            .pass_bindings()
+            .enumerate()
+            .filter_map(|(i, (_, pass))| {
+                matches!(
+                    pass.key,
+                    Some(
+                        PassKey::ShadedSurfaces
+                            | PassKey::Secondary {
+                                stage: Stage::Surfaces,
+                                ..
+                            }
+                    )
+                )
+                .then_some(i)
+            })
+            .collect();
+        assert_eq!(makers.len(), 3);
+        let leases: Vec<_> = graph
+            .lifetimes
+            .iter()
+            .filter_map(|life| {
+                if makers.contains(&life.first) {
+                    life.transient_slot
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(leases.len(), 9);
+        let distinct = leases.iter().copied().collect::<BTreeSet<_>>();
+        eprintln!(
+            "readback {readback} lifetimes {leases:?} distinct {} shared resolve {}",
+            distinct.len(),
+            first == next
+        );
+        assert_eq!(distinct.len(), 3);
+    }
+    assert_eq!(first, next);
+}

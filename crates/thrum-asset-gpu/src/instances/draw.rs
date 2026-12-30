@@ -1119,10 +1119,9 @@ impl Bound {
         let passes = [view(&self.opened.still), view(&self.opened.moving)];
         let programs = self.opened.programs();
         let casts = matches!(list, List::Sun(_) | List::Casters);
-        // A surface shader's own passes draw what wears one. A view beside the picture shows it as it is
-        // without.
+        // Every camera lights the surfaces made by a game's shaders together.
         let elsewhere = |shader| match list {
-            List::Main => true,
+            List::Main | List::View(_) => true,
             _ => casts && programs.as_ref().is_some_and(|it| it.casts_its_own(shader)),
         };
         let mut draws = 0;
@@ -1184,7 +1183,7 @@ impl Bound {
                 shape.geometry.bind(pass, false, !wear.painted, rows);
                 for run in seen.chunk_by(|one, next| one + 1 == *next) {
                     let copies = run[0]..run[run.len() - 1] + 1;
-                    draws += shaded.draw(pass, (shape, wear), &copies, |form, finish| {
+                    draws += shaded.draw(pass, None, (shape, wear), &copies, |form, finish| {
                         programs.cast(Some(face), (shader, form, finish))
                     });
                 }
@@ -1256,7 +1255,7 @@ impl BoundInstances for Bound {
         queue.write_buffer(&state.rows, 0, bytemuck::cast_slice(&state.data));
         queue.write_buffer(&state.lists, 0, bytemuck::cast_slice(&state.entries));
         if let (Some(shaded), Some(programs)) = (&mut state.shaded, programs) {
-            shaded.write(programs, &state.rows, frame.camera);
+            shaded.write(programs, &state.rows, frame.camera, views);
         }
     }
 
@@ -1275,14 +1274,20 @@ impl BoundInstances for Bound {
         }
     }
 
-    fn shades(&self) -> bool {
+    fn shades(&self, view: Option<usize>) -> bool {
         let state = self.state.borrow();
-        let mut wears = state.wears();
-        wears.any(|(_, wear)| wear.shader.is_some() && wear.copies.iter().any(|copy| copy.main))
+        let list = view.map_or(List::Main, List::View);
+        let Some((_, ranges)) = state.ranges.iter().find(|(name, _)| *name == list) else {
+            return false;
+        };
+        state
+            .wears()
+            .zip(ranges)
+            .any(|((_, wear), range)| wear.shader.is_some() && !range.is_empty())
     }
 
-    fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.keep_shaded(pass);
+    fn draw_shaded(&self, view: Option<usize>, pass: &mut wgpu::RenderPass<'_>) {
+        self.keep_shaded(view, pass);
     }
 
     fn draw_picked(&self, dry: bool, picked: &mut PickPass<'_, '_>) {
@@ -1314,8 +1319,11 @@ impl BoundInstances for Bound {
                 .shader
                 .zip(programs.as_deref())
                 .zip(state.shaded.as_ref());
-            let group = shaded.map_or(&state.group, |(_, shaded)| shaded.group());
-            picked.pass().set_bind_group(3, group, &[]);
+            if let Some((_, shaded)) = shaded {
+                shaded.bind(picked.pass(), None);
+            } else {
+                picked.pass().set_bind_group(3, &state.group, &[]);
+            }
             for (index, part) in (0_u32..).zip(&wear.parts) {
                 view.bind(part, picked.pass());
                 if let Some(((shader, programs), _)) = shaded {
@@ -1365,11 +1373,7 @@ impl BoundInstances for Bound {
             return self.draw_round_a_lamp(face, pass);
         }
         let list = cascade.map_or(List::Casters, |cascade| List::Sun(cascade.key));
-        let own = if index.is_none() {
-            self.cast_shaded(list, cascade, pass)
-        } else {
-            0
-        };
+        let own = self.cast_shaded(index, list, cascade, pass);
         own + self.run(list, pass, 1, |kind| {
             let solid = match index {
                 None => kind.shadow.get(cascade),

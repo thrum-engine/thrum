@@ -24,6 +24,14 @@ pub(super) struct RayInputs {
     tree: Option<ResourceId>,
 }
 
+/// The inputs shared by the forward, shadow, surface and receiver passes.
+/// Publish exactly the reads that came from this contribution.
+pub(super) struct ContributionInputs {
+    pub(super) effect_resources: EffectResources,
+    pub(super) rays: RayInputs,
+    pub(super) reads: Vec<Access>,
+}
+
 impl RayInputs {
     /// Match the reader to the producer chosen for hit radiance.
     pub(super) fn probe_read(&self) -> Result<Access, RenderError> {
@@ -45,11 +53,11 @@ impl SyntheticTargetInputs {
     pub(super) fn append_contribution(
         &self,
         graph: &mut FrameGraph,
-        accesses: &mut Vec<Access>,
         prepared_keys: &mut BTreeSet<PipelineKey>,
         mesh: &[Access; 2],
         overlay_inputs: &[Access],
-    ) -> Result<(EffectResources, RayInputs), RenderError> {
+    ) -> Result<ContributionInputs, RenderError> {
+        let mut accesses = Vec::new();
         let passes = self.contribution_passes;
         let token = |graph: &mut FrameGraph, usage| {
             graph.resource(
@@ -159,6 +167,10 @@ impl SyntheticTargetInputs {
             self.capabilities.features(),
         )?;
         accesses.extend_from_slice(&resources.opaque_reads);
-        Ok((resources, rays))
+        Ok(ContributionInputs {
+            effect_resources: resources,
+            rays,
+            reads: accesses,
+        })
     }
 }

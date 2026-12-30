@@ -495,9 +495,9 @@ pub(crate) trait BoundInstances: wgpu::WasmNotSend {
     );
     fn draw(&self, camera: Camera, pass: &mut wgpu::RenderPass<'_>);
     /// Whether [`Self::draw_shaded`] draws anything.
-    fn shades(&self) -> bool;
+    fn shades(&self, view: Option<usize>) -> bool;
     /// Draw the copies that wear a surface shader into the pictures that the scene lights.
-    fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>);
+    fn draw_shaded(&self, view: Option<usize>, pass: &mut wgpu::RenderPass<'_>);
     /// Draw each part of each copy that the main camera sees and that may be on the pixel.
     fn draw_picked(&self, dry: bool, picked: &mut thrum_render::pick::PickPass<'_, '_>);
     /// The box that a copy fills in the last frame.

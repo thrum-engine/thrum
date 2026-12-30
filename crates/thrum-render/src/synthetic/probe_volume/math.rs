@@ -303,83 +303,51 @@ impl CascadeState {
     }
 }
 
-/// Full CPU state for the cascaded probe volume, with pending/commit separation
-/// so discarded frames never advance probe state.
-#[derive(Clone, Debug)]
+/// Only a submitted picture owns probe history. A rejected cut must leave
+/// every decision, including the previous camera's pace, intact.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct VolumeSchedule {
+    committed: Option<ProbeHistory>,
+    pending: Option<ProbeHistory>,
+}
+
+#[derive(Clone, Debug)]
+struct ProbeHistory {
     cascades: [CascadeState; CASCADE_COUNT],
     frame_index: u32,
     /// Cells of the finest grid the camera has lately crossed in a picture.
     pace: u32,
     /// The next step of a fill that goes on.
     fill: Option<u32>,
-    initialized: bool,
     last_sun_dir: Vec3,
     last_sun_irradiance: Vec3,
     last_overlay: Vec2,
     remaining: u32,
     sun_adapt_frames: u32,
     sun_adapt_hysteresis: f32,
-    pending: Option<PendingStep>,
-}
-
-#[derive(Clone, Debug)]
-struct PendingStep {
-    cascades: [CascadeState; CASCADE_COUNT],
-    frame_index: u32,
-    pace: u32,
-    fill: Option<u32>,
-    last_sun_dir: Vec3,
-    last_sun_irradiance: Vec3,
-    last_overlay: Vec2,
-    remaining: u32,
-    sun_adapt_frames: u32,
-    sun_adapt_hysteresis: f32,
-}
-
-impl Default for VolumeSchedule {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl VolumeSchedule {
     #[must_use]
     pub(crate) fn new() -> Self {
-        let cascades =
-            std::array::from_fn(|i| CascadeState::new(CASCADE_SPACINGS[i], GRID_DIMS, Vec3::ZERO));
-        Self {
-            cascades,
-            frame_index: 0,
-            pace: 0,
-            fill: None,
-            initialized: false,
-            last_sun_dir: Vec3::Y,
-            last_sun_irradiance: Vec3::ZERO,
-            last_overlay: Vec2::ZERO,
-            remaining: 0,
-            sun_adapt_frames: 0,
-            sun_adapt_hysteresis: 0.97,
-            pending: None,
-        }
+        Self::default()
     }
 
     /// Whether the probes hold any light.
     pub(crate) fn held(&self) -> bool {
-        self.initialized
+        self.committed.is_some()
     }
 
     /// Only actual submissions of this cluster advance its convergence.
     pub(crate) fn settled(&self) -> bool {
-        self.initialized && self.fill.is_none() && self.sun_adapt_frames == 0 && self.remaining == 0
+        self.committed.as_ref().is_some_and(|history| {
+            history.fill.is_none() && history.sun_adapt_frames == 0 && history.remaining == 0
+        })
     }
 
     /// Fill the volume again for the next picture.
     pub(crate) fn invalidate(&mut self) {
-        self.initialized = false;
-        self.sun_adapt_frames = 0;
-        self.sun_adapt_hysteresis = 0.97;
-        self.pending = None;
+        *self = Self::new();
     }
 
     /// Prepare the next picture's steps without committing them until `submitted()`. A picture takes
@@ -391,98 +359,120 @@ impl VolumeSchedule {
         &mut self,
         camera: Vec3,
         cut: bool,
-        (sun_dir, sun_irradiance, overlay): (Vec3, Vec3, Vec2),
+        sky: (Vec3, Vec3, Vec2),
         updates: u32,
     ) -> Vec<ProbeVolumeConfig> {
         let share = Share::of(updates);
-        let mut next_cascades = self.cascades;
-        let force_reset = !self.initialized || cut;
-        for cascade in &mut next_cascades {
-            cascade.scroll(camera, force_reset);
-        }
-        let reset_all = force_reset;
-        let crossed = if reset_all {
-            0
+        let prior = self.committed.as_ref().filter(|_| !cut);
+        let (mut next, crossed) = if let Some(history) = prior {
+            let mut next = history.clone();
+            let crossed = next.move_camera(camera);
+            next.adapt_light(sky, share);
+            (next, crossed)
         } else {
-            next_cascades[0].crossed_since(&self.cascades[0])
+            (ProbeHistory::at(camera, sky), 0)
         };
-        let jumped = crossed >= JUMP_CELLS && crossed > self.pace.saturating_mul(JUMP_PACE);
-        let next_frame = if reset_all { 0 } else { self.frame_index };
+        let configs = next.steps(share, prior.is_none(), crossed);
+        self.pending = Some(next);
+        configs
+    }
 
-        // Keep hysteresis high (0.97) when lighting is steady so dark interiors never
-        // flicker from 64-ray Monte Carlo noise; lower it when the Sun accumulates a
-        // meaningful change since the last adaptation anchor (frame-rate independent).
-        let (mut next_adapt_frames, mut next_adapt_h) = if reset_all {
-            (0, 0.97_f32)
-        } else {
-            (
-                self.sun_adapt_frames.saturating_sub(1),
-                self.sun_adapt_hysteresis,
-            )
-        };
-        let mut next_sun_dir = if reset_all || !self.initialized {
-            sun_dir
-        } else {
-            self.last_sun_dir
-        };
-        let mut next_sun_irr = if reset_all || !self.initialized {
-            sun_irradiance
-        } else {
-            self.last_sun_irradiance
-        };
-        let mut next_overlay = if reset_all {
-            overlay
-        } else {
-            self.last_overlay
-        };
-        if !reset_all && self.initialized {
-            let dir_delta = (sun_dir - self.last_sun_dir).length();
-            let irr_scale = self
-                .last_sun_irradiance
-                .length()
-                .max(sun_irradiance.length())
-                .max(1.0);
-            let irr_delta = (sun_irradiance - self.last_sun_irradiance).length() / irr_scale;
-            let sun_change = dir_delta.max(irr_delta);
-            if sun_change >= 0.0015 {
-                next_sun_dir = sun_dir;
-                next_sun_irr = sun_irradiance;
-                if sun_change >= 0.12 {
-                    next_adapt_h = 0.45;
-                    next_adapt_frames = share.stride * 2;
+    /// Reading another eye's light cannot submit the work it left behind.
+    pub(super) fn discard(&mut self) {
+        self.pending = None;
+    }
+
+    /// Commit the pending frame update after GPU submission succeeds.
+    pub(crate) fn submitted(&mut self) {
+        if let Some(history) = self.pending.take() {
+            self.committed = Some(history);
+        }
+    }
+}
+
+impl ProbeHistory {
+    fn at(camera: Vec3, (sun_dir, sun_irradiance, overlay): (Vec3, Vec3, Vec2)) -> Self {
+        Self {
+            cascades: std::array::from_fn(|i| {
+                CascadeState::new(CASCADE_SPACINGS[i], GRID_DIMS, camera)
+            }),
+            frame_index: 0,
+            pace: 0,
+            fill: Some(0),
+            last_sun_dir: sun_dir,
+            last_sun_irradiance: sun_irradiance,
+            last_overlay: overlay,
+            remaining: 0,
+            sun_adapt_frames: 0,
+            sun_adapt_hysteresis: 0.97,
+        }
+    }
+
+    fn move_camera(&mut self, camera: Vec3) -> u32 {
+        let before = self.cascades[0];
+        for cascade in &mut self.cascades {
+            cascade.scroll(camera, false);
+        }
+        let crossed = self.cascades[0].crossed_since(&before);
+        if crossed >= JUMP_CELLS && crossed > self.pace.saturating_mul(JUMP_PACE) {
+            self.fill = Some(0);
+        }
+        self.pace = crossed.max(self.pace / 2);
+        crossed
+    }
+
+    /// Follow meaningful lighting changes from the last adaptation anchor.
+    /// Steady light keeps high hysteresis so dark interiors do not flicker.
+    fn adapt_light(
+        &mut self,
+        (sun_dir, sun_irradiance, overlay): (Vec3, Vec3, Vec2),
+        share: &Share,
+    ) {
+        self.sun_adapt_frames = self.sun_adapt_frames.saturating_sub(1);
+        let dir_delta = (sun_dir - self.last_sun_dir).length();
+        let irr_scale = self
+            .last_sun_irradiance
+            .length()
+            .max(sun_irradiance.length())
+            .max(1.0);
+        let irr_delta = (sun_irradiance - self.last_sun_irradiance).length() / irr_scale;
+        let sun_change = dir_delta.max(irr_delta);
+        if sun_change >= 0.0015 {
+            self.last_sun_dir = sun_dir;
+            self.last_sun_irradiance = sun_irradiance;
+            if sun_change >= 0.12 {
+                self.sun_adapt_hysteresis = 0.45;
+                self.sun_adapt_frames = share.stride * 2;
+            } else {
+                let target_h = (0.90 - sun_change * 3.0).clamp(0.65, 0.88);
+                self.sun_adapt_hysteresis = if self.sun_adapt_frames > 0 {
+                    self.sun_adapt_hysteresis.min(target_h)
                 } else {
-                    let target_h = (0.90 - sun_change * 3.0).clamp(0.65, 0.88);
-                    next_adapt_h = if next_adapt_frames > 0 {
-                        next_adapt_h.min(target_h)
-                    } else {
-                        target_h
-                    };
-                    next_adapt_frames = next_adapt_frames.max(share.stride);
-                }
-            }
-            // A turning sky darkens every place at one pace. A probe left to find that by itself
-            // finds it sooner or later than the one beside it, and the ground is mottled meanwhile.
-            if (overlay - self.last_overlay).abs().max_element() >= OVERLAY_CHANGE {
-                next_overlay = overlay;
-                next_adapt_h = if next_adapt_frames > 0 {
-                    next_adapt_h.min(OVERLAY_HYSTERESIS)
-                } else {
-                    OVERLAY_HYSTERESIS
+                    target_h
                 };
-                next_adapt_frames = next_adapt_frames.max(OVERLAY_UPDATES * share.stride);
+                self.sun_adapt_frames = self.sun_adapt_frames.max(share.stride);
             }
         }
-        let hysteresis = if next_adapt_frames > 0 {
-            next_adapt_h
+        // A turning sky darkens every place at one pace. A probe left to find that by itself
+        // finds it sooner or later than the one beside it, and the ground is mottled meanwhile.
+        if (overlay - self.last_overlay).abs().max_element() >= OVERLAY_CHANGE {
+            self.last_overlay = overlay;
+            self.sun_adapt_hysteresis = if self.sun_adapt_frames > 0 {
+                self.sun_adapt_hysteresis.min(OVERLAY_HYSTERESIS)
+            } else {
+                OVERLAY_HYSTERESIS
+            };
+            self.sun_adapt_frames = self.sun_adapt_frames.max(OVERLAY_UPDATES * share.stride);
+        }
+    }
+
+    fn steps(&mut self, share: &Share, reset_all: bool, crossed: u32) -> Vec<ProbeVolumeConfig> {
+        let hysteresis = if self.sun_adapt_frames > 0 {
+            self.sun_adapt_hysteresis
         } else {
             0.97
         };
-
-        let fill = if reset_all || jumped {
-            Some(0)
-        } else {
-            self.fill
-        };
+        let fill = self.fill;
         let steps = match fill {
             None => 1,
             Some(0) => share.fill[0],
@@ -492,9 +482,9 @@ impl VolumeSchedule {
             let sweep = fill.map(|taken| &FILL[((taken + step) / UPDATE_STRIDE) as usize]);
             let stride = sweep.map_or(share.stride, |_| UPDATE_STRIDE);
             let grids = sweep.map_or(CASCADE_COUNT_U32, |sweep| sweep.grids);
-            let frame = next_frame.wrapping_add(step);
+            let frame = self.frame_index.wrapping_add(step);
             let rot = ray_rotation(frame / stride);
-            let mut cascades = next_cascades;
+            let mut cascades = self.cascades;
             // Cells enter once, in the first step.
             for cascade in &mut cascades {
                 cascade.reset &= step == 0;
@@ -520,44 +510,19 @@ impl VolumeSchedule {
                 hurried_turn: hurried_turn(frame).to_array(),
             }
         };
-        self.pending = Some(PendingStep {
-            cascades: next_cascades,
-            frame_index: next_frame.wrapping_add(steps),
-            pace: crossed.max(self.pace / 2),
-            fill: fill
-                .map(|taken| taken + steps)
-                .filter(|&taken| taken < FILL_STEPS),
-            last_sun_dir: next_sun_dir,
-            last_sun_irradiance: next_sun_irr,
-            last_overlay: next_overlay,
-            // Each atlas address needs twelve ordinary visits after motion,
-            // a fill, or a new sky. Count the cluster's own cadence.
-            remaining: if crossed > 0 || fill.is_some() || next_adapt_frames > 0 {
-                12 * share.stride
-            } else {
-                self.remaining.saturating_sub(1)
-            },
-            sun_adapt_frames: next_adapt_frames,
-            sun_adapt_hysteresis: next_adapt_h,
-        });
-        (0..steps).map(step).collect()
-    }
-
-    /// Commit the pending frame update after GPU submission succeeds.
-    pub(crate) fn submitted(&mut self) {
-        if let Some(step) = self.pending.take() {
-            self.cascades = step.cascades;
-            self.frame_index = step.frame_index;
-            self.pace = step.pace;
-            self.fill = step.fill;
-            self.last_sun_dir = step.last_sun_dir;
-            self.last_sun_irradiance = step.last_sun_irradiance;
-            self.last_overlay = step.last_overlay;
-            self.remaining = step.remaining;
-            self.sun_adapt_frames = step.sun_adapt_frames;
-            self.sun_adapt_hysteresis = step.sun_adapt_hysteresis;
-            self.initialized = true;
-        }
+        let configs = (0..steps).map(step).collect();
+        self.frame_index = self.frame_index.wrapping_add(steps);
+        self.fill = fill
+            .map(|taken| taken + steps)
+            .filter(|&taken| taken < FILL_STEPS);
+        // Each atlas address needs twelve ordinary visits after motion,
+        // a fill, or a new sky. Count the cluster's own cadence.
+        self.remaining = if crossed > 0 || fill.is_some() || self.sun_adapt_frames > 0 {
+            12 * share.stride
+        } else {
+            self.remaining.saturating_sub(1)
+        };
+        configs
     }
 }
 
@@ -1015,7 +980,7 @@ mod tests {
         updates: u32,
     ) -> Vec<Vec<ProbeVolumeConfig>> {
         std::iter::from_fn(|| {
-            volume.fill?;
+            volume.committed.as_ref()?.fill?;
             Some(picture(volume, camera, false, Vec3::Y, updates))
         })
         .collect()
@@ -1077,7 +1042,13 @@ mod tests {
         let noon = Vec3::Y;
         let mut begins_at = |camera: Vec3, cut: bool, sun: Vec3| {
             let begun = begins(&picture(&mut volume, camera, cut, sun, UPDATES[0]));
-            assert!(begun || volume.fill.is_none());
+            assert!(
+                begun
+                    || volume
+                        .committed
+                        .as_ref()
+                        .is_some_and(|history| history.fill.is_none())
+            );
             fill_on(&mut volume, camera, UPDATES[0]);
             begun
         };
@@ -1088,6 +1059,63 @@ mod tests {
         assert!(begins_at(Vec3::X, true, noon), "a cut");
         assert!(begins_at(Vec3::X * 12.0, false, noon), "a jump");
         assert!(!begins_at(Vec3::X * 12.0, false, noon));
+    }
+
+    fn check_new_history(cut: bool) {
+        for updates in UPDATES {
+            let mut used = VolumeSchedule::new();
+            picture(&mut used, Vec3::ZERO, false, Vec3::Y, updates);
+            picture(&mut used, Vec3::X * 16.0, false, Vec3::Y, updates);
+            if !cut {
+                used.invalidate();
+            }
+            let mut fresh = VolumeSchedule::new();
+            for (step, x) in [-40.0, -34.0, -28.0].into_iter().enumerate() {
+                let camera = Vec3::X * x;
+                let wanted = picture(&mut fresh, camera, false, Vec3::Y, updates);
+                let actual = picture(&mut used, camera, cut && step == 0, Vec3::Y, updates);
+                assert_eq!(
+                    actual.len(),
+                    wanted.len(),
+                    "cut {cut}, step {step}, updates {updates}"
+                );
+                assert!(
+                    actual == wanted,
+                    "cut {cut}, step {step}, updates {updates}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_drops_the_old_cameras_pace_before_the_next_jump() {
+        check_new_history(true);
+    }
+
+    #[test]
+    fn invalidation_discards_movement_from_the_old_timeline() {
+        check_new_history(false);
+    }
+
+    #[test]
+    fn a_discarded_cut_keeps_the_committed_cameras_pace() {
+        for updates in UPDATES {
+            let mut kept = VolumeSchedule::new();
+            picture(&mut kept, Vec3::ZERO, false, Vec3::Y, updates);
+            picture(&mut kept, Vec3::X * 16.0, false, Vec3::Y, updates);
+            let mut discarded = kept.clone();
+            drop(discarded.prepare(
+                Vec3::Y * 90.0,
+                true,
+                (Vec3::Z, Vec3::ONE, Vec2::ONE),
+                updates,
+            ));
+            let next = Vec3::X * 22.0;
+            let wanted = picture(&mut kept, next, false, Vec3::Y, updates);
+            let actual = picture(&mut discarded, next, false, Vec3::Y, updates);
+            assert_eq!(actual, wanted);
+            assert!(actual.len() < Share::of(updates).fill[0] as usize);
+        }
     }
 
     #[test]
@@ -1185,6 +1213,13 @@ mod tests {
             volume.submitted();
         }
         assert!(volume.settled());
+        drop(volume.prepare(Vec3::X * 4., false, sky, 2000));
+        volume.discard();
+        volume.submitted();
+        assert!(
+            volume.settled(),
+            "a reader must leave the last submitted light alone"
+        );
         drop(volume.prepare(Vec3::X * 4., false, sky, 2000));
         volume.submitted();
         assert!(!volume.settled());

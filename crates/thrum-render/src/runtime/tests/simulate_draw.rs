@@ -602,7 +602,7 @@ fn simulate_draw_gpu_orders_clears_blends_and_retains_each_layer() {
             match record.key {
                 Some(PassKey::Effect(index)) => {
                     assert_eq!(record.kind, Some(PassKind::Render));
-                    draws.push(PASS_NAMES[index as usize]);
+                    draws.push(PASS_NAMES[index.get()]);
                 }
                 Some(
                     PassKey::ShadowNear

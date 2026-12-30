@@ -673,7 +673,8 @@ impl BucketRoute {
     ) -> Result<(), RenderError> {
         let buffers = arena.buffers().ok_or(RenderError::GraphPassMismatch)?;
         pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for (bucket, segment) in (0_u64..).zip(self.segments()) {
+        let segments = (0_u64..).zip(self.segments());
+        for (bucket, segment) in segments.filter(|(_, segment)| segment.key.part == Part::Plain) {
             let (indices, base) = &self.ranges[segment.key.mesh.row() as usize];
             if let Some((materials, default)) = materials {
                 use super::mesh_rows::material::RowMaterial;

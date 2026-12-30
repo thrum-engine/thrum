@@ -655,8 +655,21 @@ impl OffscreenTarget {
         let secondary = prepared
             .secondary
             .iter()
-            .map(|slot| slot.target(device, &view_entries, prepared.bucket_route.as_ref()))
-            .collect();
+            .zip(&ids.secondary)
+            .map(|(slot, ids)| {
+                slot.target(
+                    device,
+                    &view_entries,
+                    prepared.bucket_route.as_ref(),
+                    prepared
+                        .surfaces
+                        .as_ref()
+                        .map(|lighting| (&prepared.view_layout, lighting)),
+                    ids,
+                    &textures,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let view_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("synthetic view and target aux"),
             layout: &prepared.view_layout,

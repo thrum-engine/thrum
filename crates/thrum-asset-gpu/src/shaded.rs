@@ -10,7 +10,9 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use thrum_render::binding;
-use thrum_render::contribution::{CasterTargets, SceneSurface, SecondaryShadowCascade};
+use thrum_render::contribution::{
+    CasterTargets, SceneSurface, SecondaryShadowCascade, SecondaryViewFrame, SecondaryViewSlot,
+};
 use thrum_render::hook::{Block, SurfacePicture, SurfaceShader, SurfaceShaders, Worn};
 use thrum_render::runtime::{PipelineDevice, PipelineInput, RenderPipeline};
 use thrum_render::synthetic::surfaces::SurfaceStage;
@@ -33,7 +35,16 @@ const MODEL: &str = concat!(
 /// Bytes of one row of `shaded_values`: a file's `Inputs` in this picture and in the one before.
 const VALUES: usize = 2 * size_of::<Block>();
 /// Bytes of `ShadedFrame`.
-const FRAME: u64 = 32;
+const FRAME: u64 = 48;
+
+/// Slot zero belongs to the main eye, the others to the prepared views. A
+/// sparse request list keeps its slot numbers even if some cameras are idle.
+fn frame_offset(stride: u32, view: Option<usize>) -> u32 {
+    stride
+        * view.map_or(0, |index| {
+            1 + u32::try_from(index).expect("secondary camera index")
+        })
+}
 
 /// What a shaded thing's corners come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,10 +168,15 @@ pub(crate) struct Programs {
 pub(crate) struct ShadedBindings {
     rows: wgpu::Buffer,
     mesh: [wgpu::Buffer; 2],
-    pub(crate) group: wgpu::BindGroup,
+    group: wgpu::BindGroup,
+    frame_stride: u32,
 }
 
 impl ShadedBindings {
+    pub(crate) fn bind(&self, pass: &mut wgpu::RenderPass<'_>, view: Option<usize>) {
+        pass.set_bind_group(3, &self.group, &[frame_offset(self.frame_stride, view)]);
+    }
+
     pub(crate) fn matches(&self, programs: &Programs, rows: &wgpu::Buffer) -> bool {
         self.rows == *rows && self.mesh == programs.stage.mesh()
     }
@@ -178,7 +194,16 @@ impl Programs {
             entries: &[
                 binding::storage(4, corners, true, 0),
                 binding::storage(5, corners, true, 0),
-                binding::uniform(6, both, FRAME),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: both,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(FRAME),
+                    },
+                    count: None,
+                },
                 binding::storage(7, both, true, VALUES as u64),
             ],
         });
@@ -411,7 +436,15 @@ impl Programs {
             .zip(resources)
             .map(|(binding, buffer)| wgpu::BindGroupEntry {
                 binding,
-                resource: buffer.as_entire_binding(),
+                resource: if binding == 6 {
+                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(FRAME),
+                    })
+                } else {
+                    buffer.as_entire_binding()
+                },
             })
             .collect();
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -423,6 +456,7 @@ impl Programs {
             rows: rows.clone(),
             mesh,
             group,
+            frame_stride: values.frame_stride,
         }
     }
 }
@@ -452,36 +486,48 @@ fn key(worn: &Worn) -> Key {
     )
 }
 
+/// The samples of this camera and its last submitted picture. A shape's
+/// previous inputs have to travel with its previous transform between views.
+#[derive(Default)]
+struct Samples {
+    blocks: [HashMap<Key, Block>; 2],
+    pictures: [SurfacePicture; 2],
+    // A changed program may alter a shadow even when every input stays put.
+    versions: [u64; 2],
+}
+
 /// What the files read in one picture: their clocks, and a row of values for whatever differs in them.
 pub(crate) struct Values {
     queue: wgpu::Queue,
     device: PipelineDevice,
     frame: wgpu::Buffer,
+    frame_stride: u32,
     buffer: wgpu::Buffer,
-    /// The values of everything shown now and in the last submitted picture.
-    held: [HashMap<Key, Block>; 2],
-    pictures: [SurfacePicture; 2],
-    // A changed program may alter a shadow even when every input stays put.
-    versions: [u64; 2],
-    rows: HashMap<[Key; 2], u32>,
+    samples: Samples,
+    // When a newcomer and a returning shape wear the same material,
+    // only the latter reads the shared inputs as they were last picture.
+    rows: HashMap<(Key, Option<Key>), u32>,
     data: Vec<u8>,
 }
 
 impl Values {
     pub(crate) fn new(device: &PipelineDevice, queue: &wgpu::Queue) -> Self {
+        let alignment = device.limits().min_uniform_buffer_offset_alignment;
+        let frame_stride = u32::try_from(FRAME)
+            .expect("frame size")
+            .next_multiple_of(alignment);
         Self {
+            frame_stride,
             queue: queue.clone(),
             device: device.clone(),
             frame: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(LABEL),
-                size: FRAME,
+                size: u64::from(frame_stride) * (1 + SecondaryViewSlot::MAX_COUNT as u64),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
             buffer: Self::room(device, 4),
-            held: [HashMap::new(), HashMap::new()],
-            pictures: [SurfacePicture::default(); 2],
-            versions: [0; 2],
+            samples: Samples::default(),
             rows: HashMap::new(),
             data: Vec::new(),
         }
@@ -498,11 +544,11 @@ impl Values {
 
     /// Begin a picture.
     pub(crate) fn begin(&mut self, shaders: &SurfaceShaders) {
-        self.held[0].clear();
+        self.samples.blocks[0].clear();
         self.rows.clear();
         self.data.clear();
-        self.pictures[0] = shaders.picture();
-        self.versions[0] = shaders.version();
+        self.samples.pictures[0] = shaders.picture();
+        self.samples.versions[0] = shaders.version();
     }
 
     /// The row that something reads which wears `now`, and wore `before` in the last picture.
@@ -513,34 +559,31 @@ impl Values {
         before: Option<&Worn>,
     ) -> u32 {
         let own = key(now);
-        let block = *self.held[0]
+        let block = *self.samples.blocks[0]
             .entry(own)
             .or_insert_with(|| shaders.block(now));
         // Where the last picture had none of it, it stood as it does.
         let last = before
             .map(key)
-            .filter(|last| self.held[1].contains_key(last));
-        let old = last.map_or(block, |last| self.held[1][&last]);
+            .filter(|last| self.samples.blocks[1].contains_key(last));
+        let old = last.map_or(block, |last| self.samples.blocks[1][&last]);
         let next = self.data.len() / VALUES;
-        *self
-            .rows
-            .entry([own, last.unwrap_or(own)])
-            .or_insert_with(|| {
-                self.data.extend_from_slice(&block);
-                self.data.extend_from_slice(&old);
-                // A row has sixteen bits of a copy's options.
-                u32::try_from(next).unwrap_or(0).min(0xffff)
-            })
+        *self.rows.entry((own, last)).or_insert_with(|| {
+            self.data.extend_from_slice(&block);
+            self.data.extend_from_slice(&old);
+            // A row has sixteen bits of a copy's options.
+            u32::try_from(next).unwrap_or(0).min(0xffff)
+        })
     }
 
     /// Whether the last picture showed what wears this otherwise, for its values or its clocks.
     pub(crate) fn changes(&self, programs: &Programs, now: &Worn, before: &Worn) -> bool {
         let shader = &programs.files[now.shader].shader;
         let block = programs.stage.shaders.block(now);
-        self.versions[0] != self.versions[1]
+        self.samples.versions[0] != self.samples.versions[1]
             || now.shader != before.shader
-            || shader.goes_on(&self.pictures[1], &self.pictures[0])
-            || self.held[1].get(&key(before)) != Some(&block)
+            || shader.goes_on(&self.samples.pictures[1], &self.samples.pictures[0])
+            || self.samples.blocks[1].get(&key(before)) != Some(&block)
     }
 
     /// Write what this picture reads. `glow` is what a glow of 1 is worth in the materials.
@@ -553,22 +596,37 @@ impl Values {
         if !self.data.is_empty() {
             self.queue.write_buffer(&self.buffer, 0, &self.data);
         }
-        let [now, before] = self.pictures;
+        self.write_frame(None, camera, glow, [0.0; 4]);
+        grown
+    }
+
+    /// The material inputs and the geometry are shared. Each camera keeps
+    /// its own eye and clipping plane until all its draws have been submitted.
+    pub(crate) fn write_views(&self, views: &[SecondaryViewFrame], glow: f32) {
+        for view in views {
+            let [x, y, z, _] = view.record.camera;
+            self.write_frame(Some(view.index), [x, y, z], glow, view.record.clip_plane);
+        }
+    }
+
+    fn write_frame(&self, view: Option<usize>, camera: [f32; 3], glow: f32, clip: [f32; 4]) {
+        let [now, before] = self.samples.pictures;
         let [x, y, z] = camera;
         let frame = [
             [now.time, now.scene_time, before.time, before.scene_time],
             [x, y, z, glow],
+            clip,
         ];
+        let offset = frame_offset(self.frame_stride, view);
         self.queue
-            .write_buffer(&self.frame, 0, bytemuck::cast_slice(&frame));
-        grown
+            .write_buffer(&self.frame, u64::from(offset), bytemuck::cast_slice(&frame));
     }
 
     /// This picture is the last one now.
     pub(crate) fn submitted(&mut self) {
-        self.held.swap(0, 1);
-        self.pictures[1] = self.pictures[0];
-        self.versions[1] = self.versions[0];
+        self.samples.blocks.swap(0, 1);
+        self.samples.pictures[1] = self.samples.pictures[0];
+        self.samples.versions[1] = self.samples.versions[0];
     }
 }
 

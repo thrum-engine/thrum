@@ -5,6 +5,7 @@ mod material_occlusion;
 mod material_reload;
 mod model_instances;
 mod model_materials;
+mod shaded_surfaces;
 mod support;
 mod tier_dissolve;
 mod translucent_closure;

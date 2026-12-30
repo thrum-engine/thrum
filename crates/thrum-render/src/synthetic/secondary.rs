@@ -30,12 +30,14 @@ pub(super) fn shader_input_counts(
     shadows: bool,
     air_shadow: bool,
     lights: binding::StageBindings,
+    surfaces: bool,
 ) -> [u32; 2] {
     let shadows = u32::from(shadows);
     // View, auxiliary and clip uniforms, material arrays and shadow inputs
     // plus the actual mapped light group, including wetness and Sun path.
+    // The resolve trades four material arrays for three images and a glow uniform.
     [
-        3 + shadows + lights.uniform_buffers,
+        3 + shadows + lights.uniform_buffers + u32::from(surfaces),
         4 + shadows * (2 + u32::from(air_shadow)) + lights.sampled_textures,
     ]
 }
@@ -45,7 +47,7 @@ pub(super) use crate::pass_key::SecondaryStage as Stage;
 impl Stage {
     pub(super) fn kind(self) -> crate::graph::PassKind {
         match self {
-            Self::Opaque | Self::Sun(_) => crate::graph::PassKind::Render,
+            Self::Opaque | Self::Surfaces | Self::Sun(_) => crate::graph::PassKind::Render,
             Self::Clusters | Self::Aerial | Self::Visibility | Self::Casters => {
                 crate::graph::PassKind::Compute
             }
@@ -138,6 +140,7 @@ pub(super) struct RasterInputs<'a> {
     pub(super) key: PipelineKey,
     pub(super) variant: crate::shaders::SceneVariant,
     pub(super) light_layout: &'a wgpu::BindGroupLayout,
+    pub(super) surfaces: Option<&'a super::surfaces::Lighting>,
     pub(super) material_layout: &'a wgpu::BindGroupLayout,
     pub(super) instance_layout: wgpu::BindGroupLayout,
     pub(super) visibility: Option<&'a crate::visibility::VisibilityPrepared>,
@@ -147,118 +150,30 @@ pub(super) struct RasterInputs<'a> {
     pub(super) air_shadow: bool,
 }
 
+/// Created once for this scene's secondary views. A slot owns its camera,
+/// attachments and light buffers. All slots clone the same pipeline handles.
 #[derive(Clone)]
-pub(super) struct SecondaryPrepared {
-    handle: SecondaryView,
-    queue: wgpu::Queue,
-    view: wgpu::Buffer,
-    aux: wgpu::Buffer,
+pub(super) struct Programs {
     layout: crate::device::PipelineInput<wgpu::BindGroupLayout>,
+    resolve: Option<crate::device::RenderPipeline>,
     pipelines: [crate::device::RenderPipeline; 3],
     shader_config: crate::render_config::SceneShaderConfig,
     fragment_entry: &'static str,
     source: Arc<str>,
-    key: PipelineKey,
-    lighting: lighting::Lighting,
-    aerial: Option<crate::atmosphere::SecondaryAerial>,
-    sun: Option<sun::Sun>,
-    culling: Option<(SecondaryVisibility, crate::visibility::VisibilityTarget)>,
 }
 
-pub(super) struct Resources {
-    colour: ResourceId,
-    depth: ResourceId,
-    sun: Option<ResourceId>,
-}
-
-fn secondary_texture(
-    device: &wgpu::Device,
-    extent: [u32; 2],
-    format: wgpu::TextureFormat,
-) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(PASS),
-        size: wgpu::Extent3d {
-            width: extent[0],
-            height: extent[1],
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    })
-}
-
-/// The vertex and the fragment entry that the scene's own draws take in a view beside the picture.
-fn pass_entries(compacted: bool, shadowed: bool, laid: bool) -> [&'static str; 2] {
-    let vertex = if compacted {
-        "compacted_vertex"
-    } else {
-        "vertex"
-    };
-    [vertex, secondary_fragment(shadowed)].map(|plain| super::laid::entry(plain, laid))
-}
-
-fn secondary_fragment(shadowed: bool) -> &'static str {
-    if shadowed {
-        "secondary_shadowed_fragment"
-    } else {
-        "secondary_fragment"
-    }
-}
-
-impl SecondaryPrepared {
-    /// Pipeline key of one of this view's stages.
-    fn stage_key(&self, index: usize, stage: Stage) -> PipelineKey {
-        PipelineRole::Secondary {
-            view: crate::pass_key::pass_index(index),
-            stage,
-        }
-        .key(self.key)
-    }
-
-    pub(super) fn new(
-        raster: &RasterInputs<'_>,
-        index: u32,
-        extent: [u32; 2],
-        lighting: lighting::Lighting,
-        aerial: Option<crate::atmosphere::SecondaryAerial>,
-        sun: Option<sun::Sun>,
-    ) -> Self {
+impl Programs {
+    pub(super) fn new(raster: &RasterInputs<'_>, maps: bool) -> Self {
         let device = raster.device;
-        let queue = raster.queue;
         let variant = raster.variant;
         let shadowed = variant.shadows == crate::render_config::SunShadows::Enabled;
-        let buffer = |label, size| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let colour = secondary_texture(device, extent, SCENE_FORMAT);
-        let depth = secondary_texture(device, extent, DEPTH_FORMAT);
-        let view = buffer("secondary raster view", super::VIEW_BYTES as u64);
-        let handle = SecondaryView::new(
-            &colour,
-            &depth,
-            buffer("secondary view record", RECORD_BYTES),
-            raster.camera,
-            raster.key.device_generation,
-        );
         let mut entries = super::forward::view_entries(
             raster.route.is_some(),
             raster.visibility.map_or(
                 crate::capabilities::culling::CullMode::Direct,
                 crate::visibility::VisibilityPrepared::mode,
             ),
-            sun.is_some().then_some(wgpu::ShaderStages::FRAGMENT),
+            maps.then_some(wgpu::ShaderStages::FRAGMENT),
             raster.air_shadow,
         );
         entries.push(binding::uniform(
@@ -266,7 +181,7 @@ impl SecondaryPrepared {
             wgpu::ShaderStages::FRAGMENT,
             RECORD_BYTES,
         ));
-        if sun.is_some() {
+        if maps {
             let mut height = *entries
                 .iter()
                 .find(|entry| entry.binding == 3)
@@ -334,6 +249,128 @@ impl SecondaryPrepared {
                 cache: None,
             })
         });
+        let resolve = raster.surfaces.map(|lighting| {
+            lighting.secondary_pipeline(device, [&layout, raster.light_layout], &source, shadowed)
+        });
+        Self {
+            layout,
+            pipelines,
+            resolve,
+            shader_config: crate::render_config::SceneShaderConfig::for_draw(variant, true),
+            fragment_entry: secondary_fragment(shadowed),
+            source: source.into(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct SecondaryPrepared {
+    handle: SecondaryView,
+    queue: wgpu::Queue,
+    view: wgpu::Buffer,
+    aux: wgpu::Buffer,
+    programs: Programs,
+    key: PipelineKey,
+    lighting: lighting::Lighting,
+    aerial: Option<crate::atmosphere::SecondaryAerial>,
+    sun: Option<sun::Sun>,
+    culling: Option<(SecondaryVisibility, crate::visibility::VisibilityTarget)>,
+}
+
+pub(super) struct Resources {
+    colour: ResourceId,
+    depth: ResourceId,
+    sun: Option<ResourceId>,
+    pub(super) surfaces: Option<super::surfaces::Resources>,
+}
+
+/// All the bindings lent to one slot of a target, including the images
+/// that its own opaque draw reads when a game supplies surface shaders.
+pub(super) struct Target {
+    pub(super) view: wgpu::BindGroup,
+    pub(super) surfaces: Option<(wgpu::BindGroup, super::surfaces::Target)>,
+}
+
+fn secondary_texture(
+    device: &wgpu::Device,
+    extent: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(PASS),
+        size: wgpu::Extent3d {
+            width: extent[0],
+            height: extent[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// The vertex and the fragment entry that the scene's own draws take in a view beside the picture.
+fn pass_entries(compacted: bool, shadowed: bool, laid: bool) -> [&'static str; 2] {
+    let vertex = if compacted {
+        "compacted_vertex"
+    } else {
+        "vertex"
+    };
+    [vertex, secondary_fragment(shadowed)].map(|plain| super::laid::entry(plain, laid))
+}
+
+fn secondary_fragment(shadowed: bool) -> &'static str {
+    if shadowed {
+        "secondary_shadowed_fragment"
+    } else {
+        "secondary_fragment"
+    }
+}
+
+impl SecondaryPrepared {
+    /// Pipeline key of one of this view's stages.
+    fn stage_key(&self, index: usize, stage: Stage) -> PipelineKey {
+        PipelineRole::Secondary {
+            view: crate::pass_key::pass_index(index),
+            stage,
+        }
+        .key(self.key)
+    }
+
+    pub(super) fn new(
+        raster: &RasterInputs<'_>,
+        programs: &Programs,
+        index: u32,
+        extent: [u32; 2],
+        lighting: lighting::Lighting,
+        aerial: Option<crate::atmosphere::SecondaryAerial>,
+        sun: Option<sun::Sun>,
+    ) -> Self {
+        let device = raster.device;
+        let queue = raster.queue;
+        let buffer = |label, size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let colour = secondary_texture(device, extent, SCENE_FORMAT);
+        let depth = secondary_texture(device, extent, DEPTH_FORMAT);
+        let view = buffer("secondary raster view", super::VIEW_BYTES as u64);
+        let handle = SecondaryView::new(
+            &colour,
+            &depth,
+            buffer("secondary view record", RECORD_BYTES),
+            raster.camera,
+            raster.key.device_generation,
+        );
         let culling = raster.visibility.map(|world| {
             (
                 SecondaryVisibility::new(world, device, handle.record()),
@@ -349,11 +386,7 @@ impl SecondaryPrepared {
             queue: queue.clone(),
             view,
             aux: buffer("secondary raster auxiliary", super::AUX_BYTES as u64),
-            layout,
-            pipelines,
-            shader_config: crate::render_config::SceneShaderConfig::for_draw(variant, true),
-            fragment_entry: secondary_fragment(shadowed),
-            source: source.into(),
+            programs: programs.clone(),
             key: PipelineRole::Secondary {
                 view: index,
                 stage: Stage::Opaque,
@@ -371,7 +404,10 @@ impl SecondaryPrepared {
         device: &wgpu::Device,
         main: &[wgpu::BindGroupEntry<'_>],
         route: Option<&super::mesh_route::TargetMembers>,
-    ) -> wgpu::BindGroup {
+        maker: Option<(&wgpu::BindGroupLayout, &super::surfaces::Lighting)>,
+        ids: &Resources,
+        textures: &crate::graph::GraphTextures,
+    ) -> Result<Target, RenderError> {
         let mut entries = main.to_vec();
         if let Some(sun) = &self.sun {
             let mut height = main
@@ -417,15 +453,44 @@ impl SecondaryPrepared {
                 _ => (),
             }
         }
+        // Makers use the same pipelines and group 0 as the main camera. Lend
+        // this slot's view and auxiliary buffers, before its extra bindings.
+        let surfaces = match (maker, &ids.surfaces) {
+            (Some((layout, lighting)), Some(ids)) => {
+                let view = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("secondary surface camera"),
+                    layout,
+                    entries: &entries[..main.len()],
+                });
+                Some((view, lighting.target(device, textures, ids)?))
+            }
+            (None, None) => None,
+            _ => return Err(RenderError::GraphPassMismatch),
+        };
         entries.push(wgpu::BindGroupEntry {
             binding: 6,
             resource: self.handle.record().as_entire_binding(),
         });
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let view = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(PASS),
-            layout: &self.layout,
+            layout: &self.programs.layout,
             entries: &entries,
-        })
+        });
+        Ok(Target { view, surfaces })
+    }
+
+    pub(super) fn light_surfaces(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: &Target,
+    ) -> Result<(), RenderError> {
+        let (Some(resolve), Some((_, surfaces))) = (&self.programs.resolve, &target.surfaces)
+        else {
+            return Err(RenderError::GraphPassMismatch);
+        };
+        pass.set_pipeline(resolve);
+        surfaces.light(pass, false);
+        Ok(())
     }
 
     pub(super) fn append(
@@ -433,6 +498,7 @@ impl SecondaryPrepared {
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
         shared: &[Access],
+        makers: Option<&super::surfaces::Draws<'_>>,
         index: usize,
         visibility: Option<&crate::visibility::VisibilityPrepared>,
     ) -> Result<(Resources, Vec<Access>), RenderError> {
@@ -493,6 +559,7 @@ impl SecondaryPrepared {
                 &mut accesses,
             )?;
         }
+        let mut maker = makers.cloned();
         for bytes in [super::VIEW_BYTES as u64, super::AUX_BYTES as u64] {
             let uniform = graph.resource(
                 ResourceDescriptor::Buffer {
@@ -501,8 +568,23 @@ impl SecondaryPrepared {
                 },
                 imported,
             )?;
-            accesses.push(Access::new(uniform, 0..bytes, AccessKind::UniformRead));
+            let read = Access::new(uniform, 0..bytes, AccessKind::UniformRead);
+            if let Some(draws) = &mut maker {
+                draws.reads.push(read.clone());
+            }
+            accesses.push(read);
         }
+        let surfaces = maker
+            .map(|draws| {
+                draws.append_graph(
+                    graph,
+                    keys,
+                    (self.key, Some(index)),
+                    self.handle.maximum_extent(),
+                    &mut accesses,
+                )
+            })
+            .transpose()?;
         accesses.extend([
             Access::new(record.clone(), 0..RECORD_BYTES, AccessKind::UniformRead),
             Access::new(colour.clone(), 0..1, AccessKind::AttachmentClear),
@@ -526,7 +608,15 @@ impl SecondaryPrepared {
             Access::new(depth.clone(), 0..1, AccessKind::SampledRead),
             Access::new(record, 0..RECORD_BYTES, AccessKind::UniformRead),
         ];
-        Ok((Resources { colour, depth, sun }, reads))
+        Ok((
+            Resources {
+                colour,
+                depth,
+                sun,
+                surfaces,
+            },
+            reads,
+        ))
     }
 
     pub(super) fn upload(
@@ -601,12 +691,12 @@ impl SecondaryPrepared {
     ) -> SecondarySceneSurface<'a> {
         SecondarySceneSurface {
             index,
-            shader_config: self.shader_config,
-            shader_source: &self.source,
-            view_layout: &self.layout,
+            shader_config: self.programs.shader_config,
+            shader_source: &self.programs.source,
+            view_layout: &self.programs.layout,
             light_layout,
             material_layout,
-            fragment_entry: self.fragment_entry,
+            fragment_entry: self.programs.fragment_entry,
             colour_format: SCENE_FORMAT,
             depth_format: DEPTH_FORMAT,
             shadow: self.sun.as_ref().map(|sun| sun.prepared.surface()),
@@ -774,7 +864,7 @@ impl SecondaryPrepared {
     }
 
     pub(super) fn pipelines(&self) -> &[crate::device::RenderPipeline; 3] {
-        &self.pipelines
+        &self.programs.pipelines
     }
 
     pub(super) fn indirect(&self) -> Option<&wgpu::Buffer> {

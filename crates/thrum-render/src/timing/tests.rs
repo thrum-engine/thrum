@@ -1344,7 +1344,10 @@ fn assert_mixed_scene_contributions(
         PassOwners::system("ground")
     );
     assert_eq!(
-        composite_owners.resolve(PassKey::Effect(0).attribution(), no_synthetic_with_sky),
+        composite_owners.resolve(
+            PassKey::Effect(crate::pass_key::ContributionIndex::FIRST).attribution(),
+            no_synthetic_with_sky
+        ),
         PassOwners::system("water")
     );
 

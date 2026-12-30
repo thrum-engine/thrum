@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::{MutexGuard, PoisonError};
 
-use thrum_render::contribution::SecondaryShadowCascade;
+use thrum_render::contribution::{SecondaryShadowCascade, SecondaryViewFrame};
 use thrum_render::hook::Worn;
 use thrum_render::runtime::{PipelineDevice, RenderPipeline};
 
@@ -78,8 +78,15 @@ impl Shaded {
     }
 
     /// Write what the shaders read in this picture, and bind it beside the copies' `rows`.
-    pub(super) fn write(&mut self, programs: &Programs, rows: &wgpu::Buffer, camera: [f32; 3]) {
+    pub(super) fn write(
+        &mut self,
+        programs: &Programs,
+        rows: &wgpu::Buffer,
+        camera: [f32; 3],
+        views: &[SecondaryViewFrame],
+    ) {
         let glow = programs.stage.shaders.picture().glow[1];
+        self.values.write_views(views, glow);
         let other = self.values.write(camera, glow);
         if other
             || self
@@ -91,24 +98,23 @@ impl Shaded {
         }
     }
 
-    /// The group that every shaded draw has at 3.
-    pub(super) fn group(&self) -> &wgpu::BindGroup {
-        &self
-            .group
+    pub(super) fn bind(&self, pass: &mut wgpu::RenderPass<'_>, view: Option<usize>) {
+        self.group
             .as_ref()
             .expect("written with the rows it draws")
-            .group
+            .bind(pass, view);
     }
 
     /// Draw some of the copies of a wear, whose geometry is bound, and count the draws.
     pub(super) fn draw<'a>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
+        view: Option<usize>,
         (shape, wear): (&Shape, &Wear),
         copies: &Range<u32>,
         with: impl Fn(Form, Finish) -> Option<&'a RenderPipeline>,
     ) -> usize {
-        pass.set_bind_group(3, self.group(), &[]);
+        self.bind(pass, view);
         let mut draws = 0;
         for part in &wear.parts {
             if let Some(pipeline) = with(shape.form(), part.finish) {
@@ -126,6 +132,7 @@ impl Bound {
     /// Draw the copies of one list whose wear `admits`, each as `with` says.
     fn draw_worn(
         &self,
+        view: Option<usize>,
         list: List,
         pass: &mut wgpu::RenderPass<'_>,
         admits: impl Fn(&Programs, usize) -> bool,
@@ -154,33 +161,41 @@ impl Bound {
             let rows = state.lists.slice(range.clone());
             shape.geometry.bind(pass, false, !wear.painted, rows);
             let copies = u32::try_from((range.end - range.start) / 4).unwrap_or(0);
-            draws += shaded.draw(pass, (shape, wear), &(0..copies), |form, finish| {
+            draws += shaded.draw(pass, view, (shape, wear), &(0..copies), |form, finish| {
                 with(&programs, (shader, form, finish))
             });
         }
         draws
     }
 
-    pub(super) fn keep_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn keep_shaded(&self, view: Option<usize>, pass: &mut wgpu::RenderPass<'_>) {
         let draws = self.draw_worn(
-            List::Main,
+            view,
+            view.map_or(List::Main, List::View),
             pass,
             |_, _| true,
             |programs, (shader, form, finish)| Some(programs.kept(shader, form, finish)),
         );
         let stats = &mut self.state.borrow_mut().stats;
         stats.draws += draws;
-        stats.main_draws += draws;
+        if view.is_none() {
+            stats.main_draws += draws;
+        }
     }
 
     pub(super) fn cast_shaded(
         &self,
+        view: Option<usize>,
         list: List,
         map: Option<&SecondaryShadowCascade>,
         pass: &mut wgpu::RenderPass<'_>,
     ) -> usize {
-        self.draw_worn(list, pass, Programs::casts_its_own, |programs, kind| {
-            programs.cast(map, kind)
-        })
+        self.draw_worn(
+            view,
+            list,
+            pass,
+            Programs::casts_its_own,
+            |programs, kind| programs.cast(map, kind),
+        )
     }
 }

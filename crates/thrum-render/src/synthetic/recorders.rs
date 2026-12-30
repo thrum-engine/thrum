@@ -156,7 +156,7 @@ impl SyntheticTargetInputs {
                 frame.contribution_compute(pass)
             }),
             PassKey::Effect(index) => {
-                let index = index as usize;
+                let index = index.get();
                 let declaration = self
                     .effect_graph
                     .passes
@@ -170,7 +170,7 @@ impl SyntheticTargetInputs {
                 B::new(id, kind, move |frame, pass| frame.effect(index, pass))
             }
             PassKey::AfterOpaque(index) => {
-                let index = index as usize;
+                let index = index.get();
                 let kind = match self
                     .effect_graph
                     .after_opaque

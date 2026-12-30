@@ -40,6 +40,16 @@ fn a_file_is_sound_on_every_form_and_meets_no_name_of_the_engines() {
                     .is_none_or(|binding| binding.group != 1)),
                 "a surface maker must never bind forward lighting"
             );
+            let frame = module.types.iter().find_map(|(_, ty)| {
+                if ty.name.as_deref() != Some("ShadedFrame") {
+                    return None;
+                }
+                match ty.inner {
+                    wgpu::naga::TypeInner::Struct { span, .. } => Some(u64::from(span)),
+                    _ => None,
+                }
+            });
+            assert_eq!(frame, Some(FRAME));
             let functions = module
                 .functions
                 .iter()

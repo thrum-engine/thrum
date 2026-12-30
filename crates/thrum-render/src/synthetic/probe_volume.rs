@@ -417,6 +417,11 @@ impl ProbeVolume {
     pub(super) fn held(&self) -> bool {
         self.schedule.held()
     }
+    /// The first eye to submit a cold cluster must fill its own light,
+    /// even if the usual driver prepared a picture and then lost it.
+    pub(super) fn must_produce(&self, driver: bool) -> bool {
+        driver || !self.held()
+    }
     pub(super) fn sees(&self, exposure: &wgpu::Buffer) -> bool {
         self.ray_batch.sees(exposure)
     }
@@ -430,10 +435,15 @@ impl ProbeVolume {
         &self.volume_buffer
     }
 
+    fn read_only(&mut self) {
+        self.schedule.discard();
+        self.steps.clear();
+    }
+
     /// A peer has already scrolled and lit this cluster. Skip every
     /// producer and change only the eye used to read its atlas.
     pub(super) fn borrow(&mut self, queue: &wgpu::Queue, eye: Vec3) {
-        self.steps.clear();
+        self.read_only();
         queue.write_buffer(
             &self.volume_buffer,
             offset_of!(ProbeVolumeRecord, eye) as u64,
@@ -498,7 +508,7 @@ impl ProbeVolume {
     /// capture fills them for itself and the next picture fills them again.
     pub(in crate::synthetic) fn hold(&mut self, cut: bool) {
         if self.schedule.held() && !cut {
-            self.steps.clear();
+            self.read_only();
         } else {
             self.schedule.invalidate();
         }

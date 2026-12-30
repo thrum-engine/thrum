@@ -203,7 +203,8 @@ impl AtmospherePrepared {
             self.declare_stage(graph, keys, stage, accesses);
         }
         if self.overlay.is_none() {
-            self.append_reflection(graph, keys, &snapshot, &resources, forward_accesses, None)?;
+            forward_accesses
+                .extend(self.append_reflection(graph, keys, &snapshot, &resources, None)?);
         }
         forward_accesses.push(Access::new(
             uniform.clone(),
@@ -231,12 +232,11 @@ impl AtmospherePrepared {
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
-        forward: &mut Vec<Access>,
         uniform: &ResourceId,
         environment_light: &ResourceId,
         produced: Option<Access>,
         sun_reads: Vec<Access>,
-    ) -> Result<(), crate::error::RenderError> {
+    ) -> Result<[Access; 4], crate::error::RenderError> {
         let overlay = self
             .overlay
             .as_ref()
@@ -301,28 +301,30 @@ impl AtmospherePrepared {
             Some(read.clone()),
             diffuse_reads,
         );
-        self.append_reflection(
+        let [dfg, cube] = self.append_reflection(
             graph,
             keys,
             &snapshot,
             &charts,
-            forward,
             Some((
                 &read,
                 [environment_light, &chart_lighting, &reflection_tags],
             )),
         )?;
-        forward.push(Access::new(
-            chart_lighting,
-            0..CHART_LIGHTING_BYTES,
-            AccessKind::UniformRead,
-        ));
-        forward.push(Access::new(
-            reflection_tags,
-            0..REFLECTION_TAGS_BYTES,
-            AccessKind::UniformRead,
-        ));
-        Ok(())
+        Ok([
+            dfg,
+            cube,
+            Access::new(
+                chart_lighting,
+                0..CHART_LIGHTING_BYTES,
+                AccessKind::UniformRead,
+            ),
+            Access::new(
+                reflection_tags,
+                0..REFLECTION_TAGS_BYTES,
+                AccessKind::UniformRead,
+            ),
+        ])
     }
 
     fn append_diffuse(
@@ -455,9 +457,8 @@ impl AtmospherePrepared {
         keys: &mut BTreeSet<PipelineKey>,
         uniform: &ResourceId,
         charts: &Charts<ResourceId>,
-        forward: &mut Vec<Access>,
         overlay: Option<(&Access, [&ResourceId; 3])>,
-    ) -> Result<(), GraphError> {
+    ) -> Result<[Access; 2], GraphError> {
         let resources = [
             (&self.reflection.dfg, DFG_SIZE, 1, 1, self.generation),
             (&self.reflection.cube, CUBE_SIZE, 6, MIP_COUNT, self.epoch),
@@ -595,13 +596,14 @@ impl AtmospherePrepared {
             .collect();
             self.declare_stage(graph, keys, stage, accesses);
         }
-        for (resource, end) in [
-            (resources[0].clone(), 1),
-            (resources[1].clone(), u64::from(MIP_COUNT * 6)),
-        ] {
-            forward.push(Access::new(resource, 0..end, AccessKind::SampledRead));
-        }
-        Ok(())
+        Ok([
+            Access::new(resources[0].clone(), 0..1, AccessKind::SampledRead),
+            Access::new(
+                resources[1].clone(),
+                0..u64::from(MIP_COUNT * 6),
+                AccessKind::SampledRead,
+            ),
+        ])
     }
 }
 

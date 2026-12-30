@@ -23,7 +23,7 @@ use crate::{
     },
     graph::{GraphColorAttachment, GraphDepthAttachment, GraphTextures},
     hook::SurfaceShaders,
-    pass_key::{PassKey, PipelineRole},
+    pass_key::PassKey,
     render_config::{DEPTH_FORMAT, MOTION_FORMAT, REACTIVE_FORMAT, SCENE_FORMAT},
     shaders::wgsl,
 };
@@ -70,6 +70,49 @@ pub(crate) fn lit_source(forward: &str, in_shadow: bool) -> String {
         wgsl!(@file "synthetic/surfaces/kept.wgsl"),
         wgsl!(@file "synthetic/surfaces/resolve.wgsl")
     )
+}
+
+/// The same resolve for a camera that supplies motion and reactivity and one
+/// that only needs the lit colour and depth.
+fn lit_pipeline<const N: usize>(
+    device: &PipelineDevice,
+    pipeline_layout: &wgpu::PipelineLayout,
+    forward: &str,
+    in_shadow: bool,
+    targets: [wgpu::TextureFormat; N],
+) -> RenderPipeline {
+    let module = crate::shaders::compile_effect(
+        device,
+        "light on shaded surfaces",
+        lit_source(forward, in_shadow),
+    );
+    device.render(&wgpu::RenderPipelineDescriptor {
+        label: Some("light on shaded surfaces"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("shaded_screen"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("shaded_lit"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets.map(|format| Some(format.into())),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 impl Prepared {
@@ -129,39 +172,13 @@ impl Prepared {
             immediate_size: 0,
         });
         let pipeline = |forward: &str| {
-            let module = crate::shaders::compile_effect(
+            lit_pipeline(
                 device,
-                "light on shaded surfaces",
-                lit_source(forward, in_shadow),
-            );
-            device.render(&wgpu::RenderPipelineDescriptor {
-                label: Some("light on shaded surfaces"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("shaded_screen"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("shaded_lit"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[SCENE_FORMAT, MOTION_FORMAT, REACTIVE_FORMAT]
-                        .map(|format| Some(format.into())),
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+                &pipeline_layout,
+                forward,
+                in_shadow,
+                [SCENE_FORMAT, MOTION_FORMAT, REACTIVE_FORMAT],
+            )
         };
         Self {
             stage: SurfaceStage::new(shaders, arena, materials),
@@ -199,6 +216,21 @@ impl Prepared {
 }
 
 impl Lighting {
+    pub(super) fn secondary_pipeline(
+        &self,
+        device: &PipelineDevice,
+        [view, light]: [&wgpu::BindGroupLayout; 2],
+        forward: &str,
+        in_shadow: bool,
+    ) -> RenderPipeline {
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("light on secondary shaded surfaces"),
+            bind_group_layouts: &[Some(view), Some(light), Some(&self.layout)],
+            immediate_size: 0,
+        });
+        lit_pipeline(device, &layout, forward, in_shadow, [SCENE_FORMAT])
+    }
+
     pub(super) fn target(
         &self,
         device: &wgpu::Device,
@@ -226,63 +258,84 @@ impl Lighting {
     }
 }
 
-/// Declare the images and the pass that fills them, and what the light step reads of them. `reads` is what
-/// the scene's things are drawn from.
-pub(super) fn append_graph(
-    graph: &mut FrameGraph,
-    keys: &mut std::collections::BTreeSet<PipelineKey>,
-    base: PipelineKey,
-    [width, height]: [u32; 2],
-    reads: Vec<Access>,
-    simulate: &[usize],
-    forward: &mut Vec<Access>,
-) -> Result<Resources, RenderError> {
-    let mut accesses = reads;
-    let mut image = |format, kind| {
-        let id = graph.resource(
-            ResourceDescriptor::Texture {
-                dimension: TextureKind::D2,
-                width,
-                height,
-                layers: 1,
-                mips: 1,
-                samples: 1,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+/// The same geometry and contribution inputs for every camera. Each camera
+/// adds its own view uniforms before declaring its pass.
+#[derive(Clone)]
+pub(super) struct Draws<'a> {
+    pub(super) reads: Vec<Access>,
+    pub(super) simulate: &'a [usize],
+}
+
+impl Draws<'_> {
+    /// Declare the images, the pass that fills them and the opaque draw's reads.
+    pub(super) fn append_graph(
+        self,
+        graph: &mut FrameGraph,
+        keys: &mut std::collections::BTreeSet<PipelineKey>,
+        (base, secondary): (PipelineKey, Option<usize>),
+        [width, height]: [u32; 2],
+        forward: &mut Vec<Access>,
+    ) -> Result<Resources, RenderError> {
+        let mut accesses = self.reads;
+        let mut image = |format, kind| {
+            let id = graph.resource(
+                ResourceDescriptor::Texture {
+                    dimension: TextureKind::D2,
+                    width,
+                    height,
+                    layers: 1,
+                    mips: 1,
+                    samples: 1,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                },
+                ResourceScope::Transient,
+            )?;
+            accesses.push(Access {
+                view: None,
+                resource: id.clone(),
+                range: 0..1,
+                kind: AccessKind::AttachmentClear,
+                store: true,
+            });
+            forward.push(Access::new(id.clone(), 0..1, kind));
+            Ok::<_, RenderError>(id)
+        };
+        let resources = Resources {
+            made: image(MADE_FORMAT, AccessKind::SampledRead)?,
+            motion: image(MOTION_FORMAT, AccessKind::SampledRead)?,
+            depth: image(DEPTH_FORMAT, AccessKind::SampledRead)?,
+        };
+        let (camera, scope) = match secondary {
+            Some(index) => (
+                PassKey::Secondary {
+                    view: crate::pass_key::pass_index(index),
+                    stage: crate::pass_key::SecondaryStage::Surfaces,
+                },
+                PassScope::View(index as u64 + 2),
+            ),
+            None => (PassKey::ShadedSurfaces, PassScope::View(1)),
+        };
+        let key = camera
+            .pipeline_role()
+            .ok_or(RenderError::GraphPassMismatch)?
+            .key(base);
+        keys.insert(key);
+        let pass = graph.declare(
+            camera,
+            PassBody {
+                scope,
+                pipeline: Some(key),
+                accesses,
+                external_side_effect: false,
             },
-            ResourceScope::Transient,
-        )?;
-        accesses.push(Access {
-            view: None,
-            resource: id.clone(),
-            range: 0..1,
-            kind: AccessKind::AttachmentClear,
-            store: true,
-        });
-        forward.push(Access::new(id.clone(), 0..1, kind));
-        Ok::<_, RenderError>(id)
-    };
-    let resources = Resources {
-        made: image(MADE_FORMAT, AccessKind::SampledRead)?,
-        motion: image(MOTION_FORMAT, AccessKind::SampledRead)?,
-        depth: image(DEPTH_FORMAT, AccessKind::SampledRead)?,
-    };
-    let key = PipelineRole::ShadedSurfaces.key(base);
-    keys.insert(key);
-    let pass = graph.declare(
-        PassKey::ShadedSurfaces,
-        PassBody {
-            scope: PassScope::View(1),
-            pipeline: Some(key),
-            accesses,
-            external_side_effect: false,
-        },
-    );
-    for &before in simulate {
-        graph.dependency(before, pass)?;
+        );
+        for &before in self.simulate {
+            graph.dependency(before, pass)?;
+        }
+        Ok(resources)
     }
-    Ok(resources)
 }
 
 impl Target {

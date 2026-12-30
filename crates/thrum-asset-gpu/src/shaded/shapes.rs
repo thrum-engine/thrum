@@ -7,7 +7,7 @@ use std::ops::Range;
 use glam::{Mat4, Vec3};
 use thrum_render::contribution::{
     CasterChanges, ContributionFrame, ContributionPasses, FeatureEntry, SceneSurface,
-    SecondaryShadowCascade, ShadowBounds,
+    SecondaryShadowCascade, SecondaryViewFrame, SecondaryViewSlot, ShadowBounds,
 };
 use thrum_render::hook::Worn;
 use thrum_render::memory::{MemoryHeld, MemoryTally};
@@ -56,6 +56,7 @@ struct Placed {
     bounds: ShadowBounds,
     finish: Finish,
     main: bool,
+    secondary: [bool; SecondaryViewSlot::MAX_COUNT],
     casts: bool,
     /// How far its shadow changed since the last picture, if it stands where it stood.
     swayed: Option<f32>,
@@ -114,10 +115,10 @@ impl Held {
         })
     }
 
-    fn bind(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn bind(&self, pass: &mut wgpu::RenderPass<'_>, view: Option<usize>) {
         let stage = &self.programs.stage;
         pass.set_bind_group(2, &stage.materials.get(), &[]);
-        pass.set_bind_group(3, &self.bindings.group, &[]);
+        self.bindings.bind(pass, view);
         pass.set_vertex_buffer(0, self.firsts.slice(..));
         pass.set_index_buffer(self.bindings.mesh[1].slice(..), wgpu::IndexFormat::Uint32);
     }
@@ -143,7 +144,9 @@ impl ShadedShapes {
             self.placed.push(Placed {
                 bounds,
                 finish: Finish::WHOLE.seen_from_behind(row.two_sided),
-                main: bounds.overlaps_clip(frame.view_proj),
+                secondary: [false; SecondaryViewSlot::MAX_COUNT],
+                main: row.audience & frame.view_id.audience() != 0
+                    && bounds.overlaps_clip(frame.view_proj),
                 casts: row.casts_shadow && held.programs.casts_its_own(row.worn.shader),
                 swayed: None,
                 row,
@@ -172,7 +175,7 @@ impl ShadedShapes {
                 .extend(turned(before.map_or(row.transform, |was| was.transform)));
             let options = [
                 row.material & 0xffff | values << 16,
-                u32::from(before.is_some()),
+                u32::from(row.audience) << 1 | u32::from(before.is_some()),
                 u32::from(row.worn.ground),
                 0,
             ];
@@ -184,6 +187,7 @@ impl ShadedShapes {
     fn run<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'_>,
+        view: Option<usize>,
         admits: impl Fn(&Placed) -> bool,
         with: impl Fn(&'a Programs, &Placed) -> Option<&'a RenderPipeline>,
     ) -> usize {
@@ -202,7 +206,7 @@ impl ShadedShapes {
                 continue;
             };
             if draws == 0 {
-                held.bind(pass);
+                held.bind(pass, view);
             }
             if last != Some((kind.0, kind.2)) {
                 pass.set_pipeline(pipeline);
@@ -219,9 +223,26 @@ impl ShadedShapes {
         draws
     }
 
-    fn cast(&self, map: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) -> usize {
+    fn keep(&self, view: Option<usize>, pass: &mut wgpu::RenderPass<'_>) {
         self.run(
             pass,
+            view,
+            |placed| view.map_or(placed.main, |index| placed.secondary[index]),
+            |programs, placed| {
+                Some(programs.kept(placed.row.worn.shader, Form::Shape, placed.finish))
+            },
+        );
+    }
+
+    fn cast(
+        &self,
+        view: Option<usize>,
+        map: &SecondaryShadowCascade,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> usize {
+        self.run(
+            pass,
+            view,
             |placed| placed.casts && map.overlaps(placed.bounds),
             |programs, placed| {
                 let kind = (placed.row.worn.shader, Form::Shape, placed.finish);
@@ -240,9 +261,10 @@ fn places(range: Range<usize>) -> Range<u32> {
     place(range.start)..place(range.end)
 }
 
-/// Logical rows and previous transforms for one camera's surface pass.
+/// Logical rows, transforms and shader samples for one camera's surface pass.
 #[derive(Default)]
 pub struct ShapeView {
+    samples: super::Samples,
     asked: Vec<ShadedRow>,
     placed: Vec<Placed>,
     before: HashMap<u32, Was>,
@@ -260,13 +282,16 @@ impl thrum_render::contribution::RenderFeature for ShadedShapes {
                 sun: true,
                 lamp: LampShadow::Draw,
             },
-            views: ViewSupport::Primary,
+            views: ViewSupport::Secondary,
             ray_instances: false,
         }
     }
 
     fn exchange_view(&mut self, view: &mut Self::ViewState) {
         use std::mem::swap;
+        if let Some(held) = &mut self.held {
+            swap(&mut held.values.samples, &mut view.samples);
+        }
         swap(&mut self.asked, &mut view.asked);
         swap(&mut self.placed, &mut view.placed);
         swap(&mut self.before, &mut view.before);
@@ -289,13 +314,7 @@ impl thrum_render::contribution::FeatureDraw for ShadedShapes {
     }
 
     fn draw_shaded(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.run(
-            pass,
-            |placed| placed.main,
-            |programs, placed| {
-                Some(programs.kept(placed.row.worn.shader, Form::Shape, placed.finish))
-            },
-        );
+        self.keep(None, pass);
     }
 }
 impl thrum_render::contribution::FeatureLate for ShadedShapes {}
@@ -309,7 +328,7 @@ impl thrum_render::contribution::FeaturePicking for ShadedShapes {
         if near.is_empty() {
             return;
         }
-        held.bind(picked.pass());
+        held.bind(picked.pass(), None);
         for at in near {
             let Placed { row, finish, .. } = &self.placed[at];
             let pipeline = held.programs.picked(row.worn.shader, Form::Shape, *finish);
@@ -349,7 +368,7 @@ impl thrum_render::contribution::FeatureShadows for ShadedShapes {
     }
 
     fn draw_main_shadow(&self, cascade: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.drew.set(self.cast(cascade, pass) > 0);
+        self.drew.set(self.cast(None, cascade, pass) > 0);
     }
 
     fn main_shadow_drew(&self) -> bool {
@@ -361,10 +380,56 @@ impl thrum_render::contribution::FeatureShadows for ShadedShapes {
     }
 
     fn draw_lamp_shadow(&self, face: &SecondaryShadowCascade, pass: &mut wgpu::RenderPass<'_>) {
-        self.cast(face, pass);
+        self.cast(None, face, pass);
     }
 }
-impl thrum_render::contribution::FeatureCameras for ShadedShapes {}
+impl thrum_render::contribution::FeatureCameras for ShadedShapes {
+    fn secondary_views_enabled(&self) -> bool {
+        true
+    }
+
+    fn encode_secondary_upload(
+        &mut self,
+        _: &mut wgpu::CommandEncoder,
+        frame: &ContributionFrame,
+        views: &[SecondaryViewFrame],
+    ) {
+        let Some(held) = self
+            .held
+            .as_ref()
+            .filter(|_| !self.placed.is_empty() && !views.is_empty())
+        else {
+            return;
+        };
+        let glow = held.programs.stage.shaders.picture().glow[0];
+        held.values.write_views(views, glow);
+        for placed in &mut self.placed {
+            if placed.row.audience & frame.view_id.audience() != 0 {
+                for view in views {
+                    placed.secondary[view.index] =
+                        placed.bounds.overlaps_clip(view.record.view_proj);
+                }
+            }
+        }
+    }
+
+    fn shades_secondary(&self, index: usize) -> bool {
+        self.placed.iter().any(|placed| placed.secondary[index])
+    }
+
+    fn draw_secondary_shaded(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) {
+        self.keep(Some(index), pass);
+    }
+
+    fn draw_secondary_shadow(
+        &self,
+        index: usize,
+        cascade: &SecondaryShadowCascade,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        self.cast(Some(index), cascade, pass);
+    }
+}
 impl thrum_render::contribution::FeatureEffects for ShadedShapes {}
 impl thrum_render::contribution::FeatureQuality for ShadedShapes {}
 impl FeatureEntry for ShadedShapes {
@@ -439,3 +504,6 @@ impl FeatureEntry for ShadedShapes {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,11 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{AtmosphereStage, PassKey, PipelineRole, SecondaryStage};
+use super::{AtmosphereStage, ContributionIndex, PassKey, PipelineRole, SecondaryStage};
 use crate::timing::TimingCategory;
 
-/// Contributed passes of one kind the role ranges hold apart; the tests prove
-/// the ranges do not meet below this count.
-const MAX_CONTRIBUTED: u32 = 1000;
 /// Secondary views the role ranges hold apart.
 const MAX_SECONDARY_VIEWS: u32 = 1000;
 
@@ -91,13 +88,14 @@ pub(crate) fn timing_of(name: &str) -> TimingCategory {
 }
 
 fn indexed_keys() -> impl Iterator<Item = PassKey> {
-    let limit = MAX_CONTRIBUTED - 1;
     let views = MAX_SECONDARY_VIEWS - 1;
-    [0, 1, limit]
+    [0, 1, 999, 1000, 1001, ContributionIndex::LIMIT as usize - 1]
         .into_iter()
+        .map(|index| ContributionIndex::new(index).unwrap())
         .flat_map(|index| [PassKey::Effect(index), PassKey::AfterOpaque(index)])
         .chain([0, 1, views].into_iter().flat_map(|view| {
             [
+                SecondaryStage::Surfaces,
                 SecondaryStage::Opaque,
                 SecondaryStage::Clusters,
                 SecondaryStage::Aerial,
@@ -158,10 +156,18 @@ fn indexed_role_ranges_stay_apart_up_to_their_bounds() {
                 .value()
         );
     }
-    let last_effect = PipelineRole::Effect(MAX_CONTRIBUTED - 1).value();
-    assert!(last_effect < PipelineRole::AfterOpaque(0).value());
-    let last_after = PipelineRole::AfterOpaque(MAX_CONTRIBUTED - 1).value();
-    assert!(last_after < first_secondary);
+    for ordinal in 0..1000 {
+        let slot = ContributionIndex::new(ordinal).unwrap();
+        assert_eq!(PipelineRole::Effect(slot).value(), 2000 + slot.0);
+        assert_eq!(PipelineRole::AfterOpaque(slot).value(), 3000 + slot.0);
+    }
+    let extended = ContributionIndex::new(1000).unwrap();
+    assert_ne!(
+        PipelineRole::Effect(extended).value(),
+        PipelineRole::AfterOpaque(ContributionIndex::FIRST).value()
+    );
+    assert!(ContributionIndex::new(ContributionIndex::LIMIT as usize).is_none());
+    assert!(ContributionIndex::new(usize::MAX).is_none());
     let last_atmosphere = PipelineRole::Atmosphere(AtmosphereStage::Reflection(6)).value();
     assert!(last_atmosphere < PipelineRole::ContributionCompute.value());
 }

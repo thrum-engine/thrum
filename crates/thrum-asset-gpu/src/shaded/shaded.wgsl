@@ -6,6 +6,8 @@ struct ShadedFrame {
     clocks: vec4<f32>,
     // Where the camera is, and what a glow of 1 is worth in the material table.
     eye_glow: vec4<f32>,
+    // All zeroes for a camera that keeps both sides.
+    clip_plane: vec4<f32>,
 }
 @group(3) @binding(6) var<uniform> shaded_frame: ShadedFrame;
 
@@ -160,7 +162,7 @@ fn shaded_glow(light: vec3<f32>) -> u32 {
 @fragment fn shaded_kept(input: ShadedVertex, @builtin(front_facing) front_facing: bool) -> ShadedKept {
     let made = shaded_made(input, front_facing);
     let surface = made.surface;
-    if !surface.there { discard; }
+    if !surface.there || dot(shaded_frame.clip_plane, vec4(input.world, 1.0)) < 0.0 { discard; }
     let colour = sqrt(clamp(surface.color, vec3(0.0), vec3(1.0)));
     let facing = shaded_pack(shaded_octahedral(made.facing), made.flags);
     let parts = vec2<u32>(round(clamp(vec2(surface.metal, made.open), vec2(0.0), vec2(1.0)) * 31.0));

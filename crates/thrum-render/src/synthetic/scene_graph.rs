@@ -3,6 +3,9 @@
 
 mod cameras;
 mod features;
+mod geometry;
+mod sun;
+use geometry::GeometryReads;
 pub(super) mod observation;
 
 use super::lamp_shadows;
@@ -25,11 +28,9 @@ use crate::sprite::interface;
 use crate::visibility::VisibilityPrepared;
 use std::collections::BTreeSet;
 
-/// Names the Sun's maps, which every frame of a prepared scene draws into.
-const SUN_MAPS_OWNER: u64 = 0x5355_4e4d;
-
 struct FrameEnvironment {
-    light: [ResourceId; 2],
+    directional: ResourceId,
+    environment_light: ResourceId,
     view: ResourceId,
     atmosphere_inputs: Option<(ResourceId, ResourceId)>,
     late_uniforms: Vec<Access>,
@@ -199,66 +200,6 @@ impl super::SyntheticTargetInputs {
         Ok(resource)
     }
 
-    /// The arena's vertex (storage) and index reads, shared by every camera
-    /// pass that draws meshes.
-    fn mesh_arena_reads(&self, graph: &mut FrameGraph) -> Result<[Access; 2], RenderError> {
-        let buffers = &self.mesh_buffers;
-        let mut read = |buffer: &wgpu::Buffer, usage, kind| {
-            let bytes = buffer.size();
-            graph
-                .resource(
-                    ResourceDescriptor::Buffer {
-                        bytes,
-                        usage: usage | (buffer.usage() & wgpu::BufferUsages::BLAS_INPUT),
-                    },
-                    ResourceScope::Imported { initialized: true },
-                )
-                .map(|resource| Access::new(resource, 0..bytes, kind))
-        };
-        Ok([
-            read(
-                &buffers.vertices,
-                wgpu::BufferUsages::STORAGE,
-                AccessKind::StorageRead,
-            )?,
-            read(
-                &buffers.indices,
-                wgpu::BufferUsages::INDEX,
-                AccessKind::IndexRead,
-            )?,
-        ])
-    }
-
-    /// The bucket route's member list (storage) and bucket table (uniform).
-    fn bucket_route_reads(&self, graph: &mut FrameGraph) -> Result<Vec<Access>, RenderError> {
-        let Some(route) = &self.bucket_route else {
-            return Ok(Vec::new());
-        };
-        let inputs = route.member_inputs();
-        [
-            (
-                inputs.members,
-                wgpu::BufferUsages::STORAGE,
-                AccessKind::StorageRead,
-            ),
-            (
-                inputs.table,
-                wgpu::BufferUsages::UNIFORM,
-                AccessKind::UniformRead,
-            ),
-        ]
-        .into_iter()
-        .map(|(buffer, usage, kind)| {
-            let bytes = buffer.size();
-            let resource = graph.resource(
-                ResourceDescriptor::Buffer { bytes, usage },
-                ResourceScope::Imported { initialized: true },
-            )?;
-            Ok(Access::new(resource, 0..bytes, kind))
-        })
-        .collect()
-    }
-
     fn instance_material_resources(
         &self,
         graph: &mut FrameGraph,
@@ -286,8 +227,7 @@ impl super::SyntheticTargetInputs {
         instance: &ResourceId,
         history_read: ResourceId,
         history_bytes: u64,
-        mesh: &[Access; 2],
-        route: &[Access],
+        geometry: &GeometryReads,
     ) -> Vec<Access> {
         let mut accesses = vec![
             Access::new(material, 0..self.material_bytes, AccessKind::StorageRead),
@@ -298,11 +238,10 @@ impl super::SyntheticTargetInputs {
             ),
             Access::new(history_read, 0..history_bytes, AccessKind::StorageRead),
         ];
-        accesses.extend_from_slice(mesh);
-        // Direct's bucket draws read the member list; the culled draws read
-        // the visible list the compaction writes from it.
-        if self.visibility.is_none() {
-            accesses.extend(route.first().cloned());
+        if self.visibility.is_some() {
+            accesses.extend_from_slice(geometry.mesh());
+        } else {
+            accesses.extend(geometry.direct().cloned());
         }
         accesses
     }
@@ -339,24 +278,25 @@ impl super::SyntheticTargetInputs {
         let mut graph = FrameGraph::for_device(&self.capabilities);
         let (material, instance) = self.instance_material_resources(&mut graph)?;
         let (history_read, history_write, history_bytes) = self.history_resources(&mut graph)?;
-        let mesh = self.mesh_arena_reads(&mut graph)?;
-        let route = self.bucket_route_reads(&mut graph)?;
-        let mut accesses = self.geometry_accesses(
-            material,
-            &instance,
-            history_read,
-            history_bytes,
-            &mesh,
-            &route,
-        );
-        let geometry_end = accesses.len();
+        let geometry = GeometryReads::declare(
+            &mut graph,
+            &self.mesh_buffers,
+            self.bucket_route
+                .as_ref()
+                .map(|route| route.member_inputs()),
+        )?;
+        let geometry_reads =
+            self.geometry_accesses(material, &instance, history_read, history_bytes, &geometry);
+        let mut accesses = geometry_reads.clone();
         let mut prepared_keys = BTreeSet::from([self.key, self.display_key(), self.exposure_key()]);
         let FrameEnvironment {
-            light,
+            directional,
+            environment_light,
             view,
             atmosphere_inputs,
             mut late_uniforms,
-        } = self.append_frame_environment(&mut graph, &mut prepared_keys, &mut accesses)?;
+        } = self.append_frame_environment(&mut graph, &mut prepared_keys)?;
+        accesses.extend_from_slice(&late_uniforms);
         let overlay_inputs = self
             .atmosphere
             .as_ref()
@@ -366,23 +306,25 @@ impl super::SyntheticTargetInputs {
                 crate::atmosphere::overlay_reads(&graph, transmittance, uniform)
             })
             .transpose()?;
-        let contribution_start = accesses.len();
-        let (effect_resources, rays) = self.append_contribution(
+        let features::ContributionInputs {
+            effect_resources,
+            rays,
+            reads: contribution_reads,
+        } = self.append_contribution(
             &mut graph,
-            &mut accesses,
             &mut prepared_keys,
-            &mesh,
+            geometry.mesh(),
             overlay_inputs
                 .as_ref()
                 .map_or(&[], |inputs| inputs.as_slice()),
         )?;
         let ray_structure = rays.structure.clone();
-        let contribution_reads = accesses[contribution_start..].to_vec();
+        accesses.extend_from_slice(&contribution_reads);
         if let (Some(atmosphere), Some((_, uniform))) = (&self.atmosphere, &atmosphere_inputs)
             && atmosphere.has_overlay()
         {
             let mut sun_reads = vec![Access::new(
-                light[0].clone(),
+                directional.clone(),
                 0..DIRECTIONAL_BYTES,
                 AccessKind::UniformRead,
             )];
@@ -396,39 +338,40 @@ impl super::SyntheticTargetInputs {
                     effect_resources.ground_band_read.as_ref(),
                 )?;
             }
-            let start = accesses.len();
-            atmosphere.append_overlay_lighting(
+            let overlay = atmosphere.append_overlay_lighting(
                 &mut graph,
                 &mut prepared_keys,
-                &mut accesses,
                 uniform,
-                &light[1],
+                &environment_light,
                 effect_resources.sky_overlay_read.clone(),
                 sun_reads,
             )?;
-            late_uniforms.extend(accesses[start..].iter().cloned());
+            accesses.extend_from_slice(&overlay);
+            late_uniforms.extend(overlay);
         }
-        let shadow_reads = accesses.len();
         let sun = self.append_shadow_passes(
             &mut graph,
             &instance,
-            (&mesh, &route),
-            &mut accesses,
+            &geometry,
             &mut prepared_keys,
             (&contribution_reads, &effect_resources.simulate_draws),
         )?;
-        let (shadow, caster_args) = sun.unzip();
-        // Late draws use the same scene-owned view group and may read its
-        // point-Sun operation without preparing a submerged Sun-path field.
-        if self.sun_path || self.effect_graph.late_sun_visibility {
-            late_uniforms.extend_from_slice(&accesses[shadow_reads..]);
+        // A late draw may query the point Sun even without a submerged Sun path.
+        if let Some(sun) = &sun {
+            for read in sun.samples() {
+                if self.sun_path || self.effect_graph.late_sun_visibility {
+                    late_uniforms.push(read.clone());
+                }
+                accesses.push(read);
+            }
         }
+        let (shadow, caster_args) = sun.map(|sun| (sun.maps, sun.counted)).unzip();
         if let (Some(atmosphere), Some((_, uniform))) = (&self.atmosphere, &atmosphere_inputs) {
             atmosphere.append_view_volume(
                 &mut graph,
                 &mut prepared_keys,
                 uniform,
-                &light[1],
+                &environment_light,
                 shadow
                     .as_ref()
                     .map(|maps| (maps, 2, shadow::SAMPLE_BYTES as u64)),
@@ -442,12 +385,12 @@ impl super::SyntheticTargetInputs {
             &mut graph,
             &mut prepared_keys,
             shadow.as_ref(),
-            &light[0],
+            &directional,
             &mut accesses,
         )?;
         self.append_cluster_reads(&mut graph, &mut accesses, &mut prepared_keys)?;
         self.append_material_textures(&mut graph, &mut accesses)?;
-        let secondary_shared = self.secondary_inputs(&accesses, &route);
+        let secondary_shared = self.secondary_inputs(&accesses, &geometry);
         if let Some(structure) = ray_structure.as_ref().filter(|_| self.uses_shadow_rays) {
             accesses.push(Access::new(structure.clone(), 0..1, AccessKind::RayQuery));
         }
@@ -464,7 +407,7 @@ impl super::SyntheticTargetInputs {
                 },
                 casters: self.lamp_caster_reads(
                     &instance,
-                    &mesh,
+                    geometry.mesh(),
                     &mut graph,
                     &contribution_reads,
                 )?,
@@ -488,24 +431,23 @@ impl super::SyntheticTargetInputs {
             capture_source,
             observation,
         )?;
-        let camera_start = accesses.len();
         let mut camera = self.append_camera_visibility(
             &mut graph,
-            (view.clone(), &instance, &mesh, &route),
+            view.clone(),
+            &instance,
+            &geometry,
             [width, height],
-            &mut accesses,
             &mut prepared_keys,
         )?;
         camera.stats.extend(caster_args.into_iter().flatten());
-        let shaded_reads = accesses[..geometry_end].to_vec();
         let shaded_view = view.clone();
         let ambient_receiver = self
             .ambient
             .as_ref()
             .map(|_| {
-                let mut receiver_accesses = accesses[..geometry_end].to_vec();
+                let mut receiver_accesses = geometry_reads.clone();
                 receiver_accesses.extend(contribution_reads.iter().cloned());
-                receiver_accesses.extend(accesses[camera_start..].iter().cloned());
+                receiver_accesses.extend(camera.draw.iter().flatten().cloned());
                 receiver_accesses.extend([
                     Access::new(view, 0..VIEW_BYTES as u64, AccessKind::UniformRead),
                     Access::new(depth.clone(), 0..1, AccessKind::DepthAttachmentRead),
@@ -533,27 +475,7 @@ impl super::SyntheticTargetInputs {
                 Ok::<_, RenderError>((receiver, pass))
             })
             .transpose()?;
-        let surfaces = match &self.surfaces {
-            Some(_) => {
-                let mut reads = shaded_reads;
-                reads.extend(contribution_reads);
-                reads.push(Access::new(
-                    shaded_view,
-                    0..VIEW_BYTES as u64,
-                    AccessKind::UniformRead,
-                ));
-                Some(super::surfaces::append_graph(
-                    &mut graph,
-                    &mut prepared_keys,
-                    self.key,
-                    [width, height],
-                    reads,
-                    &effect_resources.simulate,
-                    &mut accesses,
-                )?)
-            }
-            None => None,
-        };
+        accesses.extend(camera.draw.into_iter().flatten());
         let mut incident_sun = Vec::new();
         if let (Some(cloud), Some((_, observer))) = (&self.cloud, &atmosphere_inputs)
             && (cloud.band.is_some()
@@ -584,7 +506,7 @@ impl super::SyntheticTargetInputs {
             ExposureResolve::append_with_adaptation(
                 &mut graph,
                 self.exposure_key(),
-                light.clone(),
+                [directional.clone(), environment_light.clone()],
                 incident_sun,
                 Some(previous),
             )?
@@ -592,16 +514,17 @@ impl super::SyntheticTargetInputs {
             ExposureResolve::append_graph(
                 &mut graph,
                 self.exposure_key(),
-                light.clone(),
+                [directional.clone(), environment_light.clone()],
                 incident_sun,
             )?
         };
-        accesses.push(Access::new(
+        let exposure_read = Access::new(
             exposure_sample.clone(),
             0..exposure::SAMPLE_BYTES,
             AccessKind::UniformRead,
-        ));
-        late_uniforms.extend(accesses.last().cloned());
+        );
+        accesses.push(exposure_read.clone());
+        late_uniforms.push(exposure_read);
         if self.ray_hit_radiance
             && let Some(structure) = &ray_structure
         {
@@ -610,14 +533,42 @@ impl super::SyntheticTargetInputs {
         // A late mirror may follow a reflected ray through the same
         // coefficients used to integrate the main view.
         late_uniforms.extend(effect_resources.medium_read.iter().cloned());
+        // A maker reads geometry and contributions. Lighting belongs to the
+        // opaque pass that consumes its three images.
+        let makers = self.surfaces.as_ref().map(|_| {
+            let mut reads = geometry_reads;
+            reads.extend(contribution_reads);
+            super::surfaces::Draws {
+                reads,
+                simulate: &effect_resources.simulate,
+            }
+        });
         let secondary = self.append_secondary_consumers(
             &mut graph,
             &mut prepared_keys,
-            secondary_shared,
+            (secondary_shared, makers.as_ref()),
             &exposure_sample,
             &mut accesses,
             &mut late_uniforms,
         )?;
+        // Each mirror has consumed its temporary images by the time the
+        // main camera needs them. Equal extents can reuse the same storage.
+        let surfaces = makers
+            .map(|mut draws| {
+                draws.reads.push(Access::new(
+                    shaded_view,
+                    0..VIEW_BYTES as u64,
+                    AccessKind::UniformRead,
+                ));
+                draws.append_graph(
+                    &mut graph,
+                    &mut prepared_keys,
+                    (self.key, None),
+                    [width, height],
+                    &mut accesses,
+                )
+            })
+            .transpose()?;
         let mut ambient = ambient_receiver
             .as_ref()
             .map(|(receiver, _)| {
@@ -643,7 +594,7 @@ impl super::SyntheticTargetInputs {
                     &mut prepared_keys,
                     &mut accesses,
                     [width, height],
-                    [&depth, &motion, &light[0]],
+                    [&depth, &motion, &directional],
                     ray_structure.as_ref(),
                     ambient
                         .as_mut()
@@ -1541,198 +1492,6 @@ impl super::SyntheticTargetInputs {
         Ok(reads)
     }
 
-    /// Every Sun depth pass. Returns the depth maps and the draw arguments of the caster lists
-    /// that are counted, in [`Self::counted_suns`]' order.
-    fn append_shadow_passes(
-        &self,
-        graph: &mut FrameGraph,
-        instance: &ResourceId,
-        (mesh, route): (&[Access], &[Access]),
-        accesses: &mut Vec<Access>,
-        prepared_keys: &mut BTreeSet<PipelineKey>,
-        (contribution_reads, simulate_draws): (&[Access], &[usize]),
-    ) -> Result<Option<(ResourceId, Vec<ResourceId>)>, RenderError> {
-        let Some(sun) = &self.shadow else {
-            return Ok(None);
-        };
-        let layers_end = shadow::LAYERS + self.sun_outline_count * shadow::OUTLINE_EXTRA;
-        // Every frame draws into the same maps and finds in them what the last one left.
-        let maps = graph.resource(
-            ResourceDescriptor::of_texture(sun.maps.array_view.texture()),
-            ResourceScope::Persistent {
-                owner: SUN_MAPS_OWNER,
-                epoch: self.key.device_generation,
-                initialized: true,
-            },
-        )?;
-        // Every caster pass interpolates translations by the history
-        // serials' presentation alpha.
-        let serials = graph.resource(
-            ResourceDescriptor::Buffer {
-                bytes: history_gpu::SERIAL_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-            ResourceScope::Imported { initialized: true },
-        )?;
-        // Each pass's caster view: light matrix and upstream clip flag.
-        // The near views share a depth attachment with the height map, but each
-        // has its own caster matrix and (when enabled) culled list.
-        let matrices = (0..layers_end + self.near_suns)
-            .map(|_| {
-                graph.resource(
-                    ResourceDescriptor::Buffer {
-                        bytes: shadow::CASTER_VIEW_RANGE,
-                        usage: wgpu::BufferUsages::UNIFORM,
-                    },
-                    ResourceScope::Imported { initialized: true },
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let uniform = |resource: &ResourceId, bytes| {
-            Access::new(resource.clone(), 0..bytes, AccessKind::UniformRead)
-        };
-        let near = &matrices[layers_end as usize..];
-        // Culled camera modes on the bucket route: one compaction lists each
-        // pass's casters against that pass's own view, which it reads.
-        let count = self.sun_cascade_count;
-        let layers = || {
-            (0..count).chain(std::iter::once(
-                crate::shader_constants::SHADOW_HEIGHT_LAYER,
-            ))
-        };
-        let mut counted = Vec::new();
-        let lists = match &self.caster_culling {
-            Some(culling) => {
-                let mut cull = vec![
-                    Access::new(
-                        instance.clone(),
-                        0..self.instance_bytes,
-                        AccessKind::StorageRead,
-                    ),
-                    uniform(&serials, history_gpu::SERIAL_BYTES),
-                ];
-                cull.extend(
-                    layers()
-                        .map(|index| uniform(&matrices[index as usize], shadow::CASTER_VIEW_RANGE)),
-                );
-                cull.extend(
-                    near.iter()
-                        .map(|view| uniform(view, shadow::CASTER_VIEW_RANGE)),
-                );
-                cull.extend_from_slice(route);
-                let ids = culling.append_outputs(graph, &mut cull)?;
-                counted.extend(
-                    self.counted_suns()
-                        .iter()
-                        .map(|sun| ids.lists[sun.list].1.clone()),
-                );
-                let key = self.caster_cull_key();
-                prepared_keys.insert(key);
-                graph.declare(
-                    PassKey::CasterCull,
-                    PassBody {
-                        scope: PassScope::View(1),
-                        pipeline: Some(key),
-                        accesses: cull,
-                        external_side_effect: false,
-                    },
-                );
-                Some(
-                    ids.lists
-                        .iter()
-                        .map(|list| culling.list_reads(list))
-                        .collect::<Vec<_>>(),
-                )
-            }
-            None => None,
-        };
-        let draw_layers = || shadow::drawing_layers(count, self.sun_outline_count);
-        for index in draw_layers() {
-            let (cascade, _) = shadow::layer_sample(index as usize, shadow::MAPS);
-            let matrix = matrices[index as usize].clone();
-            // Unculled casters read the route's member list; culled ones
-            // read their own pass's list and records.
-            let mut caster_reads: Vec<Access> = match &lists {
-                Some(lists) => mesh
-                    .iter()
-                    .cloned()
-                    .chain(lists[cascade].iter().cloned())
-                    .collect(),
-                None => mesh.iter().chain(route.first()).cloned().collect(),
-            };
-            if index as usize == shadow::HEIGHT_LAYER {
-                for (list, view) in (shadow::MAPS..).zip(near) {
-                    caster_reads.push(uniform(view, shadow::CASTER_VIEW_RANGE));
-                    if let Some(lists) = &lists {
-                        caster_reads.extend(lists[list].iter().cloned());
-                    }
-                }
-            }
-            let key = self.shadow_key(index);
-            prepared_keys.insert(key);
-            let draw = graph.declare(
-                if index as usize == shadow::HEIGHT_LAYER {
-                    PassKey::HorizonHeights
-                } else {
-                    PassKey::sun_cascade(index)
-                },
-                PassBody {
-                    scope: PassScope::View(1),
-                    pipeline: Some(key),
-                    accesses: [
-                        Access::new(
-                            instance.clone(),
-                            0..self.instance_bytes,
-                            AccessKind::StorageRead,
-                        ),
-                        Access::new(
-                            matrix,
-                            0..shadow::CASTER_VIEW_RANGE,
-                            AccessKind::UniformRead,
-                        ),
-                        Access::new(
-                            serials.clone(),
-                            0..history_gpu::SERIAL_BYTES,
-                            AccessKind::UniformRead,
-                        ),
-                        Access::new(
-                            maps.clone(),
-                            u64::from(index)..u64::from(index + 1),
-                            AccessKind::AttachmentLoad,
-                        ),
-                    ]
-                    .into_iter()
-                    .chain(caster_reads)
-                    .chain(contribution_reads.iter().cloned())
-                    .collect(),
-                    external_side_effect: false,
-                },
-            );
-            for &simulate in simulate_draws {
-                graph.dependency(simulate, draw)?;
-            }
-        }
-        let sample = graph.resource(
-            ResourceDescriptor::Buffer {
-                bytes: shadow::SAMPLE_BYTES as u64,
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-            ResourceScope::Imported { initialized: true },
-        )?;
-        accesses.push(Access::new(
-            sample,
-            0..shadow::SAMPLE_BYTES as u64,
-            AccessKind::UniformRead,
-        ));
-        accesses.extend(draw_layers().map(|index| {
-            Access::new(
-                maps.clone(),
-                u64::from(index)..u64::from(index + 1),
-                AccessKind::SampledRead,
-            )
-        }));
-        Ok(Some((maps, counted)))
-    }
     fn append_cluster_reads(
         &self,
         graph: &mut FrameGraph,
@@ -1802,15 +1561,9 @@ impl super::SyntheticTargetInputs {
         &self,
         graph: &mut FrameGraph,
         keys: &mut BTreeSet<PipelineKey>,
-        accesses: &mut Vec<Access>,
     ) -> Result<FrameEnvironment, RenderError> {
-        let (directional, view) = Self::append_frame_uniform_reads(graph, accesses)?;
-        let mut late_uniforms = accesses
-            .iter()
-            .filter(|a| a.kind == AccessKind::UniformRead)
-            .cloned()
-            .collect::<Vec<_>>();
-        let start = accesses.len();
+        let mut late_uniforms = Vec::new();
+        let (directional, view) = Self::append_frame_uniform_reads(graph, &mut late_uniforms)?;
         let environment_light = graph.resource(
             ResourceDescriptor::Buffer {
                 bytes: crate::abi::light::ENVIRONMENT_BYTES,
@@ -1839,18 +1592,17 @@ impl super::SyntheticTargetInputs {
             0..crate::abi::light::SKY_BYTES,
             crate::abi::light::WEATHER_RANGE,
         ] {
-            accesses.push(Access::new(
+            late_uniforms.push(Access::new(
                 environment_light.clone(),
                 range,
                 AccessKind::UniformRead,
             ));
         }
         let atmosphere_inputs =
-            self.append_environment(graph, keys, accesses, &environment_light)?;
-        // Late consumers borrow these same producers through EnvironmentProducts.
-        late_uniforms.extend(accesses[start..].iter().cloned());
+            self.append_environment(graph, keys, &mut late_uniforms, &environment_light)?;
         Ok(FrameEnvironment {
-            light: [directional, environment_light],
+            directional,
+            environment_light,
             view,
             atmosphere_inputs,
             late_uniforms,

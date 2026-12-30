@@ -724,3 +724,137 @@ fn two_players_draw_opposite_rigged_copies_from_one_cooked_product() {
     assert_eq!(list.clips(0).len(), 2);
     assert_eq!(models.stats.lock().expect("product").swaps.len(), initial);
 }
+
+#[test]
+fn the_mirror_keeps_the_shader_on_a_mesh_and_a_posed_skin() {
+    use super::{
+        shaded_surfaces,
+        support::{self, Fixture, Witness},
+    };
+    use std::sync::{Arc, Mutex};
+    use thrum_asset_gpu::{CookedAssets, Drawn, await_drawn};
+    use thrum_render::{
+        contribution::{FeatureTable, SecondaryViewRequest, ViewAir},
+        hook::Worn,
+        runtime::{FrameConfig, RenderWorld},
+        synthetic::SyntheticScene,
+    };
+
+    let Some((device, queue, caps)) = super::open() else {
+        return;
+    };
+    let fixture = Fixture {
+        caps: &caps,
+        device: &device,
+        queue: &queue,
+    };
+    let scratch = Scratch::new("mirror-material");
+    let store = cooked(&scratch, |source| {
+        gate().write_glb(&source.join("gate.glb")).unwrap();
+        let mut wall = ModelWriter::default();
+        let blue = wall.material(r#"{"pbrMetallicRoughness":{"baseColorFactor":[0.03,0.03,0.8,1],"metallicFactor":0}}"#).unwrap();
+        wall.node(Node::new("wall", None, [0.; 3]));
+        wall.part(Part::panel([0.; 3], [1., 0., 0.], [0., 1., 0.]), Some(blue));
+        wall.write_glb(&source.join("wall.glb")).unwrap();
+    });
+    let list = ModelInstances::new(vec![
+        InstancedModel {
+            name: "gate".into(),
+            clips: vec!["Open".into(), "Away".into()],
+            walks: false,
+            cloths: Vec::new(),
+        },
+        InstancedModel {
+            name: "wall".into(),
+            clips: Vec::new(),
+            walks: false,
+            cloths: Vec::new(),
+        },
+    ]);
+    list.keep([0, 1]);
+    let mut config = CookedConfig::new(store.root().to_path_buf(), Vec::new());
+    config.instances = Some(list.clone());
+
+    let main = support::camera([0., 3., 6.], [0., 3., 8.]);
+    let mirror = support::camera([0., -3., 6.], [0.; 3]);
+    let mut scene = SyntheticScene::grid(1).unwrap();
+    scene.instances[0].deactivate();
+    scene.view = main;
+    scene.sun_shadows = true;
+    scene.surfaces = Some(shaded_surfaces::program());
+    let request = SecondaryViewRequest::new(&mirror, [64; 2], None, ViewAir::Camera)
+        .unwrap()
+        .with_shadows(1, 128.)
+        .unwrap();
+    let mut host = pollster::block_on(RenderWorld::new(
+        &caps,
+        &queue,
+        FrameConfig::offscreen([64; 2]),
+        support::World,
+        support::Source(main, support::LIGHT),
+        scene,
+        1.,
+    ))
+    .unwrap();
+    let output = Arc::new(Mutex::new(None));
+    let probe = Witness::View(Box::new(request)).probe(64, Arc::clone(&output));
+    let assets = CookedAssets::new(config).unwrap();
+    let stats = assets.stats();
+    host.set_scene_contribution(Box::new(FeatureTable::new(vec![Box::new(assets), probe])))
+        .unwrap();
+    await_drawn(&mut host, &stats, Drawn::Any).unwrap();
+    let mut picture = |copies| {
+        list.show(copies);
+        host.capture_pixels().unwrap();
+        fixture.read(output.lock().unwrap().as_ref().unwrap())
+    };
+    let pose = InstancePose::Clips(InstanceClips {
+        to: at(0, 0.5),
+        from: None,
+        blend: 1.,
+    });
+    let gate = copy([0.; 3], OWN, Some(pose));
+    let wall = ModelInstance {
+        model: 1,
+        key: 2,
+        ..copy([0.; 3], OWN, None)
+    };
+    for model in [wall, gate] {
+        let plain = picture(vec![model]);
+        let visible = ModelInstance {
+            worn: Some(Worn::default()),
+            ..model
+        };
+        let painted = picture(vec![visible]);
+        let opaque = plain.iter().filter(|pixel| pixel[4] > 0.).count();
+        let red = painted
+            .iter()
+            .filter(|pixel| pixel[4] > 0. && pixel[0] > 2. * (pixel[1] + pixel[2]))
+            .count();
+        eprintln!("model {} plain {opaque} red {red}", model.model);
+        assert!(opaque > 64);
+        assert!(
+            red * 10 >= opaque * 9,
+            "model {} lost its surface",
+            model.model
+        );
+        let cut = picture(vec![ModelInstance {
+            worn: Some(Worn {
+                shader: 1,
+                ..Worn::default()
+            }),
+            ..model
+        }]);
+        let remaining = cut.iter().filter(|pixel| pixel[4] > 0.).count();
+        eprintln!("model {} cut {remaining}", model.model);
+        assert!(remaining > 0 && remaining < opaque);
+        for (i, pixel) in cut.iter().enumerate() {
+            assert_eq!(pixel[4] > 0., i % 64 >= 32 && plain[i][4] > 0.);
+        }
+        let hidden = picture(vec![ModelInstance {
+            audience_mask: 2,
+            ..visible
+        }]);
+        assert!(hidden.iter().all(|pixel| pixel[4] == 0.));
+    }
+}

@@ -381,7 +381,7 @@ fn eight_dressed_eyes_keep_one_caster_and_restore_the_tick_without_reextracting(
     scene.apply_render_columns(extractor.frame(), &mut changed);
     let ordinary = scene.instances[3];
     let part = ordinary.part();
-    let dress = |slot| RenderRow::new(slot, 9, 3, [f64::from(slot), 0.0, 0.0], 1);
+    let dress = |slot| RenderRow::new(slot, 10, 3, [f64::from(slot), 0.0, 0.0], 1);
     let versions = [(7, dress(20)), (248, dress(21))];
     changed.clear();
     let refused = scene.apply_picture_rows(extractor.frame(), &mut changed, |rows| {
@@ -392,6 +392,7 @@ fn eight_dressed_eyes_keep_one_caster_and_restore_the_tick_without_reextracting(
     assert_eq!((refused, changed.as_slice()), (2, [3, 20, 21].as_slice()));
     let caster = scene.instances[3];
     assert!(caster.canonical() && caster.casts_shadow());
+    assert_eq!(caster.generation(), ordinary.generation());
     assert_eq!(
         (caster.part(), caster.audience(), caster.material()),
         (part, 0, 1)
@@ -401,6 +402,7 @@ fn eight_dressed_eyes_keep_one_caster_and_restore_the_tick_without_reextracting(
         let row = scene.instances[version.slot as usize];
         assert!(!row.canonical());
         assert_eq!((row.audience(), row.logical_slot()), (eyes, version.slot));
+        assert_eq!(row.generation(), 10);
     }
     changed.clear();
     scene.apply_picture_rows(extractor.frame(), &mut changed, |rows| {
