@@ -1336,6 +1336,7 @@ impl PreparedSynthetic {
             screen_reflection,
             shadow_pool: super::shadow_pool::ShadowProbePool::default(),
             probe_volume,
+            observer_sky: None,
             translucent,
             bucket_route,
             caster_boxes,

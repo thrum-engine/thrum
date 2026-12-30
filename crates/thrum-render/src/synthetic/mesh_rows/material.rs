@@ -84,31 +84,55 @@ impl RowMaterials {
                 .as_ref()
                 .map(|views| (p.serial, views, p.base_colour_means.as_deref()))
         });
-        if self.serial == publication.map(|(serial, _, _)| serial) {
+        let Some((serial, views, means)) = publication else {
+            self.pending.clear();
+            self.serial = None;
             return;
-        }
-        self.pending.clear();
-        self.serial = None;
-        if let Some((serial, views, means)) = publication {
-            for (index, view) in views.iter().enumerate() {
-                let mean_rgb = means.and_then(|list| list.get(index).copied().flatten());
+        };
+        self.stage(serial, views, means, device, layout);
+    }
+
+    fn stage(
+        &mut self,
+        serial: u64,
+        views: &[Option<wgpu::TextureView>],
+        means: Option<&[Option<[f32; 3]>]>,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+    ) {
+        if self.serial != Some(serial) {
+            self.pending.clear();
+            for view in views {
                 let binding = view.as_ref().map(|view| {
-                    let mut bound = self
-                        .committed
+                    self.committed
                         .iter()
                         .chain(&self.pending)
                         .flatten()
                         .find(|bound| bound.view == *view)
                         .cloned()
-                        .unwrap_or_else(|| self.bind(device, layout, view));
-                    if mean_rgb.is_some() {
-                        bound.mean_rgb = mean_rgb;
-                    }
-                    bound
+                        .unwrap_or_else(|| self.bind(device, layout, view))
                 });
                 self.pending.push(binding);
             }
             self.serial = Some(serial);
+        }
+        // The views can arrive before their means. Sample the tints on
+        // the offered switch, even when the groups are already prepared.
+        if self.switching {
+            for (index, binding) in self.pending.iter_mut().enumerate() {
+                let Some(bound) = binding else { continue };
+                bound.mean_rgb = match means {
+                    Some(rows) => rows.get(index).copied().flatten(),
+                    // No new table. Only this row's own unchanged view
+                    // can keep its tint. Shared groups carry no authority.
+                    None => self
+                        .committed
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .filter(|old| old.view == bound.view)
+                        .and_then(|old| old.mean_rgb),
+                };
+            }
         }
     }
 
@@ -209,69 +233,5 @@ impl RowMaterials {
     }
 }
 
-#[test]
-fn replacing_visuals_retains_each_committed_hit_tint_with_shared_images() {
-    let (device, _queue) = thrum_test_support::device_without_gpu();
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: None,
-        entries: &crate::binding::scene_material_entries(),
-    });
-    let view = device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 2,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })
-        .create_view(&wgpu::TextureViewDescriptor::default());
-    let fresh = || RowMaterials {
-        table: device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: crate::abi::MATERIAL_BYTES as u64,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        }),
-        sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        }),
-        defaults: vec![view.clone(); 4],
-        declared: vec![true; 3],
-        committed: Vec::new(),
-        pending: Vec::new(),
-        serial: None,
-        switching: false,
-    };
-    let mut previous = fresh();
-    let tints = [Some([0.25, 0.5, 0.25]), None, Some([0.5, 0.75, 1.0])];
-    for tint in tints {
-        let mut row = previous.bind(&device, &layout, &view);
-        row.mean_rgb = tint;
-        previous.pending.push(Some(row));
-    }
-    previous.switching = true;
-    previous.submitted();
-    let mut next = fresh();
-    next.inherit(&previous, &device, &layout);
-    for (row, want) in tints.into_iter().enumerate() {
-        let id = MeshId::selected(row).unwrap();
-        assert_eq!(previous.base_colour_mean(id), want);
-        assert_eq!(next.base_colour_mean(id), want);
-    }
-    assert_eq!(
-        next.committed[0].as_ref().unwrap().group,
-        next.committed[2].as_ref().unwrap().group
-    );
-    assert_ne!(
-        next.committed[0].as_ref().unwrap().group,
-        previous.committed[0].as_ref().unwrap().group
-    );
-}
+#[cfg(test)]
+mod tests;

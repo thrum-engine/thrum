@@ -120,6 +120,19 @@ impl RayBatch {
         }
     }
 
+    /// The observer shares the scene's ray program. Its sky is camera-local.
+    pub(in crate::synthetic) fn for_observer(&self, environment: EnvironmentProducts) -> Self {
+        Self {
+            environment,
+            batch_layout: self.batch_layout.clone(),
+            pipeline: self.pipeline.clone(),
+        }
+    }
+
+    pub(in crate::synthetic) fn exchange_sky(&mut self, sky: &mut EnvironmentProducts) {
+        std::mem::swap(&mut self.environment, sky);
+    }
+
     pub(in crate::synthetic) fn create_batch_group(
         &self,
         device: &wgpu::Device,

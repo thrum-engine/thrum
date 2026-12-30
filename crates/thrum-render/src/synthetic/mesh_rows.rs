@@ -380,7 +380,10 @@ impl MeshRows {
     }
 
     /// Set optional linear mean RGB colours matching the latest pending publication's
-    /// cooked base-colour views, for radiance-at-a-hit shading.
+    /// cooked base-colour views, for radiance-at-a-hit shading. Set the table before
+    /// offering the switch. An explicit `None` clears the row's tint, including
+    /// on a shared view. Without a table, only the same view at the same row
+    /// keeps its submitted tint.
     pub fn set_pending_base_colour_means(&self, means: Vec<Option<[f32; 3]>>) {
         if let Some(mut state) = self.state()
             && let Some(pending) = state.pending.as_mut()

@@ -35,6 +35,7 @@ thrum-asset-gpu::it	cooked_view_gpu::model_instances::the_mirror_keeps_the_shade
 thrum-asset-gpu::it	cooked_view_gpu::model_instances::two_players_draw_opposite_rigged_copies_from_one_cooked_product	workspace, feature:thrum-asset-gpu:draw-probe,fault-probe
 thrum-asset-gpu::it	cooked_view_gpu::model_materials::a_model_draws_the_materials_in_its_own_file	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	cooked_view_gpu::shaded_surfaces::the_mirror_sees_the_material_from_its_own_eye	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
+thrum-asset-gpu::it	cooked_view_gpu::shaded_surfaces::the_player_wears_a_moved_surface_while_the_mirror_keeps_the_body	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	drawn_publication::remote_feed_reports_the_head_its_drawn_set_was_fetched_with	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	drawn_publication::stores_report_their_own_roots_and_a_reload_switches_on_submit	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
 thrum-asset-gpu::it	mapped_indices::metal_receives_the_mapped_index_bytes	feature:thrum-asset-gpu:draw-probe,fault-probe, workspace
@@ -265,6 +266,8 @@ thrum-render	runtime::tests::device::timing_demand_switches_with_both_slots_in_f
 thrum-render	runtime::tests::device::timing_replay_across_slots_and_after_a_refusal_never_publishes	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::a_skipped_camera_cut_resets_only_the_first_submitted_view_in_its_epoch	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::a_view_resuming_after_a_gap_rejects_history_until_the_next_submission	workspace
+thrum-render	runtime::tests::device::view_history::edits::scene_edits_reach_four_panes_and_a_continuous_camera_once	workspace
+thrum-render	runtime::tests::device::view_history::edits::sharing_a_site_preserves_each_worlds_shader_reset	workspace
 thrum-render	runtime::tests::device::view_history::four_player_views_submit_one_window_with_distinct_histories	workspace
 thrum-render	runtime::tests::device::view_history::m2_forced_submission_refusal_resets_without_publishing_the_candidate	feature:thrum-render:creation-counters, workspace
 thrum-render	runtime::tests::device::view_history::m2_history_commits_in_submission_order_with_two_in_flight_and_cancelled_acquisition	feature:thrum-render:creation-counters, workspace
@@ -401,6 +404,7 @@ thrum-render	synthetic::tests::motion::metal_static_jitter_is_zero_at_every_texe
 thrum-render	synthetic::tests::probe_volume_gpu::a_room_is_lit_at_once_follows_its_door_and_may_be_made_of_planes_gpu	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::probe_volume_gpu::a_still_room_with_lamps_close_to_its_walls_never_flashes_gpu	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::probe_volume_gpu::a_wall_over_stacked_crates_has_no_black_wedge_gpu	feature:thrum-render:creation-counters, workspace
+thrum-render	synthetic::tests::probe_volume_gpu::distant_monitors_never_repopulate_the_players_light_gpu	workspace, feature:thrum-render:creation-counters
 thrum-render	synthetic::tests::probe_volume_gpu::distant_players_keep_their_own_light_and_share_one_step_up_close_gpu	workspace, feature:thrum-render:creation-counters
 thrum-render	synthetic::tests::screen_occlusion_gpu::screen_occlusion_gpu_candidate_fallback_draws_on_both_recipes_with_probe_volume_lifecycle_gpu	feature:thrum-render:creation-counters, workspace
 thrum-render	synthetic::tests::screen_occlusion_gpu::screen_occlusion_gpu_does_not_fill_the_depth_behind_a_thin_post	feature:thrum-render:creation-counters, workspace

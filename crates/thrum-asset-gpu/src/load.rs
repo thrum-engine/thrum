@@ -36,7 +36,7 @@ mod residency;
 pub(crate) use residency::Residency;
 
 pub(crate) use model::{ResidentMaterial, ResidentModel};
-use placement::{DetailUpload, OpenedLook, OpenedPlacement};
+use placement::{DetailUpload, HitColours, OpenedLook, OpenedPlacement};
 
 impl GpuMesh {
     pub(crate) fn ray_structure(&self) -> Option<&crate::ray_mesh::RayStructure> {
@@ -92,7 +92,6 @@ pub(crate) struct GpuTexture {
     pub(crate) sheet: Option<Arc<SheetProduct>>,
     pub(crate) font: Option<Arc<FontProduct>>,
     pub(crate) bytes: u64,
-    pub(crate) mean_linear_rgb: Option<[f32; 3]>,
 }
 
 /// What a scene asks of the store besides its placements. A set prepared for another demand is
@@ -107,6 +106,7 @@ pub(crate) struct Demand {
 /// Every product one publication draws.
 #[derive(Clone)]
 pub(crate) struct ResidentSet {
+    hit_colours: HitColours,
     pub(crate) rows: Vec<(
         ContentHash,
         thrum_render::synthetic::mesh_rows::MeshRowGeometry,
@@ -146,6 +146,8 @@ pub(crate) enum ResidentLook {
     /// The textures its caller named.
     Named {
         base_colour: Arc<GpuTexture>,
+        /// The mean of this name's portable pixels, independent of the sampled image.
+        mean: Option<[f32; 3]>,
         detail: Option<ResidentDetail>,
         occlusion: Option<ResidentDetail>,
     },
@@ -196,6 +198,7 @@ impl ResidentLook {
                 base_colour,
                 detail,
                 occlusion,
+                ..
             } => {
                 for (product, detail) in [
                     (products.detail_normal, detail),
@@ -370,7 +373,27 @@ impl ResidentSet {
             .sum()
     }
 
-    pub(crate) fn report_placement_products(&self, stats: &mut CookedStats) {
+    /// Record the identity and contents of the same submitted product set.
+    pub(crate) fn report_publication(
+        &self,
+        stats: &mut CookedStats,
+        device_generation: u64,
+        serial: thrum_render::device::ProductSerial,
+    ) {
+        if stats.drawn.is_none() {
+            stats.failures_before_first_draw = stats.failures;
+        }
+        stats.product_serial = Some(serial);
+        stats.drawn_device_generation = Some(device_generation);
+        stats.drawn = Some(self.head.generation);
+        stats.drawn_manifest_hash = Some(self.head.manifest);
+        stats.resident_font_bytes = self
+            .leased
+            .iter()
+            .filter(|(_, _, _, texture)| texture.font.is_some())
+            .map(|(_, _, _, texture)| texture.bytes)
+            .sum();
+
         stats.drawn_placements.clear();
         stats
             .drawn_placements
@@ -438,6 +461,7 @@ impl RestoreAttempt {
 /// Resources by product hash, only for sets the render thread has confirmed resident.
 #[derive(Default)]
 pub(crate) struct Confirmed {
+    hit_colours: HitColours,
     rows: HashMap<ContentHash, thrum_render::synthetic::mesh_rows::MeshRowGeometry>,
     pub(crate) head: Option<Head>,
     pub(crate) demand: Demand,
@@ -466,6 +490,7 @@ pub(crate) struct Loader {
 
 /// Products a set needs, before upload.
 struct Opened {
+    hit_colours: HitColours,
     leased: Vec<(ContentHash, ContentHash, Profile, Option<OpenedTexture>)>,
     meshes: Vec<OpenedPlacement>,
     details: HashMap<ContentHash, Option<Ktx2>>,
@@ -777,6 +802,7 @@ impl Loader {
     /// render thread drops its last reference after their final submission.
     pub(crate) fn confirm(set: &ResidentSet) -> Confirmed {
         let mut next = Confirmed {
+            hit_colours: set.hit_colours.clone(),
             rows: set.rows.iter().cloned().collect(),
             head: Some(set.head),
             demand: set.demand.clone(),
@@ -880,6 +906,7 @@ impl Loader {
         confirmed: &Confirmed,
     ) -> Result<(Opened, Option<Profile>, Option<Profile>), AssetError> {
         let mut opened = Opened {
+            hit_colours: HitColours::default(),
             leased: Vec::new(),
             meshes: Vec::new(),
             details: HashMap::new(),
@@ -953,24 +980,13 @@ impl Loader {
                 })
                 .transpose()?;
             let mean_rgb = if self.rays.colours() {
-                if let Some(existing) = confirmed.textures.get(&texture.product) {
-                    existing.mean_linear_rgb
-                } else {
-                    let from_opened = texture_product
-                        .as_ref()
-                        .and_then(|opened| mean_linear_rgb_from_ktx(opened.texture()));
-                    if from_opened.is_some() {
-                        from_opened
-                    } else if let Some(portable) =
-                        source.resolve(&placement.texture, &[Profile::Portable])
-                    {
-                        Ktx2::open(source.map(&portable.product)?)
-                            .ok()
-                            .and_then(|ktx| mean_linear_rgb_from_ktx(&ktx))
-                    } else {
-                        None
-                    }
-                }
+                opened.hit_colours.named(
+                    &confirmed.hit_colours,
+                    source,
+                    &placement.texture,
+                    texture.product,
+                    texture_product.as_ref(),
+                )?
             } else {
                 None
             };
@@ -1079,6 +1095,7 @@ impl Loader {
             self.ray_build_probe.clone(),
         );
         let mut set = ResidentSet {
+            hit_colours: opened.hit_colours,
             rows: Vec::new(),
             row_base_colours: Vec::new(),
             remote_generation: None,
@@ -1148,7 +1165,7 @@ impl Loader {
         )?;
         if let Some((hash, product)) = opened.volume {
             let volume =
-                self.resident_texture(&mut plan, confirmed, &mut textures, hash, product, None)?;
+                self.resident_texture(&mut plan, confirmed, &mut textures, hash, product)?;
             set.volume = Some((hash, volume));
         }
         // Reuse placement textures and repeated lease names within this publication too.
@@ -1347,7 +1364,7 @@ impl Loader {
                 .map_err(|error| error.to_string())?
         };
         let base_colour =
-            self.resident_texture(plan, confirmed, textures, entry.product, opened, None)?;
+            self.resident_texture(plan, confirmed, textures, entry.product, opened)?;
         let detail_normal = geometry
             .detail_normal
             .as_deref()
@@ -1386,6 +1403,7 @@ impl Loader {
             },
             ResidentLook::Named {
                 base_colour,
+                mean: None,
                 detail,
                 occlusion,
             },
@@ -1668,9 +1686,6 @@ impl Loader {
                 )
             })
             .sum();
-        let mean_linear_rgb = (self.rays.colours())
-            .then(|| mean_linear_rgb_from_ktx(&product))
-            .flatten();
         plan.texture(product, texture.clone());
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension,
@@ -1683,7 +1698,6 @@ impl Loader {
             sheet,
             font,
             bytes,
-            mean_linear_rgb,
         }
     }
 }

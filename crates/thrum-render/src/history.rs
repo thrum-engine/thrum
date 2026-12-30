@@ -67,10 +67,15 @@ impl RenderViewId {
         self.0.wrapping_add(1)
     }
 
+    /// Only player views can own or drive a local lighting cluster.
+    pub(crate) const fn is_player(self) -> bool {
+        self.0 < 4
+    }
+
     /// One low bit per player. World cameras and inspectors see canonical appearances.
     #[must_use]
     pub const fn audience(self) -> u8 {
-        if self.0 < 4 { 1 << self.0 } else { 128 }
+        if self.is_player() { 1 << self.0 } else { 128 }
     }
 }
 

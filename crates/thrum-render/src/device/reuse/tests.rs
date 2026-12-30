@@ -172,8 +172,17 @@ fn check(site: &PipelineDevice, pool: &DevicePool) {
 
     let (late, mut deferred) = site.prepare_pipelines(pool);
     let before_loss = render(&late, Change::Format);
+    assert_eq!(before_loss, render(&late, Change::Format));
+    let key = pool.generation().clone();
     pool.retire();
+    assert_ne!(
+        before_loss,
+        render(&late, Change::Format),
+        "an open preparation cannot reuse its own retired pipeline"
+    );
     deferred.submitted();
+    assert!(active.leases[0].get(&key).is_none());
+    assert!(deferred.leases[0].get(&key).is_none());
     assert_eq!(pool.retained_bytes(), 0);
     assert_ne!(before_loss, visit(Change::Format, true));
     assert_eq!(pool.retained_bytes(), 0);

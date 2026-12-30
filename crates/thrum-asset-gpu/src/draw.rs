@@ -976,6 +976,7 @@ impl Pipelines {
                     }
                     ResidentLook::Named {
                         base_colour,
+                        mean,
                         detail,
                         occlusion,
                     } => {
@@ -1010,8 +1011,7 @@ impl Pipelines {
                             layout: &self.rigid_material_layout,
                             entries: &material,
                         });
-                        let mean =
-                            glam::Vec3::from(base_colour.mean_linear_rgb.unwrap_or([1.0; 3]));
+                        let mean = glam::Vec3::from(mean.unwrap_or([1.0; 3]));
                         let [red, green, blue, _] = placement.material.base_colour;
                         (
                             Look::Named(material),
@@ -1270,6 +1270,7 @@ impl Pipelines {
                             base_colour,
                             detail,
                             occlusion,
+                            ..
                         } => {
                             let normal = detail
                                 .as_ref()

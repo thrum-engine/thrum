@@ -663,3 +663,205 @@ mod replacement {
         });
     }
 }
+
+mod edits {
+    use super::{Duration, Host, Policy, gpu, host, retire_scene};
+    use crate::{history::ViewDiscontinuity, monitor::Monitor, runtime::SceneSource};
+
+    fn draw(host: &mut Host, reset: bool) {
+        let encoded = host
+            .advance(Duration::ZERO)
+            .unwrap()
+            .encode_scene()
+            .unwrap();
+        assert_eq!(encoded.history_identity().unwrap()[1] == 0, reset);
+        assert!(encoded.submit(None).unwrap().submitted);
+        retire_scene(host);
+    }
+
+    // Sample the real projection without submitting. Restore the recipe and
+    // each parked camera so the next ordinary frame must consume its own cut.
+    fn check_eye(host: &mut Host, expected: ViewDiscontinuity) {
+        let mut frame = host
+            .source
+            .frame(host.world.authority, 1.0, host.active.extent(), None)
+            .unwrap();
+        host.active.mount_monitor(&mut frame).unwrap();
+        let original = host.scene.recipe().view;
+        let projection = host.view_projection();
+        host.scene
+            .select_display(projection, &frame, host.active.render_scale)
+            .unwrap();
+        assert_eq!(
+            host.scene.recipe().view.discontinuity(),
+            expected,
+            "eye {:?}",
+            host.active.id
+        );
+        *host.scene.view_for_commit() = original;
+    }
+
+    fn check_views(host: &mut Host, players: ViewDiscontinuity, camera: ViewDiscontinuity) {
+        check_eye(host, players);
+        let mut grid = host.panes.take().unwrap();
+        assert_eq!(grid.others.len(), 3);
+        for (seat, eye) in (1_u8..).zip(&mut grid.others) {
+            host.set_other(eye, seat).unwrap();
+            check_eye(host, players);
+            host.set_other(eye, 0).unwrap();
+        }
+        host.panes = Some(grid);
+        let mut bank = host.monitors.take().unwrap();
+        let monitor = bank.parked[0].as_mut().unwrap();
+        host.set_other(monitor, 0).unwrap();
+        check_eye(host, camera);
+        host.set_other(monitor, 0).unwrap();
+        host.monitors = Some(bank);
+    }
+
+    #[test]
+    fn scene_edits_reach_four_panes_and_a_continuous_camera_once() {
+        use ViewDiscontinuity::{CameraCut, HistoryReset};
+        let steady = ViewDiscontinuity::None;
+        pollster::block_on(async {
+            let Some(test_gpu) = thrum_test_support::gpu(
+                "scene_edits_reach_four_panes_and_a_continuous_camera_once",
+                None,
+            ) else {
+                return;
+            };
+            let (capabilities, queue) = gpu(&test_gpu, 7).await;
+            let mut host = host(
+                &capabilities,
+                &queue,
+                Policy {
+                    players: 4,
+                    monitor: Some(Monitor {
+                        camera: 19,
+                        seat: 0,
+                        eye: [0.0, 0.0, 2.0],
+                        forward: [0.0, 0.0, -1.0],
+                        up: [0.0, 1.0, 0.0],
+                        fov: 1.0,
+                        extent: [32, 32],
+                        interval: Duration::ZERO,
+                        visible: true,
+                        mirrored: false,
+                    }),
+                    ..Policy::default()
+                },
+            )
+            .await;
+            draw(&mut host, true);
+            draw(&mut host, false);
+            check_views(&mut host, steady, steady);
+
+            // Unchanged tick, camera epoch and extent. A subsequent phase
+            // edit must not erase the stronger cut while these eyes wait.
+            host.source_mut().camera = 0.0;
+            host.phase_source_mut().camera = 0.0;
+            host.advance(Duration::ZERO).unwrap().skip().unwrap();
+            check_views(&mut host, CameraCut, CameraCut);
+            host.capture_pixels().unwrap();
+            check_views(&mut host, CameraCut, CameraCut);
+            draw(&mut host, true);
+            check_views(&mut host, steady, steady);
+
+            host.phase_source_mut().camera = 0.0;
+            check_views(&mut host, HistoryReset, HistoryReset);
+            draw(&mut host, true);
+            check_views(&mut host, steady, steady);
+
+            assert!(!host.with_monitor(1.0, 0, |_| Ok(false)).unwrap());
+            check_views(&mut host, steady, CameraCut);
+            draw(&mut host, false);
+            check_views(&mut host, steady, steady);
+        });
+    }
+
+    #[cfg(live_shaders)]
+    #[test]
+    fn sharing_a_site_preserves_each_worlds_shader_reset() {
+        const ORIGINAL: &str = "@compute @workgroup_size(1) fn shared_picture() {}\n";
+        const EDIT: &str = "@compute @workgroup_size(1) fn shared_picture() { _ = 11u; }\n";
+        pollster::block_on(async {
+            let Some(test_gpu) =
+                thrum_test_support::gpu("sharing_a_site_preserves_each_worlds_shader_reset", None)
+            else {
+                return;
+            };
+            let (capabilities, queue) = gpu(&test_gpu, 7).await;
+            let mut first = host(&capabilities, &queue, Policy::default()).await;
+            let mut second = host(&capabilities, &queue, Policy::default()).await;
+            for world in [&mut first, &mut second] {
+                draw(world, true);
+                draw(world, false);
+            }
+            let site = capabilities.site();
+            let shaders = site.shaders();
+            let checkout = thrum_test_support::Scratch::new("shared-picture");
+            let file = checkout.as_ref().join("crates/sample/src/shared.wgsl");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, ORIGINAL).unwrap();
+            assert_eq!(
+                shaders.watch_checkout(checkout.as_ref(), &[]),
+                std::slice::from_ref(&file)
+            );
+            let module = site.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("shared world history"),
+                source: wgpu::ShaderSource::Wgsl(ORIGINAL.into()),
+            });
+            let layout = site.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[],
+                immediate_size: 0,
+            });
+            let pipeline = site.compute(&wgpu::ComputePipelineDescriptor {
+                label: Some("shared world history"),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some("shared_picture"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            let prior = wgpu::ComputePipeline::clone(&pipeline);
+            std::fs::write(&file, EDIT).unwrap();
+            assert!(shaders.reload().unwrap().unwrap().pipelines > 0);
+            first.advance(Duration::ZERO).unwrap().skip().unwrap();
+            assert_ne!(prior, *pipeline);
+            second.capture_pixels().unwrap();
+            for world in [&mut second, &mut first] {
+                draw(world, true);
+                draw(world, false);
+            }
+            // The second world admits its frame before the first installs
+            // another edit. Its next encoding must consume that reset once.
+            let admitted = second.advance(Duration::ZERO).unwrap();
+            let running = wgpu::ComputePipeline::clone(&pipeline);
+            std::fs::write(&file, ORIGINAL).unwrap();
+            assert!(shaders.reload().unwrap().unwrap().pipelines > 0);
+            first.advance(Duration::ZERO).unwrap().skip().unwrap();
+            assert_ne!(running, *pipeline);
+            assert!(!admitted.can_sleep(false));
+            let encoded = admitted.encode_scene().unwrap();
+            assert_eq!(encoded.history_identity().unwrap()[1], 0);
+            assert!(encoded.submit(None).unwrap().submitted);
+            retire_scene(&mut second);
+            draw(&mut second, false);
+            draw(&mut first, true);
+
+            std::fs::write(&file, "broken").unwrap();
+            assert!(shaders.reload().unwrap().is_err());
+            draw(&mut first, false);
+            draw(&mut second, false);
+
+            let installed = wgpu::ComputePipeline::clone(&pipeline);
+            std::fs::write(&file, EDIT).unwrap();
+            assert!(shaders.reload().unwrap().unwrap().pipelines > 0);
+            drop((first, second));
+            shaders.retire(capabilities.device());
+            assert!(!shaders.install());
+            assert_eq!(installed, *pipeline);
+        });
+    }
+}

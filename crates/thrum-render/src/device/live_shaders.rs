@@ -31,7 +31,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -67,6 +67,8 @@ struct Session {
     turn: Mutex<()>,
     /// Pipelines wait for the next frame.
     waiting: AtomicBool,
+    /// Worlds sharing this site must each notice a successful install.
+    revision: AtomicU64,
     /// Installed pipelines have not yet shown that they still run.
     installed: AtomicBool,
     /// A pass that ran only while the scene was prepared has a new shader.
@@ -109,18 +111,18 @@ impl Owner {
         }
     }
 
-    fn install(&self, made: Made) {
+    fn install(&self, made: Made) -> bool {
+        fn publish<T>(owner: &Weak<Versions<T>>, pipeline: T) -> bool {
+            let Some(owner) = owner.upgrade() else {
+                return false;
+            };
+            owner.publish(pipeline);
+            true
+        }
+
         match (self, made) {
-            (Self::Render(owner), Made::Render(pipeline)) => {
-                if let Some(owner) = owner.upgrade() {
-                    owner.publish(pipeline);
-                }
-            }
-            (Self::Compute(owner), Made::Compute(pipeline)) => {
-                if let Some(owner) = owner.upgrade() {
-                    owner.publish(pipeline);
-                }
-            }
+            (Self::Render(owner), Made::Render(pipeline)) => publish(owner, pipeline),
+            (Self::Compute(owner), Made::Compute(pipeline)) => publish(owner, pipeline),
             _ => unreachable!("a recipe makes its owner's kind of pipeline"),
         }
     }
@@ -767,22 +769,34 @@ impl LiveShaders {
         }
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.0.revision.load(Ordering::Acquire)
+    }
+
     /// Between two frames, install what a reload prepared. True when the picture's shaders changed.
     /// [`RenderWorld`](crate::runtime::RenderWorld) does.
     pub fn install(&self) -> bool {
-        if !self.0.waiting.swap(false, Ordering::AcqRel) {
+        // Leave the flag set until publication. A second world entering
+        // during the install waits on the registry for the full set.
+        if !self.0.waiting.load(Ordering::Acquire) {
             return false;
         }
         let mut registry = self.registry();
         let waiting = std::mem::take(&mut registry.waiting);
-        let changed = !waiting.is_empty();
+        let mut changed = false;
         for (pipeline, made) in waiting {
-            pipeline.owner.install(made);
+            changed |= pipeline.owner.install(made);
+            // A pipeline dropped since compilation can still have made a
+            // table. Check for a late remake even if no live owner changed.
             registry.installed.push((pipeline, self.0.frames.now()));
         }
         self.0
             .installed
             .store(!registry.installed.is_empty(), Ordering::Release);
+        if changed {
+            self.0.revision.fetch_add(1, Ordering::Release);
+        }
+        self.0.waiting.store(false, Ordering::Release);
         changed
     }
 

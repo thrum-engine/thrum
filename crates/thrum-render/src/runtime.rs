@@ -235,6 +235,7 @@ pub struct RenderView {
     last_submitted_frame_id: Option<u64>,
     still: StillPicture,
     history_reset_pending: ViewDiscontinuity,
+    observed_history: HistoryRevision,
     submitted_view_history_epoch: u64,
     last_view_source: Option<SourceTick>,
     render_extent: [u32; 2],
@@ -242,6 +243,14 @@ pub struct RenderView {
     interface: Option<Box<crate::sprite::interface::PreparedInterface>>,
     slots: Vec<FrameSlot>,
     retired_slots: Vec<FrameSlot>,
+}
+
+/// One scene edit may arrive while another camera is mounted. A later
+/// lighting edit must never turn an outstanding camera cut into a soft reset.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct HistoryRevision {
+    camera: u64,
+    picture: u64,
 }
 
 /// History belongs to the eye. A failed encoder cannot make it settle.
@@ -277,6 +286,9 @@ struct SplitViews {
 /// prepared presentation pass; the host never owns the surface lifecycle.
 pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     active: RenderView,
+    scene_history: HistoryRevision,
+    #[cfg(live_shaders)]
+    shader_revision: u64,
     // One question about the composited window may be in flight, across all panes.
     pick: crate::pick::desk::Desk,
     panes: Option<SplitViews>,
@@ -658,20 +670,23 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
     /// Edit the source across a camera cut or a change to entity mapping.
     pub fn source_mut(&mut self) -> &mut V {
-        self.invalidate_history();
-        self.phase_source_mut()
+        self.edit_source(ViewDiscontinuity::CameraCut)
     }
 
     /// Edit a presentation phase, such as solar time, that resets history
     /// without cutting the camera. The chart scheduler still evaluates the
     /// size of the change from the submitted inputs.
     pub fn phase_source_mut(&mut self) -> &mut V {
+        self.edit_source(ViewDiscontinuity::HistoryReset)
+    }
+
+    fn edit_source(&mut self, change: ViewDiscontinuity) -> &mut V {
         if let PreparedRenderer::TwoD(scene) = &mut self.prepared {
             scene.clear_world_history();
         }
         self.extractor.invalidate_history();
         self.active.last_view_source = None;
-        self.request_history_reset(true);
+        self.invalidate_scene_history(change);
         &mut self.source
     }
     /// Edit a continuous presentation parameter, such as camera orientation,
@@ -681,9 +696,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub fn continuous_source_mut(&mut self) -> &mut V {
         &mut self.source
     }
-    /// Reset correspondence on the next successful scene submission.
+    /// Reset each camera's correspondence on its next successful submission.
     pub fn invalidate_history(&mut self) {
-        self.active.history_reset_pending = ViewDiscontinuity::CameraCut;
+        self.invalidate_scene_history(ViewDiscontinuity::CameraCut);
     }
 
     fn request_history_reset(&mut self, reset: bool) {
@@ -865,6 +880,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             pick: crate::pick::desk::Desk::default(),
             panes: None,
             monitors: None,
+            scene_history: HistoryRevision::default(),
+            #[cfg(live_shaders)]
+            shader_revision: capabilities.site().shaders().revision(),
             active: RenderView {
                 pane: None,
                 id: RenderViewId::PRIMARY,
@@ -873,6 +891,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 last_submitted_frame_id: None,
                 still: StillPicture::default(),
                 history_reset_pending: ViewDiscontinuity::None,
+                observed_history: HistoryRevision::default(),
                 submitted_view_history_epoch: 0,
                 last_view_source: Some(initial_source),
                 render_extent,
@@ -1010,7 +1029,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 
     fn reset_replacement_history(&mut self) {
-        self.request_history_reset(true);
+        self.invalidate_scene_history(ViewDiscontinuity::HistoryReset);
         self.scene.request_upload();
         self.active.last_view_source = None;
         self.extractor.invalidate_history();
@@ -1121,7 +1140,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.observation = now;
         let wall_start = Instant::now();
         #[cfg(live_shaders)]
-        self.request_history_reset(self.device_capabilities().site().shaders().install());
+        self.install_shaders();
         self.governor_boundary(now);
         let traced = self.trace_started();
         self.poll_gpu()?;
@@ -1356,7 +1375,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .require_3d_mut()?
             .record_mesh_rows(&self.queue)
             .map_err(|error| FrameError::gpu("mesh row update", error))?;
-        self.request_history_reset(mesh_reset);
+        if mesh_reset {
+            self.invalidate_scene_history(ViewDiscontinuity::HistoryReset);
+        }
         let scale = if self.prepared.supports_render_scale() {
             self.active.render_scale
         } else {
@@ -1473,7 +1494,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             entry.commit_quality_knobs()
                 == crate::resources::quality::QualityInvalidation::ViewHistory
         }) {
-            self.request_history_reset(true);
+            self.invalidate_scene_history(ViewDiscontinuity::HistoryReset);
         }
         self.record_committed_governor_knobs();
     }
@@ -1694,7 +1715,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 self.timing_stats
                     .refuse(crate::timing::TimingRefusal::Discarded);
             }
-            self.invalidate_history();
+            self.active.history_reset_pending = ViewDiscontinuity::CameraCut;
             self.dropped_views = self.dropped_views.saturating_add(1);
             if self.presenter.is_some() && surface_presented {
                 self.dropped_surface = self.dropped_surface.saturating_add(1);
@@ -1727,10 +1748,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.active.pane.is_none(),
         );
         self.follow_marks(slot_index);
+        self.submit_features(true);
         let slot = &mut self.active.slots[slot_index];
-        if let Some(contribution) = self.contribution.as_mut() {
-            contribution.submitted(true);
-        }
 
         let (submitted, order) = (Instant::now(), sample.submission_order);
         self.queue.on_submitted_work_done(move || {

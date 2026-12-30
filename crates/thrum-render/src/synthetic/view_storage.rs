@@ -122,7 +122,19 @@ impl PreparedSynthetic {
             scene.view.exposure_policy(exposure, atmosphere.is_some()),
         );
 
+        let observer_sky = if !id.is_player() && self.probe_volume.is_some() {
+            let mut surface = self.scene_surface(queue);
+            surface.environment = atmosphere.as_ref();
+            surface.exposure = &exposure_resolve.samples;
+            let sky = surface
+                .environment_products_with_cloud()
+                .ok_or(RenderError::GraphPassMismatch)?;
+            Some(Box::new(sky))
+        } else {
+            None
+        };
         Ok(ViewStorage {
+            observer_sky,
             world_owner: Arc::clone(&self.world_owner),
             view_id: id,
             owner: Arc::new(()),
@@ -174,6 +186,7 @@ impl PreparedSynthetic {
         if !Arc::ptr_eq(&self.world_owner, &next.world_owner) {
             return Err(RenderError::GraphPassMismatch);
         }
+        self.exchange_observer(next)?;
         swap(&mut self.view_id, &mut next.view_id);
         swap(&mut self.owner, &mut next.owner);
         swap(&mut self.view_uniform, &mut next.view_uniform);
@@ -201,6 +214,52 @@ impl PreparedSynthetic {
             if let Some(route) = &self.bucket_route {
                 visible.set_member_counts(route.counts());
             }
+        }
+        Ok(())
+    }
+
+    /// No in-world cameras still hold a turn on the sheet.
+    pub(crate) fn retire_observer(&mut self) {
+        debug_assert!(self.observer_sky.is_none());
+        self.shadow_pool.retire_observer();
+    }
+
+    /// Keep a single monitor history across sequential draws. Each camera
+    /// brings its own sky. Exchanging a monitor must not touch the player's
+    /// cluster selection, fill schedule or committed colour.
+    fn exchange_observer(&mut self, next: &mut ViewStorage) -> Result<(), RenderError> {
+        if next.observer_sky.is_some() && self.shadow_pool.observer.is_none() {
+            let sky = self
+                .scene_surface(&self.queue)
+                .environment_products_with_cloud()
+                .ok_or(RenderError::GraphPassMismatch)?;
+            let player = self
+                .probe_volume
+                .as_ref()
+                .ok_or(RenderError::GraphPassMismatch)?;
+            self.shadow_pool.observer = Some(Box::new(
+                player.for_observer(self.capabilities.device(), sky),
+            ));
+        }
+        let Some(active) = &mut self.probe_volume else {
+            return Ok(());
+        };
+        if let Some(sky) = &mut self.observer_sky {
+            active.exchange_sky(sky);
+        }
+        if self.observer_sky.is_some() != next.observer_sky.is_some() {
+            let retained = self
+                .shadow_pool
+                .observer
+                .as_mut()
+                .expect("prepared monitor atlas");
+            // The governor controls the whole world, including pending steps.
+            swap(&mut active.settings, &mut retained.settings);
+            swap(active, retained);
+        }
+        swap(&mut self.observer_sky, &mut next.observer_sky);
+        if let Some(sky) = &mut self.observer_sky {
+            active.exchange_sky(sky);
         }
         Ok(())
     }

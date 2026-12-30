@@ -111,6 +111,64 @@ impl FrameTarget {
 }
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
+    // Scene edits reach even cameras parked outside this world during a
+    // pane exchange. Submission refusals write only the mounted eye's flag.
+    pub(super) fn invalidate_scene_history(&mut self, change: ViewDiscontinuity) {
+        let revision = match change {
+            ViewDiscontinuity::CameraCut => &mut self.scene_history.camera,
+            ViewDiscontinuity::HistoryReset => &mut self.scene_history.picture,
+            ViewDiscontinuity::None => return,
+        };
+        *revision = revision.wrapping_add(1);
+        self.follow_scene_history();
+    }
+
+    fn follow_scene_history(&mut self) {
+        let observed = self.active.observed_history;
+        if observed.camera == self.scene_history.camera {
+            self.request_history_reset(observed.picture != self.scene_history.picture);
+        } else {
+            self.active.history_reset_pending = ViewDiscontinuity::CameraCut;
+        }
+        // Observing a change latches a pending cut on this eye. Only a
+        // successful submission may consume it, even after another exchange.
+        self.active.observed_history = self.scene_history;
+    }
+
+    #[cfg(live_shaders)]
+    pub(super) fn install_shaders(&mut self) {
+        self.device_capabilities().site().shaders().install();
+        self.follow_shader_revision();
+    }
+
+    #[cfg(live_shaders)]
+    fn changed_shader_revision(&self) -> Option<u64> {
+        let revision = self.device_capabilities().site().shaders().revision();
+        (revision != self.shader_revision).then_some(revision)
+    }
+
+    #[cfg(live_shaders)]
+    fn follow_shader_revision(&mut self) {
+        if let Some(revision) = self.changed_shader_revision() {
+            self.shader_revision = revision;
+            self.invalidate_scene_history(ViewDiscontinuity::HistoryReset);
+            if let Some(scene) = self.prepared.three_d_mut() {
+                scene.invalidate_probe_light();
+            }
+        }
+    }
+
+    /// A detached capture can install a new product without advancing
+    /// the camera. Only the accepting submission can retire the old light.
+    pub(super) fn submit_features(&mut self, history_advanced: bool) {
+        if let Some(feature) = &mut self.contribution
+            && feature.submit_products(history_advanced).is_some()
+            && let Some(scene) = self.prepared.three_d_mut()
+        {
+            scene.invalidate_probe_light();
+        }
+    }
+
     pub(super) fn note_picture(&mut self, source: SourceTick) {
         let view = &mut self.active;
         let still = &mut view.still;
@@ -141,6 +199,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 
     pub(super) fn idle_readiness(&self, picture_waits: bool) -> Option<IdleReadiness> {
+        #[cfg(live_shaders)]
+        if self.changed_shader_revision().is_some() {
+            return None;
+        }
         let view = &self.active;
         if self.numbered_frame_timing
             || self.captures.accepting()
@@ -161,9 +223,15 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             PreparedRenderer::ThreeD(_) => self.scene.recipe().keeps_changing(),
         };
         let settled = view.still.settled
+            // A capture can replace a product since the last picture.
+            && match &self.prepared {
+                PreparedRenderer::TwoD(_) => true,
+                PreparedRenderer::ThreeD(scene) => scene.indirect_light_settled(),
+            }
             && self.panes.as_ref().is_none_or(|grid| {
                 grid.others.iter().all(|other| {
                     other.view.still.settled
+                        && other.view.observed_history == self.scene_history
                         && other.view.last_view_source == Some(source)
                         && other.view.history_reset_pending == ViewDiscontinuity::None
                 })
@@ -240,6 +308,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             swap(&mut self.active.interface, &mut other.view.interface);
         }
         swap(&mut self.active, &mut other.view);
+        self.follow_scene_history();
         if self.active.monitor.is_some() {
             self.active.render_scale = super::RenderScale::Native;
         } else if other.view.monitor.is_none() {
@@ -278,6 +347,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 last_submitted_frame_id: None,
                 still: StillPicture::default(),
                 history_reset_pending: ViewDiscontinuity::CameraCut,
+                observed_history: self.scene_history,
                 submitted_view_history_epoch: 0,
                 last_view_source: None,
                 render_scale: self.active.render_scale,
@@ -382,6 +452,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         readback: bool,
     ) -> Result<(Option<PixelReadback>, wgpu::SubmissionIndex), FrameError> {
         self.require_ready()?;
+        #[cfg(live_shaders)]
+        self.install_shaders();
         self.prepare_grid()?;
         self.with_monitor(1.0, 0, |world| {
             world.record_one_endpoint(false, None)?;
@@ -439,6 +511,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         report: &mut DriveReport,
         frame: SubmitFrame,
     ) -> Result<Option<PreparedSample>, FrameError> {
+        // A peer can install shaders while this world holds an admitted
+        // frame. Follow that installation before sampling any of its eyes.
+        #[cfg(live_shaders)]
+        self.follow_shader_revision();
         self.prepare_grid()?;
         let mut frame = frame;
         let economy = self
@@ -521,7 +597,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             (0, 0),
         ) {
             report.dropped_view = true;
-            self.invalidate_history();
+            self.active.history_reset_pending = ViewDiscontinuity::CameraCut;
             return Ok(());
         }
         if let Some(native) = rendered.native {
@@ -541,9 +617,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if let PreparedRenderer::ThreeD(scene) = &mut self.prepared {
             scene.commit_frame();
         }
-        if let Some(feature) = &mut self.contribution {
-            feature.submitted(true);
-        }
+        self.submit_features(true);
         self.note_picture(frame.source);
         self.active.last_submitted_frame_id = Some(self.next_submission_order);
         self.active.last_view_source = Some(frame.source);

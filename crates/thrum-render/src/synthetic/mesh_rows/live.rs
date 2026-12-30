@@ -450,12 +450,13 @@ impl LiveRows {
             .filter_map(|row| row.ray.as_ref())
     }
 
-    pub(in crate::synthetic) fn submitted(&mut self) {
-        self.submitted_publication();
+    pub(in crate::synthetic) fn submitted(&mut self) -> bool {
+        let switched = self.submitted_publication();
         self.submitted_additions();
         if let Some(shelf) = &mut self.shelf {
             shelf.submitted();
         }
+        switched
     }
 
     fn submitted_additions(&mut self) {
@@ -486,10 +487,10 @@ impl LiveRows {
         self.additions.cursor = std::mem::take(&mut self.additions.next_cursor);
     }
 
-    fn submitted_publication(&mut self) {
+    fn submitted_publication(&mut self) -> bool {
         let updates = self.updates.clone();
         let Some(mut state) = updates.state() else {
-            return;
+            return false;
         };
         if state
             .pending
@@ -503,7 +504,7 @@ impl LiveRows {
             .as_mut()
             .filter(|p| Some(p.serial) == self.serial)
         else {
-            return;
+            return false;
         };
         if self.switching {
             publication.status = MeshRowStatus::Committed;
@@ -533,7 +534,7 @@ impl LiveRows {
                 publication.status = MeshRowStatus::Ready;
             }
         }
-        self.switching = false;
+        std::mem::take(&mut self.switching)
     }
 }
 

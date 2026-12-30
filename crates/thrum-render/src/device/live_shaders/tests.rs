@@ -69,10 +69,8 @@ fn trial_edits_stay_with_their_host_even_when_it_shares_a_device() {
     assert_eq!(peer.shaders().edited().unwrap(), Vec::<usize>::new());
 }
 
-#[test]
-fn refusing_a_pipeline_leaves_no_candidate_modules_or_pending_installs() {
-    let checkout = thrum_test_support::Scratch::new("refused-shader");
-    let file = shader(checkout.as_ref());
+fn watched_pipeline(checkout: &Path) -> (PathBuf, PipelineDevice, crate::device::ComputePipeline) {
+    let file = shader(checkout);
     let device = thrum_test_support::device_without_gpu().0;
     let site = PipelineDevice::mint(&device, 1);
     let shaders = site.shaders();
@@ -99,6 +97,39 @@ fn refusing_a_pipeline_leaves_no_candidate_modules_or_pending_installs() {
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
+    (file, site, live)
+}
+
+#[test]
+fn dropping_the_last_owner_before_install_leaves_the_revision_alone() {
+    let checkout = thrum_test_support::Scratch::new("gone-before-install");
+    let (file, site, live) = watched_pipeline(checkout.as_ref());
+    let shaders = site.shaders();
+    let revision = shaders.revision();
+    // A previous command may have used this pipeline to make a table.
+    let _recorded = wgpu::ComputePipeline::clone(&live);
+    std::fs::write(
+        &file,
+        "@compute @workgroup_size(1) fn main() { _ = 11u; }\n",
+    )
+    .unwrap();
+    assert_eq!(shaders.reload().unwrap().unwrap().pipelines, 1);
+    drop(live);
+    assert!(!shaders.install());
+    assert_eq!(shaders.revision(), revision);
+    assert!(!shaders.take_remake());
+
+    for _ in 0..=super::FRAMES_BEFORE_RELOAD {
+        shaders.recording();
+    }
+    assert!(shaders.take_remake());
+}
+
+#[test]
+fn refusing_a_pipeline_leaves_no_candidate_modules_or_pending_installs() {
+    let checkout = thrum_test_support::Scratch::new("refused-shader");
+    let (file, site, live) = watched_pipeline(checkout.as_ref());
+    let shaders = site.shaders();
     let first = wgpu::ComputePipeline::clone(&live);
     let before = shaders.registry().modules.len();
     // The text compiles, but this pipeline has no group for its new binding.

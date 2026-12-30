@@ -95,6 +95,11 @@ impl Session {
     }
 
     fn get(&self, program: Description, build: impl FnOnce() -> Made) -> Made {
+        // A cloned site can still hold this preparation after the device
+        // changes. Its private candidates have no pool lease to check yet.
+        if self.pool.generation().is_retired() {
+            return build();
+        }
         let Some(key) = Key::new(program) else {
             return build();
         };
@@ -102,7 +107,7 @@ impl Session {
             return hit.clone();
         }
         // A scene can wait indefinitely for its first model. Only the groups it
-        // actually uses may outlive eviction or retirement of the generation.
+        // actually uses may outlive eviction. Retirement closes new borrows.
         for lease in self.pool.recent::<Products>() {
             if let Some(made) = lease
                 .get(self.pool.generation())

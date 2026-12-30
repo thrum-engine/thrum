@@ -10,6 +10,60 @@ use std::collections::{HashMap, hash_map::Entry};
 use std::sync::Arc;
 use thrum_asset::{AssetError, ContentHash, Ktx2, Ktx2Format, MeshProduct, ProductKind, Profile};
 
+/// A mean belongs to the actual RGBA product. Two names can sample one
+/// compressed texture but resolve to different portable pixels, and a
+/// previous scene may have uploaded that image without needing any rays.
+#[derive(Clone, Default)]
+pub(super) struct HitColours(Arc<HashMap<ContentHash, [f32; 3]>>);
+
+impl HitColours {
+    pub(super) fn include(&mut self, previous: &Self) {
+        Arc::make_mut(&mut self.0).extend(previous.0.as_ref());
+    }
+
+    fn known(&mut self, previous: &Self, hash: ContentHash) -> Option<[f32; 3]> {
+        if let Some(colour) = self.0.get(&hash) {
+            return Some(*colour);
+        }
+        let colour = *previous.0.get(&hash)?;
+        Arc::make_mut(&mut self.0).insert(hash, colour);
+        Some(colour)
+    }
+
+    pub(super) fn named(
+        &mut self,
+        previous: &Self,
+        source: Source<'_>,
+        name: &str,
+        sampled: ContentHash,
+        opened: Option<&OpenedTexture>,
+    ) -> Result<Option<[f32; 3]>, AssetError> {
+        if let Some(colour) = self.known(previous, sampled) {
+            return Ok(Some(colour));
+        }
+        if let Some(colour) =
+            opened.and_then(|image| super::mean_linear_rgb_from_ktx(image.texture()))
+        {
+            Arc::make_mut(&mut self.0).insert(sampled, colour);
+            return Ok(Some(colour));
+        }
+        let Some(portable) = source.resolve(name, &[Profile::Portable]) else {
+            return Ok(None);
+        };
+        let hash = portable.product;
+        if let Some(colour) = self.known(previous, hash) {
+            return Ok(Some(colour));
+        }
+        let colour = Ktx2::open(source.map(&hash)?)
+            .ok()
+            .and_then(|image| super::mean_linear_rgb_from_ktx(&image));
+        if let Some(colour) = colour {
+            Arc::make_mut(&mut self.0).insert(hash, colour);
+        }
+        Ok(colour)
+    }
+}
+
 pub(super) struct OpenedPlacement {
     pub(super) products: PlacementProducts,
     pub(super) mesh: Option<MeshProduct>,
@@ -112,7 +166,6 @@ impl Loader {
         staged: &mut HashMap<ContentHash, Arc<GpuTexture>>,
         hash: ContentHash,
         opened: Option<OpenedTexture>,
-        mean_override: Option<[f32; 3]>,
     ) -> Result<Arc<GpuTexture>, &'static str> {
         let texture = match staged.entry(hash) {
             Entry::Occupied(texture) => texture.into_mut(),
@@ -120,11 +173,7 @@ impl Loader {
                 slot.insert(if let Some(texture) = confirmed.textures.get(&hash) {
                     Arc::clone(texture)
                 } else {
-                    let mut gpu = self.stage_texture(plan, opened.ok_or("lost texture")?);
-                    if gpu.mean_linear_rgb.is_none() {
-                        gpu.mean_linear_rgb = mean_override;
-                    }
-                    crate::share_device(gpu)
+                    crate::share_device(self.stage_texture(plan, opened.ok_or("lost texture")?))
                 })
             }
         };
@@ -183,7 +232,6 @@ impl Loader {
                             textures,
                             products.base_colour,
                             texture,
-                            mean,
                         )?;
                         let mut stage = |map: Option<(ContentHash, Profile)>| {
                             map.map(|(hash, _)| {
@@ -193,6 +241,7 @@ impl Loader {
                         };
                         ResidentLook::Named {
                             base_colour,
+                            mean,
                             detail: stage(products.detail_normal)?,
                             occlusion: stage(products.occlusion_texture)?,
                         }
@@ -227,7 +276,7 @@ impl Loader {
             .get_mut(&hash)
             .and_then(Option::take)
             .map(OpenedTexture::Image);
-        let texture = self.resident_texture(plan, confirmed, textures, hash, opened, None)?;
+        let texture = self.resident_texture(plan, confirmed, textures, hash, opened)?;
         let array_view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
@@ -240,3 +289,6 @@ impl Loader {
         Ok(detail)
     }
 }
+
+#[cfg(test)]
+mod tests;

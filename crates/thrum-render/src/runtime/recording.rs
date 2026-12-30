@@ -115,7 +115,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             self.prepared.refresh_chart(quality);
         }
         let mut capture_slot = capture_slot;
-        if let Some(panes) = &self.panes {
+        // Only the primary finishes the window. An in-world camera
+        // records while the player grid is still mounted.
+        if self.active.id == RenderViewId::PRIMARY
+            && let Some(panes) = &self.panes
+        {
             let pane = self
                 .active
                 .pane

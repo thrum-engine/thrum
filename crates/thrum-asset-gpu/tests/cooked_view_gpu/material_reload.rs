@@ -233,6 +233,14 @@ fn burst(path: CookedDrawPath) {
     await_drawn(&mut host, &stats, Drawn::Any).expect("resident rock");
     let placement = capture(&mut host);
 
+    let accepted = || {
+        stats
+            .lock()
+            .expect("stats")
+            .product_serial
+            .expect("published rock")
+    };
+    let original = accepted();
     // All older hooks are green so blue pixels identify the newest hook.
     let older = [
         "burst/first.wgsl",
@@ -279,7 +287,13 @@ fn burst(path: CookedDrawPath) {
         turned_blue > placement.len() / 4 / 100,
         "only {turned_blue} pixels turned blue on promotion"
     );
+    let replacement = accepted();
+    assert!(
+        replacement > original,
+        "a capture promoted the new material"
+    );
     draw_endpoint(&mut host).expect("submission after promotion");
+    assert_eq!(accepted(), replacement, "an ordinary frame published again");
     assert_eq!(material.take_outcomes(), []);
 }
 

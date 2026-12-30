@@ -107,7 +107,11 @@ impl PreparedSynthetic {
                     probes.borrow(queue, camera);
                 }
             } else {
-                probes.update(queue, camera, view.camera_cut(), sky);
+                // A monitor's picture can be continuous even though another
+                // camera used the shared monitor atlas in the meantime.
+                let changed =
+                    self.observer_sky.is_some() && !self.shadow_pool.observed(&self.owner);
+                probes.update(queue, camera, view.camera_cut() || changed, sky);
             }
         }
     }
@@ -147,6 +151,9 @@ impl PreparedSynthetic {
             }
             if let Some(probes) = &mut self.probe_volume {
                 probes.submitted();
+                if self.observer_sky.is_some() {
+                    self.shadow_pool.submit_observer(&self.owner);
+                }
             }
         }
     }
@@ -155,7 +162,17 @@ impl PreparedSynthetic {
     /// it. `cut` says that they may hold another place's.
     pub(crate) fn hold_probes(&mut self, cut: bool) {
         if let Some(probes) = &mut self.probe_volume {
-            probes.hold(cut);
+            let changed = self.observer_sky.is_some() && !self.shadow_pool.observed(&self.owner);
+            probes.hold(cut || changed);
+        }
+    }
+
+    /// A new surface or lighting program can change the light in any room.
+    /// Keep the atlas allocations and camera ownership, but discard both the
+    /// accepted light and any step recorded against the previous products.
+    pub(crate) fn invalidate_probe_light(&mut self) {
+        for probes in self.shadow_pool.all_mut(&mut self.probe_volume) {
+            probes.invalidate();
         }
     }
 
@@ -173,9 +190,12 @@ impl PreparedSynthetic {
         if self.history_source != Some(source) {
             self.history.reset(queue);
             self.forget_sun_maps();
-            if self
-                .shadow_pool
-                .is_driver(self.view_id.audience().trailing_zeros() as usize)
+            // A new monitor cannot discard another camera's accepted
+            // schedule before it submits its own first picture.
+            if (self.observer_sky.is_none() || self.shadow_pool.observed(&self.owner))
+                && self
+                    .shadow_pool
+                    .is_driver(self.view_id.audience().trailing_zeros() as usize)
                 && let Some(probes) = &mut self.probe_volume
             {
                 probes.invalidate();

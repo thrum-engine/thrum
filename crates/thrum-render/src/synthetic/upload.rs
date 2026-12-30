@@ -214,6 +214,15 @@ impl InstanceUpload {
         .filter(|range| !range.is_empty())
     }
 
+    /// Camera contributions consume both partitions, with the same logical
+    /// identity that motion and picking use after physical compaction.
+    pub(super) fn drawn_rows(&self) -> impl Iterator<Item = (u32, &InstanceRecord)> {
+        self.draw_ranges().flatten().map(move |physical| {
+            let at = physical as usize;
+            (self.physical_to_slot[at], &self.packed[at])
+        })
+    }
+
     pub(super) fn drawn_count(&self) -> u32 {
         self.active_count + self.active_overrides
     }

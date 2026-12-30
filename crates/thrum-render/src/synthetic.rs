@@ -278,6 +278,9 @@ pub struct PreparedSynthetic {
     screen_reflection: Option<screen_reflection::ScreenReflection>,
     shadow_pool: shadow_pool::ShadowProbePool<Box<probe_volume::ProbeVolume>, { shadow::MAPS }>,
     probe_volume: Option<Box<probe_volume::ProbeVolume>>,
+    /// While a monitor is mounted, its atlas holds that camera's sky and
+    /// this holds the spare binding to put back when the monitor leaves.
+    observer_sky: Option<Box<crate::atmosphere::EnvironmentProducts>>,
     /// Whether any prepared material in this scene selects the thin translucent closure.
     pub(super) translucent: bool,
     row_updates: Option<mesh_rows::live::LiveRows>,
@@ -611,6 +614,7 @@ impl SceneContext<'_> {
 /// A parked camera. Exchange it only between submissions. The opaque world
 /// identity prevents pairing one scene's mesh table with another's history.
 pub struct ViewStorage {
+    observer_sky: Option<Box<crate::atmosphere::EnvironmentProducts>>,
     eye: Option<camera_eye::EyePipelines>,
     world_owner: Arc<()>,
     view_id: crate::history::RenderViewId,

@@ -1801,13 +1801,14 @@ impl MaterialReload {
     }
 
     /// The submission carrying the first frame that recorded a resident cooked mesh with `eligible`
-    /// completed recording.
-    pub(crate) fn promote(&self, eligible: Eligible) {
+    /// completed recording. Returns true for a new hook. Rebinding the
+    /// accepted program on a rebuilt surface keeps its product identity.
+    pub(crate) fn promote(&self, eligible: Eligible) -> bool {
         let mut state = self.state();
         state.drawing = true;
         if eligible.restore {
             state.revision += 1;
-            return;
+            return false;
         }
         let timing = ReloadTiming {
             call: state.latest_call,
@@ -1824,6 +1825,7 @@ impl MaterialReload {
         // A restore of the previous hook is no longer wanted.
         state.restoring = None;
         state.queue.restore = None;
+        true
     }
 }
 
@@ -2406,7 +2408,7 @@ mod tests {
         material.frame_boundary(&mut held, (1, 1));
         assert_eq!(material.ready(), Some(2));
         let eligible = held.take().expect("eligible replacement");
-        material.promote(eligible);
+        assert!(material.promote(eligible));
         assert_eq!(material.ready(), None);
         assert_eq!(material.accepted().as_deref(), Some("hooks/second.wgsl"));
         let outcomes = material.take_outcomes();
@@ -2447,7 +2449,7 @@ mod tests {
         let mut held = None;
         material.frame_boundary(&mut held, (2, 1));
         let eligible = held.take().expect("restored set");
-        material.promote(eligible);
+        assert!(!material.promote(eligible));
         assert!(!material.restoring());
         assert_eq!(material.accepted().as_deref(), Some("hooks/forest.wgsl"));
         assert_eq!(material.take_outcomes(), []);

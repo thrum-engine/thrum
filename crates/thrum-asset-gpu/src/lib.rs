@@ -1101,6 +1101,23 @@ impl Live {
         self.current = Some((set, bound));
     }
 
+    /// A submitted mesh installs its held hook. Captures leave motion
+    /// history cold even if the hook restored an accepted surface.
+    fn install_hook(&mut self, reload: &MaterialReload, history_advanced: bool) -> bool {
+        let Some(hook) = self.material.take() else {
+            return false;
+        };
+        if let Some(pipelines) = &mut self.pipelines {
+            pipelines.install_mesh(hook.pipeline.pipelines().clone());
+        }
+        let replaced = reload.promote(hook);
+        if !history_advanced && let Some(bound) = self.drawn() {
+            bound.continued.set(false);
+            bound.reset_foliage_history();
+        }
+        replaced
+    }
+
     fn draw_pipelines(&self) -> &draw::Pipelines {
         self.pipelines.as_ref().expect("bound 3D draw pipelines")
     }
@@ -2784,9 +2801,14 @@ impl FeatureEntry for CookedAssets {
     }
 
     fn submitted(&mut self, history_advanced: bool) {
-        let Some(live) = self.live.as_mut() else {
-            return;
-        };
+        let _ = self.submit_products(history_advanced);
+    }
+
+    fn submit_products(
+        &mut self,
+        history_advanced: bool,
+    ) -> Option<thrum_render::device::ProductSerial> {
+        let live = self.live.as_mut()?;
         if live.tentative.is_some() && live.drawn().is_some() {
             live.programs.submitted();
         }
@@ -2813,9 +2835,8 @@ impl FeatureEntry for CookedAssets {
                 copies.submitted(history_advanced);
             }
         }
-        let Some(tentative) = live.tentative.take() else {
-            return;
-        };
+        let tentative = live.tentative.take()?;
+        let mut published = None;
         if let Some(total) = tentative.counted
             && let Some(readback) = &mut live.readback
         {
@@ -2914,11 +2935,9 @@ impl FeatureEntry for CookedAssets {
                 remote.confirmed = load::Loader::confirm(&set);
             }
             let serial = live.residency.publish(&set);
+            published = Some(serial);
             if let Ok(mut stats) = self.stats.lock() {
-                stats.product_serial = Some(serial);
-                if stats.drawn.is_none() {
-                    stats.failures_before_first_draw = stats.failures;
-                }
+                set.report_publication(&mut stats, live.generation, serial);
                 #[cfg(feature = "draw-probe")]
                 if let Some(bound) = &pending.bound {
                     stats.probe_commands = bound.probe_commands();
@@ -2930,15 +2949,6 @@ impl FeatureEntry for CookedAssets {
                         live.readback.as_ref().map(|readback| &readback.buffer),
                     );
                 }
-                (stats.drawn, stats.drawn_manifest_hash) =
-                    (Some(set.head.generation), Some(set.head.manifest));
-                set.report_placement_products(&mut stats);
-                stats.resident_font_bytes = set
-                    .leased
-                    .iter()
-                    .filter(|(_, _, _, texture)| texture.font.is_some())
-                    .map(|(_, _, _, texture)| texture.bytes)
-                    .sum();
                 set.report_mesh_storage(&self.config, &mut stats);
                 if !self.config.mesh_lods.is_empty()
                     && let Some(bound) = &pending.bound
@@ -2948,7 +2958,6 @@ impl FeatureEntry for CookedAssets {
                         bound.lod_binding_bytes() + set.sampled_texture_bytes() + 12;
                     stats.staged_mesh_table_bytes = set.staged_mesh_table_bytes;
                 }
-                stats.drawn_device_generation = Some(live.generation);
                 stats.swaps.push(SwapRecord {
                     mapped: set.all_mapped(),
                     generation: set.generation,
@@ -2974,23 +2983,19 @@ impl FeatureEntry for CookedAssets {
         if history_advanced && let Some((_, Some(bound))) = &live.current {
             publish_ground(&self.stats, bound.accept_history());
         }
-        // A material is installed only once a submitted frame recorded a resident mesh with it;
-        // until then it stays held, ready, and later frame boundaries may still supersede or
-        // retire it.
+        // A hook and a set installed together are one publication.
         if tentative.material
             && tentative.meshed
-            && let Some(eligible) = live.material.take()
+            && live.install_hook(&self.material, history_advanced)
+            && published.is_none()
         {
-            if let Some(pipelines) = &mut live.pipelines {
-                pipelines.install_mesh(eligible.pipeline.pipelines().clone());
+            let serial = live.residency.publish_material();
+            if let Ok(mut stats) = self.stats.lock() {
+                stats.product_serial = Some(serial);
             }
-            self.material.promote(eligible);
-            // A capture does not become the previous frame: the next frame restarts history.
-            if !history_advanced && let Some((_, Some(bound))) = &live.current {
-                bound.continued.set(false);
-                bound.reset_foliage_history();
-            }
+            published = Some(serial);
         }
+        published
     }
 }
 

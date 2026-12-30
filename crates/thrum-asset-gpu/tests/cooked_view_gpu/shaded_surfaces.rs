@@ -5,7 +5,7 @@ use thrum_asset_gpu::shaded::ShadedShapes;
 use thrum_render::{
     abi::{LogicalPartId, MaterialRecord},
     contribution::{FeatureTable, SecondaryViewRequest, ViewAir, ViewClipPlane},
-    extract::{ExtractReport, RenderExtractor, SourceTick},
+    extract::{ExtractReport, RenderExtractor, RenderRow, SourceTick},
     hook::{SurfacePicture, SurfaceShader, SurfaceShaders, Worn},
     runtime::{FrameConfig, FrameError, RenderWorld, SceneFrame, SceneSource},
     synthetic::{
@@ -32,12 +32,14 @@ fn shade_surface(sample: SurfaceSample) -> Surface {
 struct Shape {
     main: SyntheticView,
     audience: u8,
+    body_x: f64,
+    player_x: Option<f64>,
 }
 
 impl SceneSource<SourceTick> for Shape {
     fn extract(&self, into: &mut RenderExtractor, page: &SourceTick) -> ExtractReport {
         into.extract(*page, [0.; 3], |sink| {
-            sink.push(0, 1, 7, [0.; 3], 0);
+            sink.push(0, 1, 7, [self.body_x, 0., 0.], 0);
         })
     }
 
@@ -55,7 +57,11 @@ impl SceneSource<SourceTick> for Shape {
     }
 
     fn sample_rows(&self, _: SourceTick, _: f32, rows: &mut PictureRows<'_>) {
-        assert!(rows.dress(LogicalPartId::new(0), self.audience, &[]));
+        // Override 7 compacts to physical row 4, with rows 1..4 unused.
+        let player = self
+            .player_x
+            .map(|x| (1, RenderRow::new(7, 1, 7, [x, 0., 0.], 0)));
+        assert!(rows.dress(LogicalPartId::new(0), self.audience, player.as_slice()));
     }
 }
 
@@ -96,15 +102,36 @@ fn camera_pictures<const N: usize>(
     worn: Option<Worn>,
     culling: CullMode,
 ) -> [Vec<[f32; 8]>; N] {
-    let main = *main;
-    let source = Shape { main, audience };
+    draw_shape(
+        fixture,
+        Shape {
+            main: *main,
+            audience,
+            body_x: 0.,
+            player_x: None,
+        },
+        witnesses,
+        worn,
+        culling,
+    )
+}
+
+fn draw_shape<const N: usize>(
+    fixture: &Fixture<'_>,
+    source: Shape,
+    witnesses: [Witness; N],
+    worn: Option<Worn>,
+    culling: CullMode,
+) -> [Vec<[f32; 8]>; N] {
+    let split = source.player_x.is_some();
     let mut scene = SyntheticScene::for_rows(
-        1,
+        if split { 8 } else { 1 },
         vec![MaterialRecord::default()],
         &MeshRows::new(Vec::new()),
     )
     .expect("one shape");
-    scene.view = main;
+    scene.view = source.main;
+    scene.override_base = split.then_some(4);
     scene.camera_culling = culling;
     let shaders = program();
     shaders.wear(0, worn);
@@ -289,6 +316,69 @@ fn first_person(fixture: &Fixture<'_>, eye: &SyntheticView) {
         assert!(
             main == hands && camera == local,
             "a player-only row was lost"
+        );
+    }
+}
+
+#[test]
+fn the_player_wears_a_moved_surface_while_the_mirror_keeps_the_body() {
+    let Some((device, queue, caps)) = super::open() else {
+        return;
+    };
+    let fixture = Fixture {
+        caps: &caps,
+        device: &device,
+        queue: &queue,
+    };
+    let main = support::camera([0., -2., 4.], [0.; 3]);
+    let owner = SecondaryViewRequest::new(&main, [SIZE; 2], None, ViewAir::Camera).unwrap();
+    let water = plane_mirror(&main);
+    for culling in [CullMode::Direct, CullMode::Frustum] {
+        let draw = |body_x, player_x: Option<f64>| {
+            draw_shape(
+                &fixture,
+                Shape {
+                    main,
+                    audience: u8::MAX,
+                    body_x,
+                    player_x,
+                },
+                [
+                    if player_x.is_some() {
+                        Witness::CheckRows(|rows| {
+                            let placements: Vec<_> = rows
+                                .iter()
+                                .map(|row| (row.slot, row.audience, row.casts_shadow))
+                                .collect();
+                            assert_eq!(placements, [(0, !1_u8, true), (7, 1, false)]);
+                        })
+                    } else {
+                        Witness::Main
+                    },
+                    Witness::View(Box::new(owner)),
+                    Witness::View(Box::new(water)),
+                ],
+                Some(Worn::default()),
+                culling,
+            )
+        };
+        let [body, normal, reflection] = draw(0., None);
+        let [moved, local, shifted] = draw(1., None);
+        let [held, camera, mirror] = draw(0., Some(1.));
+        let coverage = |pixels: &[[f32; 8]]| pixels.iter().filter(|pixel| pixel[4] > 0.).count();
+        let hits = [&held, &camera, &mirror].map(|image| coverage(image));
+        assert!(body != moved && normal != local && reflection != shifted);
+        assert!(
+            hits.iter().all(|count| *count > 0),
+            "{culling:?} coverage {hits:?}"
+        );
+        assert!(
+            held == moved && camera == local,
+            "the owner lost its dressed surface, {culling:?} {hits:?}"
+        );
+        assert!(
+            mirror == reflection,
+            "the override leaked into the mirror, {culling:?}"
         );
     }
 }

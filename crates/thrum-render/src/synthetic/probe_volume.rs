@@ -111,6 +111,22 @@ fn reader_entries<'a>(
     })
 }
 
+/// Ray work lasts from generation through writing one step, inside a
+/// single ordered dispatch sequence. It carries no accepted light.
+#[derive(Clone)]
+struct StepBuffers {
+    requests: wgpu::Buffer,
+    results: wgpu::Buffer,
+    staged_light: wgpu::Buffer,
+    staged_distance: wgpu::Buffer,
+}
+
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Scene(&'a wgpu::Queue, &'a HitRadianceProducts),
+    Observer(&'a ProbeVolume),
+}
+
 /// GPU resources and compute pipelines for the cascaded probe volume.
 pub(in crate::synthetic) struct ProbeVolume {
     /// How many probes a picture updates, which gives way when a frame is late.
@@ -122,6 +138,7 @@ pub(in crate::synthetic) struct ProbeVolume {
     /// Whether those steps fill the volume for this very picture.
     fills: bool,
     config_buffer: wgpu::Buffer,
+    step_buffers: StepBuffers,
     /// A [`ProbeVolumeRecord`].
     volume_buffer: wgpu::Buffer,
     atlas: wgpu::TextureView,
@@ -151,6 +168,7 @@ impl ComputeStep {
         (shader, entry_point): (Shader, &'static str),
         config: &wgpu::Buffer,
         bound: Vec<(wgpu::BindGroupLayoutEntry, wgpu::BindingResource<'_>)>,
+        reuse: Option<&Self>,
     ) -> Self {
         let (mut layout, mut resources) = (vec![step_config_layout()], vec![step_config(config)]);
         for (entry, resource) in bound {
@@ -160,12 +178,33 @@ impl ComputeStep {
         for (entry, at) in layout.iter_mut().zip(0..) {
             entry.binding = at;
         }
-        let layout = device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let (layout, pipeline) = if let Some(step) = reuse {
+            (
+                step.pipeline.get_bind_group_layout(0),
+                step.pipeline.clone(),
+            )
+        } else {
+            let layout = device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(pass),
+                    entries: &layout,
+                })
+                .into_raw();
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(pass),
-                entries: &layout,
-            })
-            .into_raw();
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+            let pipeline = device.compute(&wgpu::ComputePipelineDescriptor {
+                label: Some(pass),
+                layout: Some(&pipeline_layout),
+                module: &shader.compile(device, pass),
+                entry_point: Some(entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            (layout, pipeline)
+        };
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(pass),
             layout: &layout,
@@ -174,19 +213,6 @@ impl ComputeStep {
                 .zip(0..)
                 .map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource })
                 .collect::<Vec<_>>(),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(pass),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.compute(&wgpu::ComputePipelineDescriptor {
-            label: Some(pass),
-            layout: Some(&pipeline_layout),
-            module: &shader.compile(device, pass),
-            entry_point: Some(entry_point),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
         });
         Self { pipeline, group }
     }
@@ -205,6 +231,26 @@ impl ProbeVolume {
         environment: EnvironmentProducts,
         hit_radiance: &HitRadianceProducts,
     ) -> Self {
+        Self::prepare(device, environment, Source::Scene(queue, hit_radiance))
+    }
+
+    pub(super) fn for_observer(
+        &self,
+        device: &PipelineDevice,
+        environment: EnvironmentProducts,
+    ) -> Self {
+        Self::prepare(device, environment, Source::Observer(self))
+    }
+
+    fn prepare(
+        device: &PipelineDevice,
+        environment: EnvironmentProducts,
+        source: Source<'_>,
+    ) -> Self {
+        let parent = match source {
+            Source::Observer(scene) => Some(scene),
+            Source::Scene(..) => None,
+        };
         let settings = QualitySettings::new(vec![QualityKnob {
             name: "light probe updates".into(),
             effect: "Probes of bounced light updated for each picture; with fewer it follows a change later",
@@ -232,11 +278,6 @@ impl ProbeVolume {
             CONFIG_STRIDE as u64 * u64::from(MAX_STEPS),
             uniform,
         );
-        let batch_config = buffer(
-            "probe ray batch config",
-            size_of::<RayBatchConfig>() as u64,
-            uniform,
-        );
         let volume_buffer = buffer(
             "probe volume",
             size_of::<ProbeVolumeRecord>() as u64,
@@ -247,15 +288,16 @@ impl ProbeVolume {
             size_of::<ProbeState>() as u64 * u64::from(TOTAL_PROBES),
             storage,
         );
-        let requests = buffer("probe ray requests", REQUEST_BYTES, storage);
-        let results = buffer("probe ray results", RESULT_BYTES, storage);
-        let staged_light = buffer("probe staged irradiance", STAGED_LIGHT_BYTES, storage);
-        let staged_distance = buffer("probe staged distance", STAGED_DISTANCE_BYTES, storage);
-        let rays = RayBatchConfig {
-            ray_count: RAYS_PER_STEP,
-            ..Default::default()
+        let work = if let Some(scene) = parent {
+            scene.step_buffers.clone()
+        } else {
+            StepBuffers {
+                requests: buffer("probe ray requests", REQUEST_BYTES, storage),
+                results: buffer("probe ray results", RESULT_BYTES, storage),
+                staged_light: buffer("probe staged irradiance", STAGED_LIGHT_BYTES, storage),
+                staged_distance: buffer("probe staged distance", STAGED_DISTANCE_BYTES, storage),
+            }
         };
-        queue.write_buffer(&batch_config, 0, bytemuck::bytes_of(&rays));
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("probe atlas"),
@@ -271,7 +313,6 @@ impl ProbeVolume {
             usage: ATLAS_USAGE,
             view_formats: &[],
         });
-        memory_bytes += crate::memory::texture_bytes(&texture);
         let atlas = texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("probe atlas"),
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -296,98 +337,49 @@ impl ProbeVolume {
             layout: &read_layout,
             entries: &reader_entries([0, 1, 2], &volume_buffer, &atlas, &sampler),
         });
-        let ray_batch = RayBatch::new(
-            device,
-            environment,
-            hit_radiance,
-            &read_layout,
-            &hit_indirect_wgsl(3),
-        );
-        let ray_batch_group =
-            ray_batch.create_batch_group(device, &batch_config, &requests, &results);
-
-        let places = || {
-            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer: &volume_buffer,
-                offset: PLACES_AT,
-                size: None,
-            })
+        let (ray_batch, ray_batch_group) = match source {
+            Source::Observer(scene) => (
+                scene.ray_batch.for_observer(environment),
+                scene.ray_batch_group.clone(),
+            ),
+            Source::Scene(queue, hit_radiance) => {
+                let batch_config = buffer(
+                    "probe ray batch config",
+                    size_of::<RayBatchConfig>() as u64,
+                    uniform,
+                );
+                let rays = RayBatchConfig {
+                    ray_count: RAYS_PER_STEP,
+                    ..Default::default()
+                };
+                queue.write_buffer(&batch_config, 0, bytemuck::bytes_of(&rays));
+                let batch = RayBatch::new(
+                    device,
+                    environment,
+                    hit_radiance,
+                    &read_layout,
+                    &hit_indirect_wgsl(3),
+                );
+                let group =
+                    batch.create_batch_group(device, &batch_config, &work.requests, &work.results);
+                (batch, group)
+            }
         };
-        // An entry's place is its place in the list.
-        let held = |read_only, least: usize| binding::storage(0, vis, read_only, least as u64);
-        let image = || wgpu::BindingResource::TextureView(&atlas);
-        let [enter, choose, generate] = ["enter", "choose", "main"].map(|entry_point| {
-            ComputeStep::new(
-                device,
-                GENERATE_PASS,
-                (Shader::ProbeVolumeGenerate, entry_point),
-                &config_buffer,
-                vec![
-                    (
-                        held(false, size_of::<ProbeState>()),
-                        states.as_entire_binding(),
-                    ),
-                    (
-                        held(false, size_of::<ProbeVolumeRecord>()),
-                        volume_buffer.as_entire_binding(),
-                    ),
-                    (
-                        held(false, size_of::<RayBatchRequest>()),
-                        requests.as_entire_binding(),
-                    ),
-                ],
-            )
-        });
-        let blend = ComputeStep::new(
+        memory_bytes += crate::memory::texture_bytes(&texture);
+
+        let [enter, choose, generate, blend, write] = Self::bind_steps(
             device,
-            BLEND_PASS,
-            (Shader::ProbeVolumeBlend, "main"),
             &config_buffer,
-            vec![
-                (
-                    held(false, size_of::<ProbeState>()),
-                    states.as_entire_binding(),
-                ),
-                (held(false, 4), places()),
-                (
-                    held(true, size_of::<RayBatchRequest>()),
-                    requests.as_entire_binding(),
-                ),
-                (
-                    held(true, size_of::<RayBatchResult>()),
-                    results.as_entire_binding(),
-                ),
-                (atlas_layout(0, vis), image()),
-                (
-                    binding::sampler(0, vis, wgpu::SamplerBindingType::Filtering),
-                    wgpu::BindingResource::Sampler(&sampler),
-                ),
-                (held(false, 16), staged_light.as_entire_binding()),
-                (held(false, 4), staged_distance.as_entire_binding()),
-            ],
-        );
-        let write = ComputeStep::new(
-            device,
-            WRITE_PASS,
-            (Shader::ProbeVolumeWrite, "main"),
-            &config_buffer,
-            vec![
-                (held(true, 16), staged_light.as_entire_binding()),
-                (held(true, 4), staged_distance.as_entire_binding()),
-                (
-                    binding::storage_texture(
-                        0,
-                        vis,
-                        wgpu::StorageTextureAccess::WriteOnly,
-                        ATLAS_FORMAT,
-                        wgpu::TextureViewDimension::D2Array,
-                    ),
-                    image(),
-                ),
-            ],
+            &states,
+            &volume_buffer,
+            &atlas,
+            &sampler,
+            &work,
+            parent,
         );
         Self {
             settings,
+            step_buffers: work,
             schedule: VolumeSchedule::new(),
             steps: Vec::new(),
             fills: false,
@@ -405,6 +397,111 @@ impl ProbeVolume {
             write,
             memory_bytes,
         }
+    }
+
+    fn bind_steps(
+        device: &PipelineDevice,
+        config_buffer: &wgpu::Buffer,
+        states: &wgpu::Buffer,
+        volume_buffer: &wgpu::Buffer,
+        atlas: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        work: &StepBuffers,
+        parent: Option<&Self>,
+    ) -> [ComputeStep; 5] {
+        let vis = wgpu::ShaderStages::COMPUTE;
+        let StepBuffers {
+            requests,
+            results,
+            staged_light,
+            staged_distance,
+        } = work;
+        let places = || {
+            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: volume_buffer,
+                offset: PLACES_AT,
+                size: None,
+            })
+        };
+        // An entry's place is its place in the list.
+        let held = |read_only, least: usize| binding::storage(0, vis, read_only, least as u64);
+        let image = || wgpu::BindingResource::TextureView(atlas);
+        let programs = parent.map(|p| [&p.enter, &p.choose, &p.generate]);
+        let [enter, choose, generate] =
+            [("enter", 0), ("choose", 1), ("main", 2)].map(|(entry_point, index)| {
+                ComputeStep::new(
+                    device,
+                    GENERATE_PASS,
+                    (Shader::ProbeVolumeGenerate, entry_point),
+                    config_buffer,
+                    vec![
+                        (
+                            held(false, size_of::<ProbeState>()),
+                            states.as_entire_binding(),
+                        ),
+                        (
+                            held(false, size_of::<ProbeVolumeRecord>()),
+                            volume_buffer.as_entire_binding(),
+                        ),
+                        (
+                            held(false, size_of::<RayBatchRequest>()),
+                            requests.as_entire_binding(),
+                        ),
+                    ],
+                    programs.map(|steps| steps[index]),
+                )
+            });
+        let blend = ComputeStep::new(
+            device,
+            BLEND_PASS,
+            (Shader::ProbeVolumeBlend, "main"),
+            config_buffer,
+            vec![
+                (
+                    held(false, size_of::<ProbeState>()),
+                    states.as_entire_binding(),
+                ),
+                (held(false, 4), places()),
+                (
+                    held(true, size_of::<RayBatchRequest>()),
+                    requests.as_entire_binding(),
+                ),
+                (
+                    held(true, size_of::<RayBatchResult>()),
+                    results.as_entire_binding(),
+                ),
+                (atlas_layout(0, vis), image()),
+                (
+                    binding::sampler(0, vis, wgpu::SamplerBindingType::Filtering),
+                    wgpu::BindingResource::Sampler(sampler),
+                ),
+                (held(false, 16), staged_light.as_entire_binding()),
+                (held(false, 4), staged_distance.as_entire_binding()),
+            ],
+            parent.map(|p| &p.blend),
+        );
+        let write = ComputeStep::new(
+            device,
+            WRITE_PASS,
+            (Shader::ProbeVolumeWrite, "main"),
+            config_buffer,
+            vec![
+                (held(true, 16), staged_light.as_entire_binding()),
+                (held(true, 4), staged_distance.as_entire_binding()),
+                (
+                    binding::storage_texture(
+                        0,
+                        vis,
+                        wgpu::StorageTextureAccess::WriteOnly,
+                        ATLAS_FORMAT,
+                        wgpu::TextureViewDimension::D2Array,
+                    ),
+                    image(),
+                ),
+            ],
+            parent.map(|p| &p.write),
+        );
+        [enter, choose, generate, blend, write]
     }
 
     pub(in crate::synthetic) fn memory_bytes(&self) -> u64 {
@@ -427,6 +524,9 @@ impl ProbeVolume {
     }
     pub(super) fn use_sky(&mut self, sky: EnvironmentProducts) {
         self.ray_batch.use_sky(sky);
+    }
+    pub(super) fn exchange_sky(&mut self, sky: &mut EnvironmentProducts) {
+        self.ray_batch.exchange_sky(sky);
     }
     pub(super) fn did_work(&self) -> bool {
         !self.steps.is_empty()

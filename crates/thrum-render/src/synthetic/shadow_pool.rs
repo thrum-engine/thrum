@@ -2,6 +2,7 @@
 //! The four local eyes are few enough to test every peer exactly.
 
 use glam::Vec3;
+use std::sync::Arc;
 
 const PLAYERS: usize = 4;
 /// The smallest probe cascade reaches ten metres. It sets the strictest
@@ -108,6 +109,10 @@ fn groups(eyes: &[Vec3], distance: f32, last: [Group; PLAYERS]) -> [Group; PLAYE
 
 pub(super) struct ShadowProbePool<T, const N: usize> {
     parked: [Option<T>; PLAYERS],
+    /// The one extra atlas for sequential monitor draws. While a monitor is
+    /// mounted it holds the player's unchanged atlas instead.
+    pub(super) observer: Option<T>,
+    observer_owner: Option<Arc<()>>,
     mounted: usize,
     receivers: [Receivers<N>; PLAYERS],
     count: usize,
@@ -119,6 +124,8 @@ impl<T, const N: usize> Default for ShadowProbePool<T, N> {
     fn default() -> Self {
         Self {
             parked: Default::default(),
+            observer: None,
+            observer_owner: None,
             mounted: 0,
             receivers: [Receivers::alone(Vec3::ZERO); PLAYERS],
             count: 0,
@@ -140,11 +147,40 @@ impl<T, const N: usize> ShadowProbePool<T, N> {
     }
 
     pub(super) fn parked(&self) -> impl Iterator<Item = &T> {
-        self.parked.iter().flatten()
+        self.parked.iter().flatten().chain(&self.observer)
     }
+
+    /// A lighting replacement reaches even a cluster that no eye uses
+    /// today. While a monitor is mounted its spare holds the player's atlas.
+    pub(super) fn all_mut<'a>(
+        &'a mut self,
+        mounted: &'a mut Option<T>,
+    ) -> impl Iterator<Item = &'a mut T> {
+        mounted
+            .iter_mut()
+            .chain(self.parked.iter_mut().flatten())
+            .chain(&mut self.observer)
+    }
+
+    pub(super) fn observed(&self, owner: &Arc<()>) -> bool {
+        self.observer_owner
+            .as_ref()
+            .is_some_and(|last| Arc::ptr_eq(last, owner))
+    }
+
+    pub(super) fn submit_observer(&mut self, owner: &Arc<()>) {
+        self.observer_owner = Some(Arc::clone(owner));
+    }
+
+    pub(super) fn retire_observer(&mut self) {
+        self.observer = None;
+        self.observer_owner = None;
+    }
+
     pub(super) fn clear(&mut self, active: &mut Option<T>) {
         self.select(0, active);
         self.parked = Default::default();
+        self.retire_observer();
         self.retire();
     }
     pub(super) fn is_driver(&self, seat: usize) -> bool {
@@ -257,6 +293,57 @@ mod tests {
     use super::*;
     fn pair(distance: f32) -> [[f32; 3]; 2] {
         [[0.; 3], [distance, 0., 0.]]
+    }
+
+    #[test]
+    fn a_replacement_reaches_the_monitor_its_parked_player_and_dormant_clusters() {
+        use crate::synthetic::probe_volume::VolumeSchedule;
+        use glam::Vec2;
+
+        let sky = (Vec3::Y, Vec3::ONE, Vec2::ZERO);
+        let step =
+            |schedule: &mut VolumeSchedule| schedule.prepare(Vec3::ZERO, false, sky, 2000).len();
+        let mut warm = VolumeSchedule::new();
+        for _ in 0..128 {
+            step(&mut warm);
+            warm.submitted();
+        }
+        assert!(warm.settled());
+        assert_eq!(step(&mut warm), 1);
+
+        let mut pool = ShadowProbePool::<VolumeSchedule, 1>::default();
+        let mut mounted = Some(warm.clone());
+        for slot in 1..PLAYERS {
+            pool.select(slot, &mut mounted);
+            mounted = Some(warm.clone());
+        }
+        pool.begin(&pair(1.), [8.]);
+        assert_eq!(pool.active().count(), 1);
+        pool.observer = Some(warm);
+        std::mem::swap(&mut mounted, &mut pool.observer);
+        let owner = Arc::new(());
+        pool.submit_observer(&owner);
+        assert!(
+            mounted
+                .iter()
+                .chain(pool.parked())
+                .all(VolumeSchedule::held)
+        );
+
+        for history in pool.all_mut(&mut mounted) {
+            history.invalidate();
+        }
+        assert!(pool.observed(&owner));
+        assert_eq!(pool.parked().count(), PLAYERS);
+        assert!(mounted.iter().chain(pool.parked()).all(|h| !h.held()));
+        for history in pool.all_mut(&mut mounted) {
+            history.submitted(); // The accepting frame had recorded a warm step.
+            assert!(!history.held());
+            assert_eq!(step(history), 32);
+            assert_eq!(step(history), 32, "rejected fill must retry");
+            history.submitted();
+            assert_eq!(step(history), 3);
+        }
     }
 
     #[test]

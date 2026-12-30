@@ -1263,16 +1263,23 @@ impl FeatureEntry for FeatureTable {
     }
 
     fn submitted(&mut self, history_advanced: bool) {
-        for entry in &mut self.entries {
-            entry.submitted(history_advanced);
-        }
+        let _ = self.submit_products(history_advanced);
+    }
+
+    fn submit_products(&mut self, history_advanced: bool) -> Option<crate::device::ProductSerial> {
+        // Serials are ordered within the table's device generation. Commit
+        // every member, including those after the first publication.
+        self.entries
+            .iter_mut()
+            .filter_map(|entry| entry.submit_products(history_advanced))
+            .max()
     }
 }
 
 #[cfg(test)]
 mod tests {
     //! The list stands in front of its members, so a hook it leaves to the trait's default
-    //! never reaches them. A probe behind it sees each of the eight hooks arrive.
+    //! never reaches them. A probe behind it records the hooks that arrive.
     use super::*;
     use crate::contribution::{FeatureEffects as _, FeatureQuality as _};
     use std::sync::{Arc, Mutex};
@@ -1644,7 +1651,7 @@ mod tests {
         );
     }
 
-    struct Probe(Seen);
+    struct Probe(Seen, Option<crate::device::ProductSerial>);
 
     impl Probe {
         fn saw(&self, hook: &'static str) {
@@ -1704,8 +1711,19 @@ mod tests {
         fn encode_after_compute(&mut self, _: &mut wgpu::CommandEncoder) {
             self.saw("encode_after_compute");
         }
-        fn submitted(&mut self, _: bool) {
-            self.saw("submitted");
+        fn submitted(&mut self, history_advanced: bool) {
+            self.saw(if history_advanced {
+                "submitted"
+            } else {
+                "captured"
+            });
+        }
+        fn submit_products(
+            &mut self,
+            history_advanced: bool,
+        ) -> Option<crate::device::ProductSerial> {
+            self.submitted(history_advanced);
+            self.1.take()
         }
         fn memory(&self) -> Vec<crate::memory::MemoryHeld> {
             self.saw("memory");
@@ -1713,6 +1731,29 @@ mod tests {
                 "probe",
                 "a probe holds nothing",
             )]
+        }
+    }
+
+    #[test]
+    fn a_table_reports_only_products_installed_by_this_submission() {
+        let device = crate::device::DevicePool::new(16);
+        for advanced in [true, false] {
+            let first = device.publish("morning", 8);
+            let latest = device.publish_unpooled();
+            let seen = Seen::default();
+            let mut list = FeatureTable::new(vec![
+                Box::new(Probe(Arc::clone(&seen), Some(first.serial()))),
+                Box::new(Probe(Arc::clone(&seen), Some(latest))),
+                Box::new(Probe(Arc::clone(&seen), None)),
+            ]);
+            seen.lock().unwrap().clear();
+            assert_eq!(list.submit_products(advanced), Some(latest));
+            let hook = if advanced { "submitted" } else { "captured" };
+            assert_eq!(seen.lock().unwrap().as_slice(), [hook; 3]);
+            // Reusing the device in another scene cannot invalidate this one.
+            let _other = device.publish("a different room", 8);
+            assert_eq!(list.submit_products(advanced), None);
+            assert_eq!(seen.lock().unwrap().as_slice(), [hook; 6]);
         }
     }
 
@@ -1754,12 +1795,12 @@ mod tests {
             let kept = Seen::default();
             let added = Seen::default();
             let place = FeaturePlace::default();
-            let mut list = FeatureTable::new(vec![Box::new(Probe(Arc::clone(&kept)))]);
+            let mut list = FeatureTable::new(vec![Box::new(Probe(Arc::clone(&kept), None))]);
             list.push_place(place.clone());
             list.rebuild(&old).expect("before the post");
             kept.lock().unwrap().clear();
             place
-                .try_put(Some(Box::new(Probe(Seen::default()))))
+                .try_put(Some(Box::new(Probe(Seen::default(), None))))
                 .expect("first post");
             list.stage_reprepare(None);
             let mut refresh = old.clone();
@@ -1773,7 +1814,7 @@ mod tests {
             // The very same generation and layout do not imply permission
             // to reuse members during an explicit attachment.
             place
-                .try_put(Some(Box::new(Probe(Seen::default()))))
+                .try_put(Some(Box::new(Probe(Seen::default(), None))))
                 .expect("attachment post");
             list.stage_reprepare(None);
             list.rebuild_for_attachment(&refresh).expect("reattach");
@@ -1781,7 +1822,7 @@ mod tests {
             kept.lock().unwrap().clear();
 
             place
-                .try_put(Some(Box::new(Probe(Arc::clone(&added)))))
+                .try_put(Some(Box::new(Probe(Arc::clone(&added), None))))
                 .expect("additional feature");
             list.stage_reprepare(None);
             list.rebuild(&fresh).expect("after the post");
@@ -1812,7 +1853,7 @@ mod tests {
                 .await
                 .expect("prepared");
             let seen = Seen::default();
-            let mut list = FeatureTable::new(vec![Box::new(Probe(Arc::clone(&seen)))]);
+            let mut list = FeatureTable::new(vec![Box::new(Probe(Arc::clone(&seen), None))]);
             let frame = prepared.contribution_frame([1, 1]);
 
             let passes = reaches(&seen, "passes", || list.passes());
@@ -1829,7 +1870,7 @@ mod tests {
             reaches(&seen, "encode_upload", || {
                 list.encode_upload(&mut encoder, &frame);
             });
-            // The five hooks with defaults: a missing forward here falls silently to the default.
+            // A missing forward here falls silently to the default.
             assert!(reaches(&seen, "computes", || list.computes(&frame)));
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());

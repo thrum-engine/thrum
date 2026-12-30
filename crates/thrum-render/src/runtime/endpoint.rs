@@ -20,10 +20,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     > {
         self.require_ready()?;
         #[cfg(live_shaders)]
-        {
-            self.request_history_reset(self.device_capabilities().site().shaders().install());
-            self.device_capabilities().site().shaders().recording();
-        }
+        self.device_capabilities().site().shaders().recording();
         if self.native_provider_report().is_some() {
             return Err(FrameError::InvalidState(
                 "native providers use the submitted-image tap",
@@ -88,7 +85,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 return Err(FrameError::gpu("capture mesh row update", error));
             }
         };
-        self.request_history_reset(mesh_reset);
+        if mesh_reset {
+            self.invalidate_scene_history(super::ViewDiscontinuity::HistoryReset);
+        }
         let projection = self.view_projection();
         let prepared = self.prepared.require_3d_mut()?;
         let cut = self
@@ -171,9 +170,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .capture(&self.queue, encoder)
             .map_err(FrameError::InvalidState)?;
         prepared.submit_mesh_rows();
-        if let Some(contribution) = self.contribution.as_mut() {
-            contribution.submitted(false);
-        }
+        self.submit_features(false);
         Ok((pixels, submitted))
     }
 }

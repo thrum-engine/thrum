@@ -721,6 +721,15 @@ pub trait FeatureEntry:
     /// has nothing to commit.
     fn submitted(&mut self, _history_advanced: bool) {}
 
+    /// Commit this recording as in [`Self::submitted`] and return the latest
+    /// product this submission installed that can change indirect light.
+    /// Return `None` on an ordinary frame, including an upload still in progress.
+    /// The host calls this once in place of [`Self::submitted`].
+    fn submit_products(&mut self, history_advanced: bool) -> Option<crate::device::ProductSerial> {
+        self.submitted(history_advanced);
+        None
+    }
+
     /// GPU memory this contribution holds, under the name of what it draws, for a tool that asks
     /// where memory went. The default says that it keeps no account, under the names its passes
     /// have in [`FeatureDraw::pass_owners`], or else its type's.

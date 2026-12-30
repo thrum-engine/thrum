@@ -46,6 +46,12 @@ impl Residency {
         self.pool.generation()
     }
 
+    /// The material program is already resident. It shares the device's
+    /// publication order without displacing reusable geometry or maps.
+    pub(crate) fn publish_material(&self) -> ProductSerial {
+        self.pool.publish_unpooled()
+    }
+
     pub(crate) fn start(&self) -> Confirmed {
         let mut next = Confirmed::default();
         for lease in self.pool.recent::<Reusable>().into_iter().rev() {
@@ -53,6 +59,9 @@ impl Residency {
                 continue;
             };
             let source = &reusable.products;
+            if self.streams.rays.colours() {
+                next.hit_colours.include(&source.hit_colours);
+            }
             if reusable.streams == self.streams {
                 next.meshes.extend(
                     source

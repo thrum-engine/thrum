@@ -1347,6 +1347,163 @@ fn distant_players_keep_their_own_light_and_share_one_step_up_close_gpu() {
                 .poll(wgpu::PollType::wait_indefinitely())
                 .unwrap();
         }
+        let world = &mut draw.prepared;
+        let mounted = world.probe_volume.as_ref().unwrap().record().clone();
+        assert_eq!(world.shadow_pool.parked().count(), 3);
+        assert!(world.shadow_pool.parked().all(|p| p.held()));
+        world.invalidate_probe_light();
+        assert_eq!(world.probe_volume.as_ref().unwrap().record(), &mounted);
+        assert!(!world.probe_volume.as_ref().unwrap().held());
+        assert!(world.shadow_pool.parked().all(|p| !p.held()));
+        world.retire_clusters();
+        assert_eq!(world.shadow_pool.parked().count(), 0);
+    }
+}
+
+/// Two cameras share the monitor turn. The player's room must look the same
+/// after either a submitted visit to a sunlit yard or a discarded attempt.
+#[test]
+fn distant_monitors_never_repopulate_the_players_light_gpu() {
+    use crate::{history::RenderViewId, pass_key::stages::ProbeVolumeStage};
+    use thrum_test_support::creation_trace::{Creations, with_default};
+
+    let filling = |draw: &Draw<'_>| {
+        draw.prepared
+            .probe_volume
+            .as_ref()
+            .unwrap()
+            .work(ProbeVolumeStage::Fill)
+            .is_some()
+    };
+    for (provider, gpu) in both_ways("monitor probes") {
+        let noon = sky_light(noon_sun(), 1.8);
+        let mut scene = box_scene(true, true);
+        scene.view = scene
+            .view
+            .with_view_sheet(true)
+            .with_exposure(TEST_EXPOSURE)
+            .unwrap();
+        scene.instances.push(cube(
+            u32::try_from(scene.instances.len()).unwrap(),
+            0,
+            Vec3::new(40.0, -0.2, 0.0),
+            Vec3::new(12.0, 0.2, 12.0),
+        ));
+        let mut control = Draw::new(&gpu, scene.clone(), noon).lit_by(provider);
+        let mut draw = Draw::new(&gpu, scene, noon).lit_by(provider);
+        let room = draw.scene.view;
+        let yard = SyntheticView::perspective(
+            [40., 1.8, 1.2],
+            [40., 0., -0.3],
+            [0., 1., 0.],
+            0.9,
+            1.,
+            0.05,
+            80.,
+        )
+        .unwrap()
+        .with_exposure(TEST_EXPOSURE)
+        .unwrap()
+        .with_view_sheet(true);
+        assert!(draw.settle(10) == control.settle(10));
+        assert!(!filling(&draw));
+        let player = draw.prepared.probe_volume.as_ref().unwrap();
+        let player_record = player.record().clone();
+        let player_bytes = player.memory_bytes();
+        let mut observer_record = None;
+        let mut cameras = [0, 1].map(|slot| {
+            let world = &mut draw.prepared;
+            let mut eye = world.prepare_view(RenderViewId::PRIMARY.monitor(slot), &draw.scene).unwrap();
+            let trace = Creations::default();
+            with_default(&trace.dispatch(), || world.exchange_view(&mut eye)).unwrap();
+            let probes = world.probe_volume.as_ref().unwrap();
+            assert_ne!(probes.record(), &player_record, "the monitor writes the player's atlas");
+            assert!(probes.sees(&world.exposure.samples[0]));
+            if let Some(record) = &observer_record {
+                assert_eq!(record, probes.record(), "each slot allocated a separate atlas");
+            }
+            observer_record = Some(probes.record().clone());
+            let calls = trace.on(std::thread::current().id());
+            assert!(!calls.contains(&"Device::create_compute_pipeline"));
+            let textures = calls.iter().filter(|&&name| name == "Device::create_texture").count();
+            assert_eq!(textures, usize::from(slot == 0));
+            assert!(probes.memory_bytes() < player_bytes);
+            eprintln!("{provider:?} monitor {slot}, {} extra bytes, {textures} textures, no compute pipelines", probes.memory_bytes());
+            let target = OffscreenTarget::with_capture_source(
+                &gpu.device, world, EXTENT, EXTENT, CaptureSource::Sdr,
+            ).unwrap();
+            world.exchange_view(&mut eye).unwrap();
+            (eye, target)
+        });
+        assert_eq!(draw.prepared.shadow_pool.parked().count(), 1);
+        // A discarded turn cannot claim the monitor atlas. A submitted
+        // change of owner must start a fill even for identical camera poses.
+        for (slot, submit, fill) in [
+            (0, false, true),
+            (0, true, true),
+            (1, false, true),
+            (0, true, false),
+            (1, true, true),
+            (0, true, true),
+        ] {
+            let (eye, target) = &mut cameras[slot];
+            draw.prepared.exchange_view(eye).unwrap();
+            std::mem::swap(&mut draw.target, target);
+            draw.prepared.synchronize_history(&gpu.queue, 1, 1);
+            draw.scene.view = yard;
+            if submit {
+                draw.frame(false);
+            } else {
+                draw.discard_frame();
+            }
+            assert_eq!(
+                filling(&draw),
+                fill,
+                "{provider:?}, monitor {slot}, submitted {submit}"
+            );
+            if submit && fill {
+                for _ in 0..10 {
+                    draw.frame(false);
+                }
+                assert!(!filling(&draw));
+            }
+            draw.prepared.exchange_view(eye).unwrap();
+            std::mem::swap(&mut draw.target, target);
+            draw.scene.view = room;
+            let player = draw.prepared.probe_volume.as_ref().unwrap();
+            assert_eq!(player.record(), &player_record);
+            assert!(player.sees(&draw.prepared.exposure.samples[0]));
+            assert!(player.held());
+            let actual = draw.frame(true);
+            assert!(!filling(&draw), "a monitor restarted the player's fill");
+            let expected = control.frame(true);
+            assert!(
+                actual == expected,
+                "the monitor changed the player's light on {provider:?}"
+            );
+        }
+        // A product can commit while the monitor owns the draw path. Both
+        // cameras must refill, without reallocating either light record.
+        let (eye, target) = &mut cameras[0];
+        draw.prepared.exchange_view(eye).unwrap();
+        std::mem::swap(&mut draw.target, target);
+        draw.scene.view = yard;
+        draw.prepared.invalidate_probe_light();
+        let observer = draw.prepared.probe_volume.as_ref().unwrap();
+        assert_eq!(Some(observer.record()), observer_record.as_ref());
+        assert!(!observer.held());
+        draw.discard_frame();
+        assert!(filling(&draw));
+        draw.frame(false);
+        assert!(filling(&draw));
+        draw.prepared.exchange_view(eye).unwrap();
+        std::mem::swap(&mut draw.target, target);
+        draw.scene.view = room;
+        let player = draw.prepared.probe_volume.as_ref().unwrap();
+        assert_eq!(player.record(), &player_record);
+        assert!(!player.held());
+        draw.frame(false);
+        assert!(filling(&draw));
         draw.prepared.retire_clusters();
         assert_eq!(draw.prepared.shadow_pool.parked().count(), 0);
     }

@@ -114,6 +114,7 @@ pub(super) fn camera(eye: [f32; 3], target: [f32; 3]) -> SyntheticView {
 
 pub(super) enum Witness {
     Main,
+    CheckRows(fn(&[thrum_render::synthetic::surfaces::ShadedRow])),
     Idle,
     View(Box<SecondaryViewRequest>),
 }
@@ -436,7 +437,13 @@ impl thrum_render::contribution::RenderFeature for Probe {
     fn exchange_view(&mut self, (): &mut Self::ViewState) {}
 }
 
-impl thrum_render::contribution::FeatureDraw for Probe {}
+impl thrum_render::contribution::FeatureDraw for Probe {
+    fn place_shaded(&mut self, rows: &[thrum_render::synthetic::surfaces::ShadedRow]) {
+        if let Witness::CheckRows(check) = self.witness {
+            check(rows);
+        }
+    }
+}
 impl thrum_render::contribution::FeatureLate for Probe {
     fn encode_after_opaque(
         &mut self,
@@ -455,7 +462,7 @@ impl thrum_render::contribution::FeatureShadows for Probe {}
 impl thrum_render::contribution::FeatureCameras for Probe {
     fn secondary_view_slots(&self) -> Vec<SecondaryViewSlot> {
         match self.witness {
-            Witness::Main => Vec::new(),
+            Witness::Main | Witness::CheckRows(_) => Vec::new(),
             _ => vec![SecondaryViewSlot::new(1.0).expect("slot")],
         }
     }

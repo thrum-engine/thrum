@@ -179,8 +179,10 @@ impl PreparedSynthetic {
         if let Some(materials) = &mut self.row_materials {
             materials.submitted();
         }
-        if let Some(rows) = self.row_updates.as_mut() {
-            rows.submitted();
+        if let Some(rows) = &mut self.row_updates
+            && rows.submitted()
+        {
+            self.invalidate_probe_light();
         }
     }
 }

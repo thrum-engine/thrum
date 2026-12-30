@@ -12,6 +12,7 @@ use std::{
 #[derive(Default)]
 struct Policy {
     players: u8,
+    monitor: Option<crate::monitor::Monitor>,
     selected: u8,
     native: crate::synthetic::NativeWitness,
     native_content_origin: Option<[u32; 2]>,
@@ -30,6 +31,17 @@ impl SceneSource<SourceTick> for Policy {
     fn local_views(&self) -> u8 {
         self.players.max(1)
     }
+    fn monitors(
+        &self,
+        _: SourceTick,
+        _: f32,
+        _: [u32; 2],
+    ) -> Result<crate::monitor::Monitors, FrameError> {
+        let mut requests = crate::monitor::Monitors::default();
+        requests.slots[0] = self.monitor;
+        Ok(requests)
+    }
+
     fn select_view(&mut self, seat: u8) {
         self.selected = seat;
         if self.players > 1 {
@@ -105,6 +117,7 @@ impl SceneSource<SourceTick> for Policy {
         };
         let history_epoch = u64::from(self.camera_cut_tick.is_some_and(|cut| source.tick >= cut));
         let view = view
+            .with_view_sheet(self.monitor.is_some())
             .with_reconstruction(self.reconstruction)
             .with_history_epoch(history_epoch)
             .with_native_witness(self.native);
@@ -323,7 +336,10 @@ async fn culled_host(
         timeline: 3,
     };
     let mut scene = SyntheticScene::grid(1).expect("scene");
-    scene.view = scene.view.with_native_witness(policy.native);
+    scene.view = scene
+        .view
+        .with_native_witness(policy.native)
+        .with_view_sheet(policy.monitor.is_some());
     if policy.night_stars.is_some() {
         scene.star_catalogue = Some(&[[0.0, 0.0, -1.0, 9.6e-6]]);
     }

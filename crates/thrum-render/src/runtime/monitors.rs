@@ -84,6 +84,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         } else {
             Ok(false)
         };
+        if bank.parked.iter().all(Option::is_none)
+            && let Some(scene) = self.prepared.three_d_mut()
+        {
+            scene.retire_observer();
+        }
         self.monitors = Some(bank);
         result
     }

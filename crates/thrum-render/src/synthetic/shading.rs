@@ -26,7 +26,7 @@ impl PreparedSynthetic {
             return Vec::new();
         }
         let alpha = self.history.presentation_alpha();
-        let rows = self.instance_upload.active_rows();
+        let rows = self.instance_upload.drawn_rows();
         rows.filter(|(_, row)| route.part_of(row) != Part::Plain)
             .filter_map(|(slot, row)| {
                 let mesh = self.mesh_arena.row(route.mesh_for_slot(slot))?;
@@ -38,7 +38,9 @@ impl PreparedSynthetic {
                     audience: row.audience(),
                     worn: surfaces.stage().shaders.worn(row.material() as usize)?,
                     transform: row.presented(alpha),
-                    casts_shadow: row.casts_shadow(),
+                    // A dressed eye gets its own surface. The shared body
+                    // remains the only caster for both Sun and lamps.
+                    casts_shadow: row.canonical() && row.casts_shadow(),
                     two_sided: PipelineClass::of(row) != PipelineClass::Ordinary,
                     mesh_box: mesh.bounds,
                     indices,
