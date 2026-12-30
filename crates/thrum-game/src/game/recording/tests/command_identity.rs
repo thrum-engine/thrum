@@ -314,3 +314,34 @@ fn replay_cannot_turn_an_unrelated_command_into_a_claim() -> Result {
     assert_eq!(delivery, Delivery::Closed);
     Ok(())
 }
+
+#[test]
+fn three_plain_colours_still_travel_but_excess_shader_bytes_are_refused() -> Result {
+    #[derive(Command)]
+    struct Paint([Material; 3]);
+
+    fn paint(mut commands: Commands<'_, Paint>, mut count: ResMut<'_, Count>) {
+        for (_, paint) in commands.read() {
+            if paint.0 == [Material::matte(Color::RED); 3] {
+                count.0 += 3;
+            }
+        }
+    }
+
+    assert_eq!(Paint::__INPUT_BYTES, 222);
+    assert_eq!(Paint::MAX_ENCODED_BYTES, 330);
+    let build = || counter().scene(|scene: &mut Scene| scene.rules(paint));
+    let mut game = build().test()?;
+    game.start_recording()?;
+    let full = Material::wood(Color::RED).shaded(ShaderAsset::new("grain"));
+    assert_eq!(game.send(Paint([full; 3])), Delivery::Closed);
+    assert_eq!(
+        game.send(Paint([Material::matte(Color::RED); 3])),
+        Delivery::Queued
+    );
+    game.step()?;
+    assert_eq!(game.resource::<Count>()?.0, 3);
+    let replay = build().play_run(game.finish_recording().unwrap())?;
+    assert_eq!(replay.digest(), game.digest());
+    Ok(())
+}

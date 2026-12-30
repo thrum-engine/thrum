@@ -1,8 +1,13 @@
 use std::{any::TypeId, cell::RefCell, collections::VecDeque, marker::PhantomData, sync::Arc};
 
-use thrum_core::profile::{Digest, StateEncode};
+use thrum_core::profile::{Digest, StateBytes, StateEncode};
 
-use crate::{Data, Player, data::value::ValueRef, names::registered};
+use super::packet::ACTION_BYTES;
+use crate::{
+    Data, Player,
+    data::value::{Value, ValueRef},
+    names::registered,
+};
 
 /// Portable data sent once by a screen and read by a rule.
 ///
@@ -43,20 +48,11 @@ pub(crate) struct Message {
 }
 
 impl Message {
-    fn new<T: Command>(player: Player, command: T) -> Option<Self> {
-        (T::MAX_ENCODED_BYTES <= super::packet::ACTION_BYTES
-            && crate::data::value::check_value(&command).is_ok())
-        .then(|| Self {
-            player,
-            value: Arc::new(command),
-        })
-    }
-
     pub(crate) fn player(&self) -> Player {
         self.player
     }
 
-    pub(crate) fn value(&self) -> &dyn crate::data::value::Value {
+    pub(crate) fn value(&self) -> &dyn Value {
         self.value.as_ref()
     }
 
@@ -206,6 +202,7 @@ impl<T> Default for CommandRead<T> {
 pub(crate) struct CommandReader {
     pub(crate) kind: TypeId,
     pub(crate) name: &'static str,
+    declared_bytes: usize,
     max_bytes: usize,
     pub(crate) decode: crate::data::value::DecodeValue,
     #[cfg(feature = "multiplayer")]
@@ -225,9 +222,9 @@ impl CommandReaders {
             if readers.iter().any(|known| known.kind == reader.kind) {
                 continue;
             }
-            let size = reader.max_bytes;
+            let size = reader.declared_bytes;
             let name = reader.name;
-            let limit = super::packet::ACTION_BYTES;
+            let limit = ACTION_BYTES;
             if size > limit {
                 return Err(crate::Error::refused(
                     "T0231",
@@ -256,21 +253,29 @@ impl CommandReaders {
     }
 
     pub(crate) fn message<T: Command>(&self, player: Player, command: T) -> Option<Message> {
-        self.slot(TypeId::of::<T>())?;
-        Message::new(player, command)
+        let reader = self.0.get(self.slot(TypeId::of::<T>())?)?;
+        (crate::data::value::check_value(&command).is_ok() && reader.fits(&command)).then(|| {
+            Message {
+                player,
+                value: Arc::new(command),
+            }
+        })
     }
 
     /// A snapshot or recording has already checked its schema and bytes.
     /// The decoded Rust type must still have a reader in this definition.
     pub(crate) fn restored(&self, player: Player, value: ValueRef) -> Option<Message> {
-        self.slot(value.id())?;
-        Some(Message { player, value })
+        let reader = self.0.get(self.slot(value.id())?)?;
+        reader
+            .fits(value.as_ref())
+            .then_some(Message { player, value })
     }
 
     /// A sample carries an ordinal. Bind its value only to the same reader.
     #[cfg(feature = "multiplayer")]
     pub(super) fn sample(&self, slot: usize, player: Player, value: &ValueRef) -> Option<Message> {
-        (self.0.get(slot)?.kind == value.id()).then(|| Message {
+        let reader = self.0.get(slot)?;
+        (reader.kind == value.id() && reader.fits(value.as_ref())).then(|| Message {
             player,
             value: Arc::clone(value),
         })
@@ -293,10 +298,22 @@ impl CommandReaders {
 }
 
 impl CommandReader {
+    /// A declaration that fit before custom shaders can still carry the
+    /// same values. Only measure an instance if the extension could overflow.
+    fn fits(self, value: &dyn Value) -> bool {
+        if self.max_bytes <= ACTION_BYTES {
+            return true;
+        }
+        let mut bytes = StateBytes::new(ACTION_BYTES);
+        bytes.record(|sink| value.encode_value(sink));
+        bytes.into_bytes().is_some()
+    }
+
     pub(crate) fn of<T: Command>() -> Self {
         Self {
             kind: TypeId::of::<T>(),
             name: registered::<T>(),
+            declared_bytes: T::__INPUT_BYTES,
             max_bytes: T::MAX_ENCODED_BYTES,
             decode: crate::data::value::decode::<T>,
             #[cfg(feature = "multiplayer")]

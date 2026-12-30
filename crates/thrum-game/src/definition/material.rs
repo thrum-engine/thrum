@@ -279,7 +279,8 @@ impl Data for Cover {
     const FORMER_SCHEMA: &'static str = "thrum::Cover";
     const FORMER_SCHEMA_ID: u128 = crate::ids::schema_id(Self::FORMER_SCHEMA, &[]);
     const SAVED_ID: u128 = Self::FORMER_SCHEMA_ID;
-    const MAX_ENCODED_BYTES: usize = 1 + Laid::MAX_ENCODED_BYTES + Shade::MAX_ENCODED_BYTES;
+    const __INPUT_BYTES: usize = 1 + Laid::MAX_ENCODED_BYTES;
+    const MAX_ENCODED_BYTES: usize = Self::__INPUT_BYTES + Shade::MAX_ENCODED_BYTES;
 
     fn same_encoding(&self, other: &Self) -> bool {
         let under = match (&self.under, &other.under) {

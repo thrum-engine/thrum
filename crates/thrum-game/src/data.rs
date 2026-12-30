@@ -124,6 +124,15 @@ pub trait Data: Clone + Debug + PartialEq + Send + Sync + 'static {
     #[doc(hidden)]
     const MAX_ENCODED_BYTES: usize = usize::MAX;
 
+    /// The room reserved in an authored input before materials could carry
+    /// shader parameters. A value using those parameters still has to fit.
+    /// ```
+    /// use thrum::Data;
+    /// assert_eq!(u32::__INPUT_BYTES, 4);
+    /// ```
+    #[doc(hidden)]
+    const __INPUT_BYTES: usize = Self::MAX_ENCODED_BYTES;
+
     /// Compare the field values as represented in the world encoding.
     /// ```
     /// use thrum::{Data, Num};
@@ -761,6 +770,7 @@ impl<T: Data> Data for Option<T> {
     const SAVED_ID: u128 = schema_id(Self::SCHEMA, &[T::SAVED_ID]);
     const SAVED_WITH_CONTENT_PATHS: u128 = schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS]);
     const MAX_ENCODED_BYTES: usize = 1_usize.saturating_add(T::MAX_ENCODED_BYTES);
+    const __INPUT_BYTES: usize = 1_usize.saturating_add(T::__INPUT_BYTES);
 
     fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
         T::__spatial_content(path)
@@ -871,6 +881,7 @@ impl<T: Data, const N: usize> Data for [T; N] {
     const SAVED_WITH_CONTENT_PATHS: u128 =
         schema_id(Self::SCHEMA, &[N as u128, T::SAVED_WITH_CONTENT_PATHS]);
     const MAX_ENCODED_BYTES: usize = N.saturating_mul(T::MAX_ENCODED_BYTES);
+    const __INPUT_BYTES: usize = N.saturating_mul(T::__INPUT_BYTES);
 
     fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
         T::__spatial_content(path)

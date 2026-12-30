@@ -917,11 +917,20 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
                .saturating_sub(<#types as ::thrum::Data>::__SURFACE_STORAGE)))*,
         ) }
     });
-    let variant_sizes = variants.iter().map(|(_, fields)| {
-        let types = types(fields);
-        quote!(0_usize #(.saturating_add(<#types as ::thrum::Data>::MAX_ENCODED_BYTES))*)
-    });
-    let tag = usize::from(matches!(input.data, Data::Enum(_))) * 4;
+    let bound = |width: Ident| {
+        let tag = usize::from(matches!(input.data, Data::Enum(_))) * 4;
+        let variants = variants.iter().map(|(_, fields)| {
+            let types = types(fields);
+            quote!(0_usize #(.saturating_add(<#types as ::thrum::Data>::#width))*)
+        });
+        quote!({
+            let mut largest = 0_usize;
+            #(let size = #variants; if size > largest { largest = size; })*
+            largest.saturating_add(#tag)
+        })
+    };
+    let encoded = bound(format_ident!("MAX_ENCODED_BYTES"));
+    let input_bytes = bound(format_ident!("__INPUT_BYTES"));
     for parameter in generics.type_params_mut() {
         parameter.bounds.push(syn::parse_quote!(::thrum::Data));
     }
@@ -993,11 +1002,8 @@ fn expand_data(input: &DeriveInput, marker: Option<&str>) -> syn::Result<Tokens>
                 #shape, &[#(<#saved_types as ::thrum::Data>::SAVED_WITH_CONTENT_PATHS),*],
             );
             const __SURFACE_STORAGE: usize = ::thrum::__derive::surface_storage::<Self>(&[#(#surface_bytes),*]);
-            const MAX_ENCODED_BYTES: usize = {
-                let mut largest = 0_usize;
-                #(let size = #variant_sizes; if size > largest { largest = size; })*
-                largest.saturating_add(#tag)
-            };
+            const MAX_ENCODED_BYTES: usize = #encoded;
+            const __INPUT_BYTES: usize = #input_bytes;
             fn __spatial_content(path: &mut ::std::vec::Vec<::core::any::TypeId>) -> bool {
                 false #(|| <#field_types as ::thrum::Data>::__spatial_content(path))*
             }

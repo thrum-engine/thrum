@@ -287,6 +287,7 @@ impl<T: Data, const N: usize> Data for List<T, N> {
     const SAVED_WITH_CONTENT_PATHS: u128 =
         schema_id(Self::SCHEMA, &[T::SAVED_WITH_CONTENT_PATHS, N as u128]);
     const MAX_ENCODED_BYTES: usize = 8_usize.saturating_add(T::MAX_ENCODED_BYTES.saturating_mul(N));
+    const __INPUT_BYTES: usize = 8_usize.saturating_add(T::__INPUT_BYTES.saturating_mul(N));
 
     fn __spatial_content(path: &mut Vec<std::any::TypeId>) -> bool {
         T::__spatial_content(path)
