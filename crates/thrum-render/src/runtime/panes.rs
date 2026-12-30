@@ -295,7 +295,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         if self.active.pane.is_none() || !scene.groups_light() {
             return Ok(());
         }
-        if Some(self.active.id) == RenderViewId::player(1) {
+        if Some(self.active.id) == self.active.id.for_seat(1) {
             let count = self.source.local_views();
             let window = self.active.render_extent;
             let mut eyes = [here; 4];
@@ -421,8 +421,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         } else {
             let mut others = Vec::with_capacity(usize::from(count - 1));
             for seat in 1..count {
-                let id =
-                    RenderViewId::player(seat).ok_or(FrameError::InvalidState("unknown player"))?;
+                let id = self
+                    .active
+                    .id
+                    .for_seat(seat)
+                    .ok_or(FrameError::InvalidState("unknown player"))?;
                 let viewport = pane(seat)?;
                 others.push(self.park_view(id, window, Some(viewport), &mut ring)?);
             }

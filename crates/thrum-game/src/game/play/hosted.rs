@@ -1201,6 +1201,30 @@ impl InlineWorld for World {
     }
 }
 
+/// Only an inspector owns a tool camera. A normal shot or cost run
+/// can also be offscreen and still use an ordinary player's camera.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DrawPolicy {
+    Window,
+    Offscreen,
+    Still,
+    #[cfg(feature = "dev")]
+    Inspector,
+}
+
+#[cfg(all(target_os = "macos", not(thrum_flat)))]
+impl DrawPolicy {
+    fn needs_settled_ground(self) -> bool {
+        match self {
+            Self::Window | Self::Offscreen => false,
+            Self::Still => true,
+            #[cfg(feature = "dev")]
+            Self::Inspector => true,
+        }
+    }
+}
+
 pub(super) struct Source {
     #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
     dev_entry: Option<fn() -> crate::Game>,
@@ -1236,7 +1260,7 @@ pub(super) struct Source {
     #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
     interface_output: Option<thrum_app::OutputMetrics>,
     #[cfg(all(feature = "dev", target_os = "macos"))]
-    draw_policy: (bool, bool),
+    draw_policy: DrawPolicy,
     #[cfg(thrum_ui)]
     interface: Option<SceneState<interface::Display>>,
     #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
@@ -1271,6 +1295,11 @@ struct Picture {
 }
 
 impl SceneSource<Arc<PublicationPage>> for Source {
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    fn is_inspector(&self) -> bool {
+        self.draw_policy == DrawPolicy::Inspector
+    }
+
     fn local_views(&self) -> u8 {
         let game = self.game.borrow_mut();
         u8::try_from(game.screens.active().count_for(game.definition.recipe()))

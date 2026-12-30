@@ -149,7 +149,7 @@ impl PreparedSynthetic {
             lamps.submitted();
         }
         if let Some(view) = self.mounted.pending_view.take() {
-            if self.mounted.view_id == crate::history::RenderViewId::PRIMARY {
+            if self.mounted.view_id.is_root() {
                 self.shadow_pool.submitted();
             }
             self.mounted.view_sample = view;

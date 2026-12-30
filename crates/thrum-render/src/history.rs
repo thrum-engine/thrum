@@ -43,14 +43,20 @@ pub struct RenderViewId(u64);
 impl RenderViewId {
     /// The first player and the single-camera default.
     pub const PRIMARY: Self = Self(0);
-    /// A camera owned by an offscreen inspector.
-    pub const AGENT: Self = Self(u64::MAX);
+    /// An offscreen inspector looking through the first player's eyes.
+    /// Its other seats and monitors keep the same high bit, so even identical
+    /// pictures use independent history keys and temporal scalers.
+    pub const AGENT: Self = Self(1_u64 << 63);
 
     /// Player seat, starting at zero.
     #[must_use]
     pub const fn player(index: u8) -> Option<Self> {
+        Self::PRIMARY.for_seat(index)
+    }
+
+    pub(crate) const fn for_seat(self, index: u8) -> Option<Self> {
         if index < 4 {
-            Some(Self(index as u64))
+            Some(Self((self.0 & Self::AGENT.0) | index as u64))
         } else {
             None
         }
@@ -59,7 +65,8 @@ impl RenderViewId {
     /// A mirror or monitor belongs to both its owner view and the declared slot.
     #[must_use]
     pub fn monitor(self, slot: u32) -> Self {
-        Self(4 + (self.0 & 7) * (1_u64 << 32) + u64::from(slot))
+        let monitor = 4 + (self.0 & 7) * (1_u64 << 32) + u64::from(slot);
+        Self((self.0 & Self::AGENT.0) | monitor)
     }
 
     /// The primary camera historically occupies key one.
@@ -67,15 +74,24 @@ impl RenderViewId {
         self.0.wrapping_add(1)
     }
 
-    /// Only player views can own or drive a local lighting cluster.
-    pub(crate) const fn is_player(self) -> bool {
-        self.0 < 4
+    /// The first seat composes and captures the complete picture in either host.
+    pub(crate) const fn is_root(self) -> bool {
+        self.0 & !Self::AGENT.0 == 0
     }
 
-    /// One low bit per player. World cameras and inspectors see canonical appearances.
+    /// Each seat can drive a local lighting cluster, including during inspection.
+    pub(crate) const fn is_seat(self) -> bool {
+        self.0 & !Self::AGENT.0 < 4
+    }
+
+    /// Inspecting a seat keeps its dressed appearance. Monitors see canonical rows.
     #[must_use]
     pub const fn audience(self) -> u8 {
-        if self.is_player() { 1 << self.0 } else { 128 }
+        if self.is_seat() {
+            1 << (self.0 & 3)
+        } else {
+            128
+        }
     }
 }
 

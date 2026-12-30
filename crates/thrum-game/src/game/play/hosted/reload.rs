@@ -188,13 +188,11 @@ pub(super) fn install_checked(
     let mut frame = FrameStart::new(host.world().input.pending());
     frame.dev_frames.clone_from(&host.world().dev_frames);
     let source = host.source();
-    let (offscreen, still) = source.draw_policy;
     let candidate = Request {
         products: std::sync::Arc::clone(source.game.borrow_mut().screens.active().asset_cache()),
         assembly,
         frame,
-        offscreen,
-        still,
+        draw_policy: source.draw_policy,
         #[cfg(thrum_ui)]
         reader: source.reader.clone(),
         #[cfg(all(thrum_ui, feature = "multiplayer"))]

@@ -733,6 +733,104 @@ mod edits {
     }
 
     #[test]
+    fn one_jitter_sequence_of_pixel_readings_leaves_the_player_history_untouched() {
+        use crate::{
+            history::RenderViewId,
+            runtime::{FrameError, PicturePart, staging::SceneBudget},
+            synthetic::{JITTER_FRAMES, SyntheticScene},
+        };
+
+        fn history(host: &Host, owner: RenderViewId) -> [u64; 2] {
+            assert_eq!(host.render_view().id(), owner);
+            let scene = host.prepared.require_3d().unwrap();
+            assert_eq!(
+                scene.temporal_history_key().unwrap().view,
+                owner.history_key()
+            );
+            scene.history_identity()
+        }
+
+        pollster::block_on(async {
+            let Some(test_gpu) = thrum_test_support::gpu(
+                "one_jitter_sequence_of_pixel_readings_leaves_the_player_history_untouched",
+                None,
+            ) else {
+                return;
+            };
+            let (capabilities, queue) = gpu(&test_gpu, 7).await;
+            let source = |owner| Policy {
+                owner,
+                reconstruction: true,
+                ..Policy::default()
+            };
+            let mut player = host(&capabilities, &queue, source(RenderViewId::PRIMARY)).await;
+            let mut agent = host(&capabilities, &queue, source(RenderViewId::AGENT)).await;
+            assert_eq!(player.render_view().extent(), agent.render_view().extent());
+            draw(&mut player, true);
+            draw(&mut player, false);
+            let before = history(&player, RenderViewId::PRIMARY);
+            let submitted = player.render_view().last_submitted_frame_id();
+            draw(&mut agent, true);
+            history(&agent, RenderViewId::AGENT);
+
+            // The same held endpoint is read with the shadows omitted. Its
+            // fresh history advances through every phase of the light reading.
+            agent.leave_out(Some(PicturePart::SunShadows)).unwrap();
+            agent.enable_depth_capture(1).unwrap();
+            for phase in 0..JITTER_FRAMES {
+                draw(&mut agent, phase == 0);
+                let image = thrum_test_support::wait::until(
+                    "inspector light and depth",
+                    Duration::from_secs(5),
+                    || {
+                        drop(agent.poll_completed().unwrap());
+                        agent.try_submitted_image().unwrap()
+                    },
+                );
+                assert!(image.depth.is_some() && image.exposure().is_some());
+                agent.recycle_submitted_image(image);
+                assert_eq!(
+                    history(&agent, RenderViewId::AGENT)[1],
+                    u64::from(phase) + 1
+                );
+            }
+            agent.disable_submitted_capture();
+            agent.leave_out(None).unwrap();
+            draw(&mut agent, true);
+            history(&agent, RenderViewId::AGENT);
+            agent
+                .replace_scene(SyntheticScene::grid(1).unwrap(), None)
+                .await
+                .unwrap();
+            draw(&mut agent, true);
+            history(&agent, RenderViewId::AGENT);
+
+            // A whole host replacement must not smuggle the inspector's
+            // history into the player's display, even on this same device.
+            let budget = SceneBudget {
+                estimated: 0,
+                allowance: None,
+            };
+            assert!(matches!(
+                Box::pin(
+                    player.prepare_replacement::<FrameError, _>(budget, async move |_| Ok((
+                        agent,
+                        ()
+                    )))
+                )
+                .await,
+                Err(FrameError::InvalidState(
+                    "the prepared scene belongs to a different display owner"
+                ))
+            ));
+            assert_eq!(player.render_view().last_submitted_frame_id(), submitted);
+            assert_eq!(history(&player, RenderViewId::PRIMARY), before);
+            draw(&mut player, false);
+            assert_eq!(history(&player, RenderViewId::PRIMARY)[1], before[0]);
+        });
+    }
+
+    #[test]
     fn scene_edits_reach_four_panes_and_a_continuous_camera_once() {
         use ViewDiscontinuity::{CameraCut, HistoryReset};
         let steady = ViewDiscontinuity::None;

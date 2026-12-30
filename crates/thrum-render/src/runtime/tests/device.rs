@@ -11,6 +11,7 @@ use std::{
 
 #[derive(Default)]
 struct Policy {
+    owner: crate::history::RenderViewId,
     players: u8,
     monitor: Option<crate::monitor::Monitor>,
     monitor_submissions: Cell<u32>,
@@ -29,6 +30,10 @@ struct Policy {
 }
 
 impl SceneSource<SourceTick> for Policy {
+    fn is_inspector(&self) -> bool {
+        self.owner == crate::history::RenderViewId::AGENT
+    }
+
     fn local_views(&self) -> u8 {
         self.players.max(1)
     }

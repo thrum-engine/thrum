@@ -6,7 +6,10 @@ use std::{
 
 use serde_json::{Value, json};
 use thrum_app::offscreen::Offscreen;
-use thrum_render::capabilities::{DeviceRecipe, OpenedDevice};
+use thrum_render::{
+    capabilities::{DeviceRecipe, OpenedDevice},
+    history::RenderViewId,
+};
 
 use thrum_ui::{Contact, Event};
 
@@ -49,19 +52,35 @@ impl Shown {
         Self::with(game, cooked()?, device)
     }
 
-    fn with(mut game: TestGame, assets: Assets, device: &OpenedDevice) -> Outcome<Self> {
+    fn with(game: TestGame, assets: Assets, device: &OpenedDevice) -> Outcome<Self> {
+        Self::open(game, assets, device, false)
+    }
+
+    fn open(
+        mut game: TestGame,
+        assets: Assets,
+        device: &OpenedDevice,
+        inspector: bool,
+    ) -> Outcome<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         game.__dev_connect(listener.local_addr()?)?;
         let (tool, _) = listener.accept()?;
         tool.set_read_timeout(Some(Duration::from_millis(1)))?;
         let store = assets.store.clone().map(Into::into);
+        let live = LiveHost::new(game, assets, store)?;
         let host = Offscreen::new(
-            LiveHost::new(game, assets, store)?,
+            if inspector { live.inspector() } else { live },
             &device.device,
             &device.capabilities,
             &device.queue,
             EXTENT,
         )?;
+        let expected = if inspector {
+            RenderViewId::AGENT
+        } else {
+            RenderViewId::PRIMARY
+        };
+        assert_eq!(host.host().render_view().id(), expected);
         let mut shown = Self {
             host,
             tool: BufReader::new(tool),
@@ -86,6 +105,24 @@ impl Shown {
         self.draw()?;
         super::super::super::super::mac::wait_frames(&mut self.host)?;
         self.host.completed()?;
+        if let Some(pixel) = self.host.host().world().asked_pixel() {
+            let digest = self.host.host().world().digest();
+            let view = self.host.host().render_view();
+            let before = view.last_submitted_frame_id();
+            let inspector = view.id() == RenderViewId::AGENT;
+            pixel.answer(&mut self.host, self.now)?;
+            let after = self.host.host().render_view().last_submitted_frame_id();
+            assert_eq!(
+                before != after,
+                inspector,
+                "only the inspector drew extra pictures"
+            );
+            assert_eq!(
+                self.host.host().world().digest(),
+                digest,
+                "the world stayed held"
+            );
+        }
         loop {
             let mut line = String::new();
             match self.tool.read_line(&mut line) {
@@ -115,12 +152,27 @@ impl Shown {
     fn answer(&mut self, id: u64) -> Outcome<Value> {
         for _ in 0..60 {
             self.picture()?;
-            let of = |message: &Value| message["id"] == id && message["event"].is_null();
+            let of = |message: &Value| {
+                message["id"] == id && message["event"].is_null() && message["progress"].is_null()
+            };
             if let Some(at) = self.heard.iter().position(of) {
                 return Ok(self.heard.remove(at));
             }
         }
         Err("no answer".into())
+    }
+
+    fn offscreen_link(&self) {
+        self.host
+            .host()
+            .source()
+            .game
+            .borrow_mut()
+            .tools
+            .link_mut()
+            .as_mut()
+            .expect("the tool")
+            .offscreen_extent = Some(EXTENT);
     }
 
     /// Go on in the code of a save.
@@ -250,16 +302,9 @@ pub(super) fn saves() -> Outcome {
             });
         })
     };
-    let mut shown = Shown::with(block().test()?, Assets::default(), &device()?)?;
-    let running = &shown.host.host().source().game;
-    let mut running = running.borrow_mut();
-    running
-        .tools
-        .link_mut()
-        .as_mut()
-        .expect("the tool")
-        .offscreen_extent = Some(EXTENT);
-    drop(running);
+    let opened = device()?;
+    let mut shown = Shown::open(block().test()?, Assets::default(), &opened, true)?;
+    shown.offscreen_link();
     for later in 0..4 {
         let asked = [(); 2].map(|()| shown.send(json!({"request": "picture"})));
         for _ in 0..later {
@@ -267,11 +312,41 @@ pub(super) fn saves() -> Outcome {
         }
         shown.draw()?;
         shown.save(block())?;
+        assert_eq!(shown.host.host().render_view().id(), RenderViewId::AGENT);
         for id in asked {
             let answer = shown.answer(id?)?;
             assert!(answer["result"]["png"].is_string(), "{later}: {answer}");
         }
     }
+    // A changed capacity forces a new renderer. The plain look still
+    // exercises the omission and restoration without a temporal settling wait.
+    let plain = || block().max_entities(64).look(Look::plain());
+    shown.save(plain())?;
+    let view = shown.host.host().render_view();
+    assert_eq!(view.id(), RenderViewId::AGENT);
+    assert_eq!(view.last_submitted_frame_id(), None);
+    shown.ask(json!({"request": "pause"}))?;
+    let light = || json!({"request": "pixel", "x": 160, "y": 90, "parts": true});
+    let answer = shown.ask(light())?;
+    let pixel = &answer["result"];
+    assert!(pixel["identity"]["known"].is_boolean(), "{answer}");
+    assert!(pixel["light"]["luminance"].is_number(), "{answer}");
+    assert!(pixel["exposure"]["gain"].is_number(), "{answer}");
+    assert!(pixel["drift"].is_number(), "{answer}");
+    assert_eq!(shown.host.host().render_view().id(), RenderViewId::AGENT);
+    drop(shown);
+
+    // Link metadata alone cannot turn an ordinary display into an inspector.
+    let mut player = Shown::with(plain().test()?, Assets::default(), &opened)?;
+    player.offscreen_link();
+    player.ask(json!({"request": "pause"}))?;
+    let refused = player.ask(light())?;
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|why| why.contains("only the inspector")),
+        "{refused}"
+    );
     Ok(())
 }
 

@@ -9,6 +9,12 @@ use crate::{
 
 /// Game-owned mapping from committed schema to the prepared renderer.
 pub trait SceneSource<P> {
+    /// Whether a dedicated inspector owns this display. Sampled once on
+    /// opening, independently of window attachment and the seat being drawn.
+    fn is_inspector(&self) -> bool {
+        false
+    }
+
     /// Local cameras sharing one world and display. The first is primary.
     fn local_views(&self) -> u8 {
         1

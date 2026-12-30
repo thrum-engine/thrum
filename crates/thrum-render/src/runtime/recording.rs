@@ -1,8 +1,8 @@
 //! Reserve and record one scene candidate before drawable acquisition.
 
+use super::CaptureSource;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use super::NativeFrame;
-use super::{CaptureSource, RenderViewId};
 use super::{
     Clock, CommandRecording, FrameError, FrameTarget, FrameWorld, Instant, PreparedRenderer,
     PreparedSample, RecordedScene, RenderError, RenderWorld, SceneSource, command_recording,
@@ -18,7 +18,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.device_capabilities().site().shaders().recording();
         let observed = command_recording::observed();
         let preparation = Clock::start(observed);
-        if self.active.id == RenderViewId::PRIMARY {
+        if self.active.id.is_root() {
             self.refresh_capture_capacity();
         }
         prepared.sample.interface = self.sample_interface(slot_index)?;
@@ -35,11 +35,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut segments = Vec::new();
         if let FrameTarget::ThreeD(target) = &mut slot.target {
             target.arm_culling_stats(
-                self.active.id == RenderViewId::PRIMARY && self.admission.draw_counts_requested,
+                self.active.id.is_root() && self.admission.draw_counts_requested,
             );
         }
         let timing_requested = prepared.sample.timing_requested;
-        let capture = if self.active.id == RenderViewId::PRIMARY && self.panes.is_none() {
+        let capture = if self.active.id.is_root() && self.panes.is_none() {
             self.captures.reserve(
                 self.generation,
                 slot.target.capture_extent(),
@@ -117,7 +117,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let mut capture_slot = capture_slot;
         // Only the primary finishes the window. An in-world camera
         // records while the player grid is still mounted.
-        if self.active.id == RenderViewId::PRIMARY
+        if self.active.id.is_root()
             && let Some(panes) = &self.panes
         {
             let pane = self

@@ -841,13 +841,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         drop(initial);
         drop(build);
+        let scene = SceneState::empty().for_inspector(source.is_inspector());
         Ok(Self::from_prepared(
             capabilities,
             queue,
             extent,
             world,
             source,
-            SceneState::empty(),
+            scene,
             RenderExtractor::new(0, 0),
             initial_source,
             ExtractReport::default(),
@@ -880,7 +881,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             shader_revision: capabilities.site().shaders().revision(),
             active: RenderView {
                 pane: None,
-                id: RenderViewId::PRIMARY,
+                id: scene.recipe().root_view,
                 monitor: None,
                 temporal: TemporalMode::EveryFrame,
                 last_submitted_frame_id: None,

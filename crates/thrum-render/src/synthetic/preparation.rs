@@ -679,11 +679,7 @@ impl PreparedSynthetic {
             &instance_layout,
             instance_count,
         );
-        history.update_layout(
-            queue,
-            crate::history::RenderViewId::PRIMARY,
-            &instance_upload,
-        );
+        history.update_layout(queue, scene.root_view, &instance_upload);
         let lamp_shadows = shadow_selection.lamps.map(|method| {
             let mut lamps = LampShadows::new(device, queue, method, &instance_layout);
             lamps.update(
@@ -1297,7 +1293,7 @@ impl PreparedSynthetic {
                 observer_sky: None,
                 eye,
                 world_owner: Arc::new(super::SceneOwner),
-                view_id: crate::history::RenderViewId::PRIMARY,
+                view_id: scene.root_view,
                 owner: Arc::new(()),
                 view_uniform,
                 view_sample: scene.view,

@@ -35,6 +35,12 @@ impl AskedPixel {
         now: Duration,
     ) -> Result<(), OffscreenError> {
         let Self { game, ask } = self;
+        if output.host().render_view().id() != thrum_render::history::RenderViewId::AGENT {
+            let error =
+                crate::Error::invalid("dev pixel", "only the inspector can draw a pixel's light");
+            game.borrow_mut().dev_answer(ask.id, Err(error));
+            return Ok(());
+        }
         let settle = settle_frames(&game.borrow_mut().screens.active().look().drawn());
         let mut heard = Instant::now();
         let mut told = |part: &str| {

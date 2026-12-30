@@ -5,6 +5,36 @@ use super::{
 use crate::{extract::RenderExtractor, synthetic::SyntheticLight};
 
 #[test]
+fn inspecting_a_seat_keeps_its_appearance_and_has_a_separate_history() {
+    use crate::history::RenderViewId;
+    let player = SceneState::empty().for_inspector(false);
+    let agent = SceneState::empty().for_inspector(true);
+    assert_eq!(player.recipe().root_view, RenderViewId::PRIMARY);
+    assert_eq!(agent.recipe().root_view, RenderViewId::AGENT);
+    assert_eq!(agent.recipe().clone().root_view, RenderViewId::AGENT);
+    let mut keys = std::collections::BTreeSet::new();
+    for seat in 0..4 {
+        let local = RenderViewId::player(seat).unwrap();
+        let inspected = RenderViewId::AGENT.for_seat(seat).unwrap();
+        assert_eq!(local.audience(), 1 << seat);
+        assert_eq!(inspected.audience(), local.audience());
+        for eye in [local, inspected] {
+            assert!(eye.is_seat());
+            assert_eq!(eye.is_root(), seat == 0);
+            assert!(keys.insert(eye.history_key()));
+            for slot in [0, u32::MAX] {
+                let monitor = eye.monitor(slot);
+                assert!(!monitor.is_seat() && !monitor.is_root());
+                assert_eq!(monitor.audience(), 128);
+                assert!(keys.insert(monitor.history_key()));
+            }
+        }
+    }
+    assert!(RenderViewId::AGENT.for_seat(4).is_none());
+    assert!(!keys.contains(&0));
+}
+
+#[test]
 fn the_next_eye_reuses_the_display_report_without_repeating_the_previous_upload() {
     let mut scene = SceneState::new(SyntheticScene::grid(1).expect("one active slot"));
     let mut extractor = RenderExtractor::new(1, 1);

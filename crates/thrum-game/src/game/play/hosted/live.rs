@@ -49,7 +49,7 @@ use crate::Key;
 struct FocusOnOpen;
 
 #[cfg_attr(
-    any(thrum_ui, target_os = "macos"),
+    thrum_ui,
     expect(
         clippy::struct_excessive_bools,
         reason = "the window's last readings are independent of one another"
@@ -67,12 +67,8 @@ pub(in crate::game::play) struct LiveHost {
     products: Arc<thrum_animation::AssetCache>,
     /// Optional hardware a 3D game's look draws with, asked for when its device opens.
     app: thrum_app::HostApp,
-    /// Draw at the picture's own size whatever it costs, where nobody plays to feel the rate.
     #[cfg(target_os = "macos")]
-    offscreen: bool,
-    /// Draw all of a picture before it is taken, with nothing that would come a moment later.
-    #[cfg(target_os = "macos")]
-    still: bool,
+    draw_policy: super::DrawPolicy,
     input: SharedInput,
     panel: Panel,
     seen_reload_generation: u64,
@@ -146,7 +142,7 @@ impl LiveHost {
     /// other work on the machine would otherwise shrink it, and nobody plays to feel the rate.
     #[cfg(target_os = "macos")]
     pub(in crate::game::play) fn offscreen(mut self) -> Self {
-        self.offscreen = true;
+        self.draw_policy = super::DrawPolicy::Offscreen;
         self
     }
 
@@ -154,8 +150,15 @@ impl LiveHost {
     /// moments of play is there in this one.
     #[cfg(target_os = "macos")]
     pub(in crate::game::play) fn still(mut self) -> Self {
-        self.still = true;
-        self.offscreen()
+        self.draw_policy = super::DrawPolicy::Still;
+        self
+    }
+
+    /// The offscreen tool owns the whole display, including attribution draws.
+    #[cfg(all(feature = "dev", target_os = "macos"))]
+    pub(in crate::game::play) fn inspector(mut self) -> Self {
+        self.draw_policy = super::DrawPolicy::Inspector;
+        self
     }
 
     pub(in crate::game::play) fn with_game(
@@ -226,9 +229,7 @@ impl LiveHost {
             shader_trial: None,
             app: shell::application(game.is_3d(), &look),
             #[cfg(target_os = "macos")]
-            offscreen: false,
-            #[cfg(target_os = "macos")]
-            still: false,
+            draw_policy: super::DrawPolicy::Window,
             #[cfg(thrum_ui)]
             has_interface: assembly.requirements.interface,
             #[cfg(thrum_ui)]
@@ -356,8 +357,9 @@ impl LiveHost {
             .take()
             .ok_or_else(|| GameError::Rejected("game was already prepared".into()))?;
         #[cfg(target_os = "macos")]
-        let interactive =
-            !self.offscreen && self.proof_input.is_none() && self.window_witness.is_none();
+        let interactive = self.draw_policy == super::DrawPolicy::Window
+            && self.proof_input.is_none()
+            && self.window_witness.is_none();
         #[cfg(all(thrum_ui, target_os = "macos"))]
         let interactive = interactive && self.interface_script.is_none();
         #[cfg(target_os = "ios")]
@@ -396,9 +398,7 @@ impl LiveHost {
             assembly,
             frame,
             #[cfg(target_os = "macos")]
-            offscreen: self.offscreen,
-            #[cfg(target_os = "macos")]
-            still: self.still,
+            draw_policy: self.draw_policy,
             #[cfg(thrum_ui)]
             reader: self.reader.clone(),
             #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]

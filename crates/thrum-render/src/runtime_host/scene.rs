@@ -124,6 +124,15 @@ impl SceneState {
         Self::new(SyntheticScene::empty())
     }
 
+    pub(crate) fn for_inspector(mut self, inspector: bool) -> Self {
+        self.recipe.root_view = if inspector {
+            crate::history::RenderViewId::AGENT
+        } else {
+            crate::history::RenderViewId::PRIMARY
+        };
+        self
+    }
+
     pub(crate) fn recipe(&self) -> &SyntheticScene {
         &self.recipe
     }

@@ -87,7 +87,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             source.interface_config().as_ref(),
         )
         .await?;
-        let mut scene = SceneState::new(scene);
+        let mut scene = SceneState::new(scene).for_inspector(source.is_inspector());
         scene.apply_display(extractor.frame(), false);
         let initial_frame = source.scene_view(world.source(), 0.0, config.render_extent, None)?;
         *scene.view_for_commit() = initial_frame.view;
@@ -173,6 +173,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         mut scene: SyntheticScene,
         interface: Option<crate::sprite::InterfaceConfig>,
     ) -> Result<(), FrameError> {
+        // A new scene starts fresh histories under the same display owner.
+        scene.root_view = self.active_scene().recipe().root_view;
         let ReplacementInputs {
             capabilities,
             queue,

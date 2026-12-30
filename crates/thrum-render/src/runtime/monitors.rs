@@ -2,8 +2,7 @@
 //! Leave the primary mounted after every exit, even a refused submission.
 
 use super::{
-    FrameError, FrameWorld, MonitorViews, RenderView, RenderViewId, RenderWorld, SceneSource,
-    ViewDiscontinuity,
+    FrameError, FrameWorld, MonitorViews, RenderView, RenderWorld, SceneSource, ViewDiscontinuity,
 };
 use crate::{graph::ViewGraphSlot, monitor::Monitor};
 
@@ -104,7 +103,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let extent = camera
             .render_extent()
             .ok_or(FrameError::InvalidState("invalid camera size"))?;
-        let owner = RenderViewId::player(camera.seat)
+        let owner = self
+            .active
+            .id
+            .for_seat(camera.seat)
             .filter(|_| camera.seat < self.source.local_views())
             .ok_or(FrameError::InvalidState("unknown camera owner"))?;
         let entry = &mut bank.parked[slot];

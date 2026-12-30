@@ -149,7 +149,7 @@ impl PreparedSynthetic {
             scene.view.exposure_policy(exposure, atmosphere.is_some()),
         );
 
-        let observer_sky = if !id.is_player() && self.probe_volume.is_some() {
+        let observer_sky = if !id.is_seat() && self.probe_volume.is_some() {
             let mut surface = self.scene_surface(queue);
             surface.environment = atmosphere.as_ref();
             surface.exposure = &exposure_resolve.samples;

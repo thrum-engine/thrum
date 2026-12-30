@@ -336,6 +336,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     fn check_candidate(&self, next: &Self) -> Result<(), FrameError> {
         next.require_ready()?;
+        if self.scene.recipe().root_view != next.scene.recipe().root_view {
+            return Err(FrameError::InvalidState(
+                "the prepared scene belongs to a different display owner",
+            ));
+        }
         if !self.gate.permitted()
             || self.device_capabilities().key() != next.device_capabilities().key()
             || self.presenter.as_ref().map(SurfacePresenter::profile)

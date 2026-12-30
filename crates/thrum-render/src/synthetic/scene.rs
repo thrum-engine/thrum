@@ -50,6 +50,9 @@ pub struct SyntheticScene {
     /// Fixed-view local sources for the synthetic diagnostic. Game light
     /// ownership and live extraction belong to the later V3 scene bridge.
     pub local_lights: Vec<SyntheticPointLight>,
+    /// The first camera to mount on a fresh preparation. Device recovery,
+    /// look changes and pixel omissions clone this recipe, including its owner.
+    pub(crate) root_view: crate::history::RenderViewId,
     /// Unjittered camera used for this prepared view.
     pub view: SyntheticView,
     /// Prepare the Sun shadow maps; off avoids their maps and passes.
@@ -186,6 +189,7 @@ impl SyntheticScene {
             meshes: None,
             aloft_mesh_rows: Vec::new(),
             override_base: None,
+            root_view: crate::history::RenderViewId::PRIMARY,
             applied: None,
             pictured: Vec::new(),
             carried: Vec::new(),
@@ -331,6 +335,7 @@ impl SyntheticScene {
             meshes: None,
             aloft_mesh_rows: Vec::new(),
             override_base: None,
+            root_view: crate::history::RenderViewId::PRIMARY,
             applied: None,
             pictured: Vec::new(),
             carried: Vec::new(),

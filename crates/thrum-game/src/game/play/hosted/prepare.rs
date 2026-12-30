@@ -131,9 +131,7 @@ pub(super) struct Request {
     pub(super) assembly: SceneAssembly,
     pub(super) frame: FrameStart,
     #[cfg(target_os = "macos")]
-    pub(super) offscreen: bool,
-    #[cfg(target_os = "macos")]
-    pub(super) still: bool,
+    pub(super) draw_policy: super::DrawPolicy,
     #[cfg(thrum_ui)]
     pub(super) reader: interface::reader::Reader,
     #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
@@ -451,7 +449,7 @@ impl Request {
             #[cfg(all(feature = "dev", thrum_ui, target_os = "macos"))]
             interface_output: None,
             #[cfg(all(feature = "dev", target_os = "macos"))]
-            draw_policy: (self.offscreen, self.still),
+            draw_policy: self.draw_policy,
             assets,
             retained: RefCell::new(Retained::new(capacity, sprite_capacity, tile_capacity)),
             reload_generation: 0,
@@ -479,11 +477,11 @@ impl Request {
                 record.device(gpu.capabilities).map_err(rejected)?;
             }
             #[cfg(target_os = "macos")]
-            let governed = !self.offscreen;
+            let governed = self.draw_policy == super::DrawPolicy::Window;
             #[cfg(not(any(target_os = "macos", thrum_flat)))]
             let governed = true;
             #[cfg(target_os = "macos")]
-            let still = self.still;
+            let still = self.draw_policy.needs_settled_ground();
             #[cfg(not(target_os = "macos"))]
             let still = false;
             let hills = source.solids.as_deref().and_then(solids::Solids::hills);

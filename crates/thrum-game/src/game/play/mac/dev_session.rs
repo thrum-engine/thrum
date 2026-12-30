@@ -72,7 +72,7 @@ pub(super) fn run(
         capabilities,
     } = shared;
     let rate = u64::from(game.rate());
-    let mut output = Offscreen::new(game.still(), &device, &capabilities, &queue, extent)?;
+    let mut output = Offscreen::new(game.inspector(), &device, &capabilities, &queue, extent)?;
     at_density(&mut output, extent, density)?;
     let step = Duration::from_nanos(1_000_000_000_u64.div_ceil(rate));
     let mut elapsed = Duration::ZERO;
