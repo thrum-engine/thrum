@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::params::Context;
+use thrum_core::sim::WorldTxn;
 
 /// A count for the tests that hold a query to what it finds and not to what there is. Only a
 /// build with debug assertions counts, so that the threads of a finished game's `par_each` never
@@ -17,9 +17,9 @@ impl Looked {
         }
     }
 
-    pub(crate) fn tell(&mut self, context: &Context<'_, '_>) {
+    pub(crate) fn tell(&mut self, world: Option<&WorldTxn<'_>>) {
         let things = std::mem::take(self.0.get_mut());
-        if let Some(world) = &context.world {
+        if let Some(world) = world {
             world.look_at(usize::try_from(things).unwrap_or(usize::MAX));
         }
     }

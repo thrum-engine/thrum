@@ -1952,10 +1952,10 @@ impl Program {
                     .get_mut()
                     .expect("tick start space")
                     .begin(
-                        &world,
-                        &call.slot.bindings,
-                        &candidate.state.hierarchy.tree,
-                        candidate.state.environment.level3d.clone(),
+                        call.slot
+                            .bindings
+                            .spatial3d(&world, &candidate.state.hierarchy.tree),
+                        candidate.state.environment.level3d.collision(),
                     );
             }
         }

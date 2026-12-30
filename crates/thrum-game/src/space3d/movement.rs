@@ -6,7 +6,7 @@ use thrum_sim3d::{
 };
 
 use crate::{
-    Angle, Collider3d, Entity, Error, Layer, Layers, Level3d, Num, Result, Transform3d, Vec3,
+    Angle, Collider3d, Entity, Error, Layer, Layers, Num, Result, Transform3d, Vec3,
     space::{
         Filter,
         trajectory::{Path, Waypoint},
@@ -14,7 +14,13 @@ use crate::{
 };
 
 use super::{
-    Hit3d, Rows, Shapes, Source, Space3d, Surface, finite, from_point, point, query_error,
+    Space3d,
+    coordinates::{from_point, point},
+    fixed::FixedView,
+    geometry::{finite, query_error, walkable},
+    index::Shapes,
+    query::{Hit3d, Source, Surface},
+    rows::Rows,
 };
 
 /// The gap a move keeps from what it stands on. The moved shape is raised by it, so that an
@@ -30,11 +36,6 @@ fn reach(height: Num) -> Num {
     } else {
         height
     }
-}
-
-/// The least upward part of a normal that a slope no steeper than this has.
-pub(crate) fn walkable(slope: Angle) -> Num {
-    (slope.direction().x - Num::from(1) / 1_024).max(0)
 }
 
 /// A character move awaiting its layer selection.
@@ -81,7 +82,7 @@ impl<'t> Space3d<'t> {
 }
 
 impl<'t> Move3d<'t> {
-    pub(crate) fn fixed(level: Level3d<'t>, from: Vec3, shape: &Collider3d, step: Vec3) -> Self {
+    pub(crate) fn fixed(level: FixedView<'t>, from: Vec3, shape: &Collider3d, step: Vec3) -> Self {
         let source = Source { space: None, level };
         Self::new(source, "Level3d::move_shape", from, shape, step)
     }
@@ -315,12 +316,12 @@ impl<'t> Move3d<'t> {
                 self.gather(rows, &mut start)?;
                 met.push(Met::new(rows, &start, None));
             } else {
-                let layers = &space.view.current.layers;
+                let layers = space.view.rows.current.layers();
                 met.extend(
                     layers
                         .iter()
                         .filter(|&(&layer, _)| self.filter.includes_layer(layer))
-                        .map(|(_, held)| Met::new(rows, &held.solid, self.filter.except)),
+                        .map(|(_, held)| Met::new(rows, held.solid(), self.filter.except)),
                 );
             }
         }
@@ -353,7 +354,7 @@ impl<'t> Move3d<'t> {
 
     /// Index the solid colliders that stood on the selected layers when the tick began.
     fn gather(&self, rows: &Rows, out: &mut Shapes) -> Result {
-        for (index, body) in rows.bodies.iter().enumerate() {
+        for (index, body) in rows.bodies().iter().enumerate() {
             if !body.sensor
                 && self.filter.except != Some(body.entity)
                 && self.filter.includes_layer(body.layer)
@@ -383,7 +384,7 @@ impl<'t> Move3d<'t> {
                 MoveTarget::Fixed(id) => (None, self.source.level.layer_of(id.piece)),
                 MoveTarget::Indexed { index, slot } => {
                     let Met { rows, shapes, .. } = &met[index];
-                    let body = &rows.bodies[shapes.owners[slot as usize] as usize];
+                    let body = shapes.body(rows, slot);
                     (Some(body.entity), body.layer)
                 }
             }
@@ -474,7 +475,7 @@ impl<'t> Met<'t> {
 
     fn index(&self) -> MoveIndex<'_> {
         MoveIndex {
-            index: &self.shapes.index,
+            index: self.shapes.index(),
             omit: &self.omit,
         }
     }

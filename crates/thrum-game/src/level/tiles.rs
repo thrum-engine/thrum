@@ -11,7 +11,7 @@ use crate::{
     vec2,
 };
 #[cfg(feature = "multiplayer")]
-use crate::{Layer, solid_layer::Feel};
+use crate::{Layer, space::material::Feel};
 
 /// The column and row of a cell, zero-based from the top left.
 ///

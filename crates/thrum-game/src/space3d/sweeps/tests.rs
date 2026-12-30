@@ -4,7 +4,7 @@ use crate::{
     Hit3d, TestGame,
     prelude::*,
     space::trajectory::{Path, Traced, Waypoint},
-    space3d::Space3dLoan,
+    space3d::Loan,
 };
 
 const TARGETS: Layer = Layer::new("targets");
@@ -16,15 +16,13 @@ fn game() -> Result<TestGame> {
         .test()
 }
 
-fn separate(space: Space3d<'_>) -> Space3dLoan {
+fn separate(space: Space3d<'_>) -> Loan {
     let source = space.view;
-    Space3dLoan {
-        current: Arc::clone(&source.current),
-        motion: Arc::clone(&source.motion),
-        paths: Arc::clone(&source.paths),
+    Loan {
+        rows: source.rows.clone(),
         tick_dt: source.tick_dt,
         level: source.level.clone(),
-        requests: source.requests.clone(),
+        requests: Arc::clone(&source.requests),
         sweeps: super::Sweeps::default(),
     }
 }
@@ -66,7 +64,7 @@ fn one_off_and_sparse_sweeps_pay_for_the_index_only_once() -> Result {
             at_start: space.at_start,
         };
         let view = &space.view.sweeps.current;
-        for (index, body) in space.rows().bodies.iter().enumerate() {
+        for (index, body) in space.rows().bodies().iter().enumerate() {
             assert_eq!(space.motion_of(body.entity).delta(), vec3(0, 0, 1));
             assert_eq!(space.motion_of(body.entity).sweep().first_hit(), None);
             if index == 0 {
@@ -102,7 +100,7 @@ fn all_coincident_shapes_are_hit_in_spawn_order() -> Result {
         };
         let ids = space
             .rows()
-            .bodies
+            .bodies()
             .iter()
             .map(|body| body.entity)
             .collect::<Vec<_>>();
@@ -159,7 +157,7 @@ fn moving_targets_offsets_bends_cuts_and_tolerance_match_every_body() -> Result 
     game.set(jump, Transform3d::at(10, 0, 0))?;
     game.run(move |space: Space3d<'_>| {
         let mut view = separate(space);
-        let paths = Arc::make_mut(&mut view.paths);
+        let paths = Arc::make_mut(&mut view.rows.paths);
         for id in [left, right] {
             paths.insert(id, out_and_back(from, vec3(0, 0, -4)));
         }
@@ -198,7 +196,7 @@ fn moving_targets_offsets_bends_cuts_and_tolerance_match_every_body() -> Result 
             initial.motion_of(subject).sweep().on(TARGETS).first_hit(),
             None
         );
-        for body in &current.rows().bodies {
+        for body in current.rows().bodies() {
             compare(current, body.entity);
             compare(initial, body.entity);
         }
@@ -224,7 +222,7 @@ fn the_index_keeps_domain_refusals_even_for_a_distant_target() -> Result {
         let error = game
             .run(move |space: Space3d<'_>| {
                 let mut view = separate(space);
-                Arc::make_mut(&mut view.paths)
+                Arc::make_mut(&mut view.rows.paths)
                     .insert(target, out_and_back(vec3(10, 0, 0), vec3(40_000, 0, 0)));
                 let current = Space3d {
                     view: &view,
@@ -312,7 +310,7 @@ fn concurrent_queries_share_the_prepared_boxes() -> Result {
             at_start: space.at_start,
         };
         let cast = || {
-            for body in &space.rows().bodies {
+            for body in space.rows().bodies() {
                 assert!(space.motion_of(body.entity).sweep().first_hit().is_none());
             }
         };

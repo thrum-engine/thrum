@@ -13,7 +13,7 @@ use thrum_core::profile::{Digest, StateEncode};
 use crate::{
     Data, Entity, Error, Result,
     data::{DataReader, DataWriter, InvalidData, schema_id},
-    frame::look::IdentityHasher,
+    ids::hash::IdentityHasher,
     transform::Transform,
 };
 

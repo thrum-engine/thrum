@@ -261,3 +261,17 @@ fn a_weak_observer_of_a_published_context_never_sees_the_next_one() {
     let next = pool.seal(&state, |_| {});
     assert!(!observer.ptr_eq(&Arc::downgrade(&next)));
 }
+
+#[test]
+fn a_spatial_refusal_uses_the_candidates_existing_request_allocation() {
+    use std::sync::Arc;
+    let candidate = super::Candidate::default();
+    let refusals = candidate.refusals();
+    assert!(std::ptr::addr_eq(
+        Arc::as_ptr(&candidate.requests),
+        Arc::as_ptr(&refusals)
+    ));
+    assert_eq!(Arc::strong_count(&candidate.requests), 2);
+    drop(refusals);
+    assert_eq!(Arc::strong_count(&candidate.requests), 1);
+}

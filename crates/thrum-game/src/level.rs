@@ -16,13 +16,10 @@ use crate::{
     content::Catalog,
     data::DataWriter,
     ids::location::{Made, Origin},
-    rule::{
-        looked::Looked,
-        params::{Context, Param, ParameterList, ReadContext, ReadOnly},
-    },
+    rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     runtime::Requests,
-    solid_layer::Feel,
-    space::{BodyPath, Filter, Geometry, planar},
+    space::material::Feel,
+    space::{BodyPath, Filter, Geometry, looked::Looked, planar},
     vec2,
 };
 
@@ -1067,7 +1064,7 @@ unsafe impl Param for Level2d<'_> {
         }
     }
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        state.looked.tell(context);
+        state.looked.tell(context.world.as_deref());
         state.built = Arc::clone(&EMPTY_LEVEL);
         state.piece_ids.clear();
         state.count = 0;

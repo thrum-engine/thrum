@@ -484,7 +484,7 @@ mod sealed {
     };
 
     pub(crate) trait Data: Sized {
-        const WRITES: bool = false;
+        const WRITES: bool;
         type Owned: Default + Send + 'static;
         type Presence<'a>;
         type Columns: Sync;
@@ -516,9 +516,7 @@ mod sealed {
             _: &mut Journal<'_, Row<R>>,
             _: impl Fn(&mut R) -> &mut Self::Owned,
             _: &mut Context<'_, '_>,
-        ) -> Result {
-            Ok(())
-        }
+        ) -> Result;
     }
 
     pub(crate) trait Filter {
@@ -838,9 +836,37 @@ fn journal_component<T: Mutable, R>(
     Ok(())
 }
 
+// An implementation must choose its access and writeback together. In
+// particular, an optional mutable column journals like a required one.
+macro_rules! read_only_projection {
+    () => {
+        const WRITES: bool = false;
+
+        fn journal<R>(
+            _: &mut Journal<'_, Row<R>>,
+            _: impl Fn(&mut R) -> &mut Self::Owned,
+            _: &mut Context<'_, '_>,
+        ) -> Result {
+            Ok(())
+        }
+    };
+}
+
 macro_rules! component_data {
-    ([$($projection:tt)*]; $component:ident; $write:literal; $required:literal; $owned:ty;
-        $read:ty; $item:ty; $for:ty; $columns:ty; $bind:expr; $read_expr:expr $(, $borrow:ident)?; $item_expr:expr; $($journal:item)?) => {
+    (@access Component) => { read_only_projection!(); };
+    (@access Mutable) => {
+        const WRITES: bool = true;
+
+        fn journal<R>(
+            rows: &mut Journal<'_, Row<R>>,
+            project: impl Fn(&mut R) -> &mut Self::Owned,
+            context: &mut Context<'_, '_>,
+        ) -> Result {
+            journal_component::<T, R>(rows, project, context)
+        }
+    };
+    ([$($projection:tt)*]; $component:ident; $required:literal; $owned:ty;
+        $read:ty; $item:ty; $for:ty; $columns:ty; $bind:expr; $read_expr:expr $(, $borrow:ident)?; $item_expr:expr;) => {
         impl<T: $component> RuleProjection for $($projection)* {}
         impl<T: $component> QueryData for $($projection)* {
             type RowData = $owned;
@@ -849,13 +875,13 @@ macro_rules! component_data {
             type For<'a> = $for;
         }
         impl<T: $component> sealed::Data for $($projection)* {
-            const WRITES: bool = $write;
+            component_data!(@access $component);
             type Owned = $owned;
             type Presence<'a> = ColumnRead<'a, Stored<T>>;
             type Columns = $columns;
 
             fn describe(projection: &mut Projection) {
-                projection.access.push(AccessColumn { column: Column::of::<T>(), write: $write, required: $required });
+                projection.access.push(AccessColumn { column: Column::of::<T>(), write: Self::WRITES, required: $required });
             }
             fn presence<'a>(world: &'a WorldRead<'_>, bindings: &'a Bindings) -> Self::Presence<'a> {
                 world.column(bindings.read::<T>()).expect("bound query column")
@@ -875,30 +901,23 @@ macro_rules! component_data {
             fn item<'a>(column: &Self::Columns, entity: Entity, row: usize, prior: &'a mut Self::Owned) -> <Self as QueryData>::Item<'a> {
                 $item_expr(column, row, prior, entity)
             }
-            $($journal)?
         }
     };
 }
 
-component_data!([&T]; Component; false; true; (); &'a T; &'a T; &'a T;
+component_data!([&T]; Component; true; (); &'a T; &'a T; &'a T;
     RuleColumn<Stored<T>>; column::<T>;
     |column, row, &()| read_required(column, row); |column, row, &mut (), _| read_required(column, row); );
-component_data!([Option<&T>]; Component; false; false; (); Option<&'a T>; Option<&'a T>; Option<&'a T>;
+component_data!([Option<&T>]; Component; false; (); Option<&'a T>; Option<&'a T>; Option<&'a T>;
     RuleColumn<Stored<T>>; column::<T>;
     |column, row, &()| read_optional(column, row); |column, row, &mut (), _| read_optional(column, row); );
-component_data!([&mut T]; Mutable; true; true; Option<T::Edit>; &'a T; &'a mut T::Edit; &'a mut T;
+component_data!([&mut T]; Mutable; true; Option<T::Edit>; &'a T; &'a mut T::Edit; &'a mut T;
     WriteColumn<T>; write_column::<T>;
     read_writable_required, as_ref; |column, row, prior, entity| lend(column, row, prior, entity).expect("matched component");
-    fn journal<R>(rows: &mut Journal<'_, Row<R>>, project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
-        journal_component::<T, R>(rows, project, context)
-    }
 );
-component_data!([Option<&mut T>]; Mutable; true; false; Option<T::Edit>; Option<&'a T>; Option<&'a mut T::Edit>; Option<&'a mut T>;
+component_data!([Option<&mut T>]; Mutable; false; Option<T::Edit>; Option<&'a T>; Option<&'a mut T::Edit>; Option<&'a mut T>;
     WriteColumn<T>; write_column::<T>;
     read_writable, as_ref; lend;
-    fn journal<R>(rows: &mut Journal<'_, Row<R>>, project: impl Fn(&mut R) -> &mut Self::Owned, context: &mut Context<'_, '_>) -> Result {
-        journal_component::<T, R>(rows, project, context)
-    }
 );
 
 #[expect(
@@ -949,6 +968,7 @@ macro_rules! row_value {
         }
 
         impl sealed::Data for $ty {
+            read_only_projection!();
             type Owned = ();
             type Presence<'a> = ();
             type Columns = ();
@@ -1531,6 +1551,7 @@ macro_rules! screen_pose {
         }
 
         impl sealed::Data for &$pose {
+            read_only_projection!();
             type Owned = $pose;
             type Presence<'a> = ();
             type Columns = ();

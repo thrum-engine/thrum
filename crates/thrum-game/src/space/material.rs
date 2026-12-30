@@ -1,3 +1,5 @@
+//! Material choices shared by level geometry and dynamic bodies.
+
 use crate::{Data, Layer, Num};
 
 /// What a solid piece is to a body that touches it.
@@ -125,5 +127,52 @@ impl Layer {
     /// ```
     pub fn bounce(self, bounce: impl Into<Num>) -> SolidLayer {
         SolidLayer::from(self).bounce(bounce)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Feel, SolidLayer};
+    use crate::{Data, ids::Epoch, rule::access::Column};
+
+    /// Recorded before the definitions moved. Old columns include
+    /// compiler paths, whereas canonical columns use the schema alone.
+    #[test]
+    fn both_epochs_keep_their_level_material_ids() {
+        let column = Column::of::<Feel>();
+        assert_eq!(
+            column.schema_id(Epoch::Original),
+            150_952_918_959_501_151_136_306_157_012_220_033_375
+        );
+        assert_eq!(
+            column.schema_id(Epoch::Canonical),
+            272_323_555_498_086_608_056_749_487_240_293_890_565
+        );
+        assert_eq!(
+            Feel::FORMER_SCHEMA_ID,
+            314_497_968_653_980_781_565_579_469_798_639_687_566
+        );
+        assert_eq!(
+            Feel::SAVED_ID,
+            143_655_324_353_304_101_383_176_818_123_540_497_775
+        );
+
+        let column = Column::of::<SolidLayer>();
+        assert_eq!(
+            column.schema_id(Epoch::Original),
+            250_133_737_494_966_499_113_608_210_129_632_584_946
+        );
+        assert_eq!(
+            column.schema_id(Epoch::Canonical),
+            12_959_900_292_531_146_578_377_196_578_961_473_587
+        );
+        assert_eq!(
+            SolidLayer::FORMER_SCHEMA_ID,
+            46_030_171_374_500_945_563_097_808_627_471_190_599
+        );
+        assert_eq!(
+            SolidLayer::SAVED_ID,
+            141_049_726_985_450_709_778_672_860_185_663_379_022
+        );
     }
 }

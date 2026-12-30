@@ -45,7 +45,7 @@ use crate::{
     data::{DataReader, DataWriter, InvalidData, Stored},
     entity::family::Climb,
     physics::{MOVED, Moved, Rigid, SETTINGS, STEP3D_NAME, Seat, refused},
-    solid_layer::Feel,
+    space::material::Feel,
     space3d::{Solid, from_point, point},
     transform::Transform as _,
     vec3,

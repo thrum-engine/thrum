@@ -1161,6 +1161,15 @@ pub(crate) struct Requests {
     pub(crate) error: Option<Error>,
 }
 
+impl crate::space::requests::Refuse for Mutex<Requests> {
+    fn refuse(&self, error: Error) {
+        self.lock()
+            .expect("spatial request")
+            .error
+            .get_or_insert(error);
+    }
+}
+
 // Rules borrow the same ordered directory. The candidate is its only owner
 // again before a barrier edits it, so the backing buffer stays reusable.
 pub(crate) use crate::ids::LiveDirectory;
@@ -1309,6 +1318,12 @@ impl Candidate {
             .get_mut()
             .expect("motion scratch")
             .end_motion();
+    }
+
+    /// A read-only query can refuse a tick without borrowing other requests.
+    /// The loan shares the candidate's existing allocation.
+    pub(crate) fn refusals(&self) -> Arc<dyn crate::space::requests::Refuse> {
+        Arc::<Mutex<Requests>>::clone(&self.requests)
     }
 
     /// Lend only the row stores that can record cuts and bends. A
@@ -1639,18 +1654,10 @@ impl TickGame for Authority {
         #[cfg(not(thrum_flat))]
         if candidate.state.environment.space3d && !candidate.spawned_entities.is_empty() {
             let mut space = candidate.derived.space3d.lock().expect("space births");
-            for &entity in &candidate.spawned_entities {
-                let handle = world
-                    .handle(entity.stable())
-                    .expect("new life in tentative world");
-                space.newborn(
-                    world,
-                    self.bindings(),
-                    entity,
-                    handle,
-                    &candidate.state.hierarchy.tree,
-                );
-            }
+            let input = self
+                .bindings()
+                .spatial3d(world, &candidate.state.hierarchy.tree);
+            space.newborn(input, &candidate.spawned_entities);
         }
         candidate.retired_entities.clear();
         candidate.spawned_entities.clear();

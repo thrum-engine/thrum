@@ -13,7 +13,7 @@ use crate::{
     content::{ContentField, ContentInput, ContentShape},
     data::{DataReader, DataWriter},
     num,
-    solid_layer::Feel,
+    space::material::Feel,
 };
 
 /// The most points a river's course may have, and the most waters a level holds.

@@ -17,10 +17,10 @@ struct Work {
 fn work(space: Space3d<'_>) -> Work {
     let view = space.view;
     Work {
-        start: view.motion.start.visits,
-        current: view.current.rows.visits,
-        walks: view.current.rows.rebuilds,
-        builds: view.current.builds,
+        start: view.rows.motion.start().visits(),
+        current: view.rows.current.rows().visits(),
+        walks: view.rows.current.rows().rebuilds(),
+        builds: view.rows.current.builds(),
     }
 }
 
@@ -272,7 +272,7 @@ fn matching_rows_in_two_worlds_do_not_share_a_change_point() -> Result {
         let mut game = game()?;
         game.spawn((Transform3d::ORIGIN, Collider3d::sphere(1)))?;
         game.step()?;
-        game.run(|space: Space3d<'_>| space.rows().seen.expect("whole world"))
+        game.run(|space: Space3d<'_>| space.rows().seen().expect("whole world"))
     };
     let first = capture()?;
     let second = capture()?;
@@ -292,12 +292,9 @@ fn moving_one_sensor_does_not_compare_the_solid_table_or_rescan_sensor_slots() -
         game.spawn((Transform3d::at(x, 0, 0), door))?;
     }
     let costs = |space: Space3d<'_>| {
-        let layer = &space.view.current.layers[&DOORS];
-        (
-            layer.builds,
-            layer.solid.comparisons,
-            layer.sensors.comparisons,
-        )
+        let layer = &space.view.rows.current.layers()[&DOORS];
+        let (solid, sensors) = layer.comparisons();
+        (layer.builds(), solid, sensors)
     };
     assert_eq!(game.run(costs)?, (1, 1, 1));
     game.set(eye, Transform3d::at(-1, 0, 0))?;

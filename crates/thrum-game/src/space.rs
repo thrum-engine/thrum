@@ -5,18 +5,16 @@ use std::{
 
 use thrum_core::{
     Handle,
-    profile::Vector,
     sim::{ColumnRead, WorldRead},
 };
 use thrum_sim2d::Circle;
 
 use crate::{
-    Angle, Entity, Error, Num, Result, Transform2d, Transform3d, Vec2,
+    Angle, Entity, Num, Result, Transform2d, Transform3d, Vec2,
     data::Stored,
     entity::family::{Climb, Tree},
     rule::{
         access::{Bindings, Parameter},
-        looked::Looked,
         params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     },
     runtime::Requests,
@@ -55,17 +53,6 @@ impl Body {
             radius: radius.0,
         }
     }
-}
-
-pub(crate) fn planar(point: Vec2) -> Vector {
-    Vector {
-        x: point.x.0,
-        y: point.y.0,
-    }
-}
-
-pub(crate) fn from_planar(point: Vector) -> Vec2 {
-    vec2(Num(point.x), Num(point.y))
 }
 
 #[derive(Default)]
@@ -293,24 +280,6 @@ impl<'t> SpaceColumns<'t> {
     }
 }
 
-pub(crate) fn spatial_error(error: thrum_sim2d::QueryError) -> Error {
-    Error::refused(
-        "T0310",
-        "Space2d",
-        format!("invalid collision geometry: {error}"),
-        "Use finite positions and nonnegative sizes within the collision domain.",
-    )
-}
-
-fn collider_error(entity: Entity) -> Error {
-    Error::refused(
-        "T0310",
-        format!("Collider2d of entity {entity}"),
-        "its place or its size is outside what Space2d covers",
-        "Use finite numbers up to 16,777,216 units, and no negative size.",
-    )
-}
-
 #[doc(hidden)]
 /// ```
 /// use thrum::prelude::*;
@@ -408,7 +377,7 @@ unsafe impl Param for Space2d<'_> {
     }
 
     fn journal(state: &mut Self::State, context: &mut Context<'_, '_>) -> Result {
-        state.looked.tell(context);
+        state.looked.tell(context.world.as_deref());
         // Leave the reusable snapshots in the shared store when the rule ends.
         state.current = Arc::clone(&EMPTY_SNAPSHOT);
         state.motion = Arc::clone(&EMPTY_MOTION);
@@ -441,21 +410,29 @@ impl Default for SpaceLoan {
 
 impl ReadOnly for Space2d<'_> {}
 
+pub(crate) mod looked;
+use looked::Looked;
 mod layer;
+pub(crate) mod material;
 pub use layer::Layer;
 mod collider;
 pub(crate) use collider::Geometry;
 pub use collider::{CellSize, Collider2d};
-mod movement;
+mod filter;
+pub(crate) use filter::Filter;
+pub use filter::Layers;
+mod coordinates;
+pub(crate) use coordinates::{from_planar, planar, spatial_error};
+mod casting;
+pub(crate) use casting::BodyPath;
+pub(crate) mod movement;
 mod standing;
 use standing::Standing;
 pub(crate) mod path;
+pub(crate) mod requests;
 pub(crate) mod trajectory;
-pub use movement::{Move2d, Moved2d, Side};
 use trajectory::{Paths, Tracked};
-mod query;
-pub(crate) use query::{BodyPath, Filter};
-pub use query::{Found, Hit, Layers, Motion, Near, Swept};
+pub(crate) mod query;
 
 #[cfg(test)]
 mod tests {

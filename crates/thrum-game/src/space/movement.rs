@@ -3,7 +3,10 @@ use smallvec::SmallVec;
 use crate::{Collider2d, Data, Entity, Hit, Layers, Num, Vec2, num, vec2};
 
 use super::{
-    query::{BodyPath, Filter, Source, hit_order},
+    Space2d,
+    casting::BodyPath,
+    filter::Filter,
+    query::{Source, hit_order},
     trajectory::{Path, Waypoint},
 };
 
@@ -39,12 +42,33 @@ pub enum Side {
 /// fn walk(moving: thrum::Move2d) -> thrum::Moved2d { moving.on(Layer::new("floor")) }
 /// ```
 pub struct Move2d<'t> {
-    pub(super) source: Source<'t>,
-    pub(super) from: Vec2,
-    pub(super) body: Collider2d,
-    pub(super) step: Vec2,
-    pub(super) filter: Filter,
-    pub(super) up: Vec2,
+    source: Source<'t>,
+    from: Vec2,
+    body: Collider2d,
+    step: Vec2,
+    filter: Filter,
+    up: Vec2,
+}
+
+impl<'t> Space2d<'t> {
+    /// Move a character against fixed collision and current colliders.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn move_on_platforms(space: Space2d, shape: &Collider2d, me: Entity) -> Vec2 {
+    ///     space.move_shape(Vec2::ZERO, shape, vec2(1, 0)).except(me).on(Layer::new("platforms")).position
+    /// }
+    /// ```
+    pub fn move_shape(&self, from: Vec2, shape: &Collider2d, step: Vec2) -> Move2d<'t> {
+        Move2d {
+            source: Source::Space(*self),
+            from,
+            body: *shape,
+            step,
+            filter: Filter::default(),
+            up: vec2(0, 1),
+        }
+    }
 }
 
 impl<'t> Move2d<'t> {

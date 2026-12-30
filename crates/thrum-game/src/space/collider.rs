@@ -1,4 +1,7 @@
 //! Collision geometry and its authored layer, independent of the query index.
+use thrum_sim2d::Shape;
+
+use super::coordinates::planar;
 use crate::{
     Component, Data, Layer, Num, Transform3d, Vec2,
     data::{FrameComponent, WritableComponent},
@@ -19,6 +22,15 @@ pub(crate) enum Geometry {
 pub(crate) const MAX_POLYGON_POINTS: usize = 8;
 
 impl Geometry {
+    pub(super) fn core(self) -> (Vec2, Num) {
+        match self.queried() {
+            Self::Circle(radius) => (Vec2::ZERO, radius),
+            Self::Rect(half) => (half, Num::ZERO),
+            Self::Capsule(radius, half) => (vec2(0, half), radius),
+            Self::Polygon(..) => unreachable!("a queried polygon is its bounding circle"),
+        }
+    }
+
     /// The radius of the circle about the centre that holds a polygon.
     fn polygon_bound(points: &[Vec2]) -> Num {
         points
@@ -175,6 +187,28 @@ impl WritableComponent for Collider2d {
 }
 
 impl Collider2d {
+    pub(crate) fn shape(self, centre: Vec2) -> Shape {
+        match self.geometry.queried() {
+            Geometry::Circle(radius) => Shape::Circle {
+                centre: planar(centre),
+                radius: radius.0,
+            },
+            Geometry::Rect(half) => Shape::Box {
+                minimum: planar(centre - half),
+                maximum: planar(centre + half),
+            },
+            Geometry::Capsule(radius, half) => {
+                let height = vec2(0, half);
+                Shape::Capsule {
+                    start: planar(centre - height),
+                    end: planar(centre + height),
+                    radius: radius.0,
+                }
+            }
+            Geometry::Polygon(..) => unreachable!("a queried polygon is its bounding circle"),
+        }
+    }
+
     // Keep the serialized collider declaration stable across SDK packages.
     pub(crate) const fn geometry(self) -> Geometry {
         self.geometry

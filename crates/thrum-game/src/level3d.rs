@@ -17,9 +17,13 @@ use crate::{
     ids::location::{Made, Origin},
     rule::params::{Context, Param, ParameterList, ReadContext, ReadOnly},
     runtime::Requests,
-    solid_layer::Feel,
-    space::Filter,
-    space3d::{Contact, finite, point, skin},
+    space::material::Feel,
+    space::{Filter, requests::Refuse},
+    space3d::{
+        Contact, finite,
+        fixed::{Collision, FixedView, LayerBits},
+        point, skin,
+    },
     vec3,
 };
 
@@ -526,9 +530,8 @@ impl Source {
 #[derive(Default)]
 pub(crate) struct Built {
     floor: Floor,
-    index: FixedLevel,
+    collision: Collision,
     sources: Vec<Source>,
-    layers: Vec<Layer>,
     bounds: Bounds3d,
     /// The terrain as its water cut it, for a level that has any.
     flooded: Option<Arc<Flooded>>,
@@ -576,10 +579,11 @@ impl Built {
             out.flooded.as_deref(),
             &earlier.woods,
         )?;
+        let mut layers = LayerBits::default();
         let mut bounds: Option<Bounds3d> = None;
         let mut next = 0;
         if let (Some(layer), Some(solid)) = (layer, solid) {
-            let bit = out.bit(layer.layer)?;
+            let bit = layers.bit(layer.layer)?;
             let fixed = match (earlier.kept(&solid, bit, None, None, &mut next), &solid) {
                 (Some(fixed), _) => Ok(fixed),
                 (None, Solid::Terrain(land, _)) => {
@@ -615,7 +619,7 @@ impl Built {
                 )
                 .made_in(piece.made.code()));
             }
-            let bit = out.bit(layer)?;
+            let bit = layers.bit(layer)?;
             let inside = match &piece.solid {
                 Solid::Model(model, pose, _) => Some(Placed::new(model, *pose)),
                 _ => None,
@@ -665,31 +669,8 @@ impl Built {
             .iter()
             .map(|source| source.fixed.clone())
             .collect();
-        out.index = FixedLevel::assemble(&pieces);
+        out.collision = layers.assemble(&pieces);
         Ok(out)
-    }
-
-    /// The number a layer has among this level's.
-    fn bit(&mut self, layer: Layer) -> Result<u8> {
-        let index = self
-            .layers
-            .iter()
-            .position(|&known| known == layer)
-            .unwrap_or_else(|| {
-                self.layers.push(layer);
-                self.layers.len() - 1
-            });
-        u8::try_from(index)
-            .ok()
-            .filter(|&bit| bit < 64)
-            .ok_or_else(|| {
-                Error::refused(
-                    "T0609",
-                    "level layers",
-                    "the level's pieces are on more than 64 layers",
-                    "Put pieces that are asked about together on one layer.",
-                )
-            })
     }
 
     /// The piece built before for a solid. Levels keep their order from one edit to the next, so
@@ -721,14 +702,6 @@ impl Built {
         };
         *next = found + 1;
         Some(self.sources[found].fixed.clone())
-    }
-
-    fn mask(&self, filter: &Filter) -> u64 {
-        self.layers
-            .iter()
-            .enumerate()
-            .filter(|&(_, &layer)| filter.includes_layer(layer))
-            .fold(0, |mask, (bit, _)| mask | 1 << bit)
     }
 }
 
@@ -1025,7 +998,7 @@ pub struct Level3d<'t> {
     stages: Option<&'t LakeStages>,
     built: &'t Built,
     recipe: &'t Recipe,
-    requests: Option<&'t Mutex<Requests>>,
+    requests: Option<&'t dyn Refuse>,
     dt: Num,
 }
 
@@ -1034,7 +1007,7 @@ impl<'t> Level3d<'t> {
         stages: Option<&'t LakeStages>,
         built: &'t Built,
         recipe: &'t Recipe,
-        requests: Option<&'t Mutex<Requests>>,
+        requests: Option<&'t dyn Refuse>,
         dt: Num,
     ) -> Self {
         Self {
@@ -1056,7 +1029,7 @@ impl<'t> Level3d<'t> {
     /// }
     /// ```
     pub fn move_shape(&self, from: Vec3, shape: &Collider3d, step: Vec3) -> Move3d<'t> {
-        Move3d::fixed(*self, from, shape, step)
+        Move3d::fixed(self.collision(), from, shape, step)
     }
 
     /// Whether a character stands on the level here: with a floor underfoot that its default
@@ -1079,7 +1052,7 @@ impl<'t> Level3d<'t> {
     /// fn clear(level: Level3d, to: Vec3) -> bool { level.ray(Vec3::ZERO, to).first_hit().is_none() }
     /// ```
     pub fn ray(&self, from: Vec3, to: Vec3) -> Swept3d<'t> {
-        Swept3d::fixed(*self, "Level3d::ray", from, to, None)
+        Swept3d::fixed(self.collision(), "Level3d::ray", from, to, None)
     }
 
     /// Sweep a ball against the level.
@@ -1090,7 +1063,7 @@ impl<'t> Level3d<'t> {
     /// ```
     pub fn sweep_sphere(&self, from: Vec3, to: Vec3, radius: impl Into<Num>) -> Swept3d<'t> {
         Swept3d::fixed(
-            *self,
+            self.collision(),
             "Level3d::sweep_sphere",
             from,
             to,
@@ -1175,7 +1148,12 @@ impl<'t> Level3d<'t> {
     #[cfg_attr(feature = "dev", track_caller)]
     pub fn ground_height(&self, x: impl Into<Num>, z: impl Into<Num>) -> Option<Num> {
         let (x, z) = (x.into(), z.into());
-        match self.built.index.ground_height(x.0, z.0, u64::MAX) {
+        match self
+            .built
+            .collision
+            .index()
+            .ground_height(x.0, z.0, u64::MAX)
+        {
             Ok(height) => height.map(Num),
             Err(error) => {
                 self.refuse(crate::space3d::query_error(
@@ -1249,7 +1227,7 @@ impl<'t> Level3d<'t> {
     /// The layers something here is solid on.
     #[cfg(all(feature = "dev", not(target_arch = "wasm32")))]
     pub(crate) fn layers(&self) -> &'t [Layer] {
-        &self.built.layers
+        self.built.collision.layers()
     }
 
     /// Every mark, with the name it was made with.
@@ -1282,22 +1260,16 @@ impl<'t> Level3d<'t> {
 
     #[cfg_attr(feature = "dev", track_caller)]
     pub(crate) fn refuse(&self, error: Error) {
-        if let Some(requests) = self.requests {
-            requests
-                .lock()
-                .expect("level request")
-                .error
-                .get_or_insert(error.here());
-        }
+        self.collision().refuse(error);
     }
 
-    pub(crate) const fn dt(&self) -> Num {
-        self.dt
+    fn collision(&self) -> FixedView<'t> {
+        self.built.collision.view(self.requests, self.dt)
     }
 
     /// The level and the layers a filter selects in it, for a move.
     pub(crate) fn fixed(&self, filter: &Filter) -> (&'t FixedLevel, u64) {
-        (&self.built.index, self.built.mask(filter))
+        self.collision().fixed(filter)
     }
 
     /// Whether the scene's own ground is on these layers, and the bounds of every other solid
@@ -1306,7 +1278,7 @@ impl<'t> Level3d<'t> {
         &self,
         filter: &Filter,
     ) -> (bool, impl Iterator<Item = [Vector3; 2]> + 't) {
-        let mask = self.built.mask(filter);
+        let mask = self.built.collision.mask(filter);
         let on = move |source: &&Source| mask & (1 << source.bit) != 0;
         let mut own = self
             .built
@@ -1394,7 +1366,10 @@ impl<'t> Level3d<'t> {
                 None => names[entry].id.0,
             },
         };
-        (&self.built.index, self.built.sources.iter().map(name))
+        (
+            self.built.collision.index(),
+            self.built.sources.iter().map(name),
+        )
     }
 
     /// Another number for every building of a level.
@@ -1437,7 +1412,7 @@ impl<'t> Level3d<'t> {
     }
 
     pub(crate) fn layer_of(&self, piece: usize) -> Layer {
-        self.built.layers[usize::from(self.built.sources[piece].bit)]
+        self.collision().layer_of(piece)
     }
 
     pub(crate) fn each_ray(
@@ -1445,33 +1420,9 @@ impl<'t> Level3d<'t> {
         from: Vector3,
         motion: Vector3,
         filter: &Filter,
-        mut hit: impl FnMut(usize, Layer, Contact),
+        hit: impl FnMut(usize, Layer, Contact),
     ) -> std::result::Result<(), QueryError> {
-        let (index, mask) = self.fixed(filter);
-        index.each_ray(from, motion, mask, |found| {
-            hit(
-                found.id.piece,
-                self.layer_of(found.id.piece),
-                found.hit.into(),
-            );
-        })
-    }
-
-    pub(crate) fn each_sweep(
-        &self,
-        shape: Shape,
-        motion: Vector3,
-        filter: &Filter,
-        mut hit: impl FnMut(usize, Layer, Contact),
-    ) -> std::result::Result<(), QueryError> {
-        let (index, mask) = self.fixed(filter);
-        index.each_sweep(shape, motion, mask, |found| {
-            hit(
-                found.id.piece,
-                self.layer_of(found.id.piece),
-                found.hit.into(),
-            );
-        })
+        self.collision().each_ray(from, motion, filter, hit)
     }
 
     /// Whether a solid piece is seen as well. A box that a rule adds is not.
@@ -1490,7 +1441,7 @@ impl<'t> Level3d<'t> {
     pub(crate) fn clear_way(&self, from: Vec3, to: Vec3, radius: Num) -> Num {
         let mut way = Num::ONE;
         // A view from outside the world has nothing to meet.
-        let _ = self.built.index.each_approach(
+        let _ = self.built.collision.index().each_approach(
             crate::space3d::ball(from, radius),
             point(to - from),
             u64::MAX,
@@ -1507,7 +1458,7 @@ impl<'t> Level3d<'t> {
     /// A piece can be given more than once.
     #[cfg_attr(feature = "dev", track_caller)]
     fn near(&self, shape: Shape, centre: Vec3, mask: u64, gap: Num, mut found: impl FnMut(usize)) {
-        let index = &self.built.index;
+        let index = self.built.collision.index();
         if let Err(error) = index.each_near(shape, gap.0, mask, |id| found(id.piece)) {
             self.refuse(crate::space3d::query_error(
                 "Level3d::touching",
@@ -1614,7 +1565,7 @@ impl FoundPieces3d<'_> {
     /// fn count(found: thrum::FoundPieces3d) -> usize { found.iter().count() }
     /// ```
     pub fn iter(&self) -> impl Iterator<Item = Touched3d> + use<> {
-        let mask = self.level.built.mask(&self.filter);
+        let mask = self.level.built.collision.mask(&self.filter);
         let mut pieces = SmallVec::<[usize; 8]>::new();
         for &(shape, centre) in &self.solids {
             self.level.near(shape, centre, mask, skin(), |piece| {
@@ -1762,6 +1713,11 @@ impl Default for Held {
 }
 
 impl Held {
+    /// Lend only the shared collision to space, keeping the recipe and survey here.
+    pub(crate) fn collision(&self) -> Collision {
+        self.built.collision.clone()
+    }
+
     /// A recipe with its collision, built from nothing.
     pub(crate) fn build(recipe: Recipe, floor: Floor) -> Result<Self> {
         let built = Arc::new(Built::compile(&recipe, floor, &Built::default())?);
@@ -1815,11 +1771,7 @@ impl Held {
         floor.chain(loaded).find_map(Terrain::found)
     }
 
-    pub(crate) fn view<'t>(
-        &'t self,
-        requests: Option<&'t Mutex<Requests>>,
-        dt: Num,
-    ) -> Level3d<'t> {
+    pub(crate) fn view<'t>(&'t self, requests: Option<&'t dyn Refuse>, dt: Num) -> Level3d<'t> {
         Level3d::view(
             self.stages.as_deref(),
             &self.built,
@@ -1839,7 +1791,7 @@ impl Held {
 #[derive(Default)]
 pub struct Level3dLoan {
     held: Held,
-    requests: Option<Arc<Mutex<Requests>>>,
+    requests: Option<Arc<dyn Refuse>>,
     dt: Num,
 }
 
@@ -1852,7 +1804,7 @@ unsafe impl Param for Level3d<'_> {
     fn describe(_: &str, _: &mut ParameterList) {}
     fn read(state: &mut Self::State, context: &ReadContext<'_>) -> Result {
         state.held = context.candidate.state.environment.level3d.clone();
-        state.requests = Some(Arc::clone(&context.candidate.requests));
+        state.requests = Some(context.candidate.refusals());
         state.dt = context.tick.dt();
         Ok(())
     }

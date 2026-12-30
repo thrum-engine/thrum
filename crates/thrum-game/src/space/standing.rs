@@ -9,13 +9,12 @@ use thrum_core::sim::{ChangePoint, WorldRead};
 use thrum_sim2d::{Circle, MovingCircles, QueryError, Shape};
 
 use super::{
-    Body, CellSize, Collider2d, Geometry, Layer, SpaceColumns, collider_error, spatial_error,
+    Body, CellSize, Collider2d, Geometry, Layer, SpaceColumns, coordinates::spatial_error,
+    looked::Looked,
 };
 use crate::{
-    Entity, Num, Result, Transform2d, Transform3d,
-    entity::family::Tree,
-    frame::look::IdentityHasher,
-    rule::{access::Bindings, looked::Looked},
+    Entity, Error, Num, Result, Transform2d, Transform3d, entity::family::Tree,
+    ids::hash::IdentityHasher, rule::access::Bindings,
 };
 
 /// The world that a [`Standing`] was last brought up to.
@@ -97,6 +96,15 @@ impl LayerRows {
         looked.at(self.grid.query_candidates(shape, visit)?);
         Ok(())
     }
+}
+
+fn collider_error(entity: Entity) -> Error {
+    Error::refused(
+        "T0310",
+        format!("Collider2d of entity {entity}"),
+        "its place or its size is outside what Space2d covers",
+        "Use finite numbers up to 16,777,216 units, and no negative size.",
+    )
 }
 
 fn round(body: &Body) -> bool {

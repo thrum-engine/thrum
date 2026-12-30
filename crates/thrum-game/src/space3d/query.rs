@@ -2,10 +2,10 @@ use std::cmp::Ordering;
 
 use smallvec::SmallVec;
 use thrum_core::profile::StateEncode;
-use thrum_sim3d::{DOMAIN_BOUND, QueryError, RayHit, Shape, SweepGap, SweepHit, Vector3};
+use thrum_sim3d::{DOMAIN_BOUND, QueryError, Shape, SweepGap, Vector3};
 
 use crate::{
-    Data, Entity, Error, Layer, Layers, Level3d, Num, Vec3,
+    Data, Entity, Error, Layer, Layers, Num, Vec3,
     space::{
         Filter,
         trajectory::{Path, Waypoint, times},
@@ -15,7 +15,14 @@ use crate::{
 #[cfg(feature = "dev")]
 use crate::dev::seen::{self, Asked, Met, Reach};
 
-use super::{Body, Shapes, Space3d, ball, finite, from_point, point, query_error, skin};
+use super::{
+    Space3d,
+    coordinates::point,
+    fixed::FixedView,
+    geometry::{Contact, ball, finite, query_error, skin, walkable},
+    index::Shapes,
+    rows::Body,
+};
 
 /// An entity found by a query in space.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -226,28 +233,28 @@ impl Found3d<'_> {
         };
         if self.space.at_start {
             let rows = self.space.rows();
-            for body in &rows.bodies {
+            for body in rows.bodies() {
                 if self.filter.includes_layer(body.layer) && self.covers(area, body) {
                     consider(body);
                 }
             }
             return;
         }
-        let current = &self.space.view.current;
-        for (&layer, rows) in &current.layers {
+        let current = &self.space.view.rows.current;
+        for (&layer, rows) in current.layers() {
             if !self.filter.includes_layer(layer) {
                 continue;
             }
             for half in rows.halves() {
-                let bodies = &current.rows.bodies;
+                let bodies = current.rows().bodies();
                 match (area, radius) {
                     (Area::Shapes(shapes, gap), _) => {
-                        let once = !rows.compound && shapes.len() == 1;
+                        let once = !rows.compound() && shapes.len() == 1;
                         self.near(half, shapes, *gap, once, |owner| {
                             consider(&bodies[owner as usize]);
                         });
                     }
-                    (Area::Centres, Some(radius)) if !rows.compound => {
+                    (Area::Centres, Some(radius)) if !rows.compound() => {
                         let ball = ball(self.centre, radius);
                         // A collider holds its centre, so the ball meets every centre within it.
                         self.near(half, &[ball], skin(), true, |owner| {
@@ -256,7 +263,7 @@ impl Found3d<'_> {
                     }
                     (Area::Centres, _) => {
                         let mut last = None;
-                        for &owner in &half.owners {
+                        for &owner in half.owners() {
                             if last.replace(owner) != Some(owner) {
                                 consider(&bodies[owner as usize]);
                             }
@@ -278,8 +285,8 @@ impl Found3d<'_> {
     ) {
         let mut owners = SmallVec::<[u32; 32]>::new();
         for &shape in shapes {
-            let result = half.index.each_near(shape, gap.0, |slot| {
-                let owner = half.owners[slot as usize];
+            let result = half.index().each_near(shape, gap.0, |slot| {
+                let owner = half.owners()[slot as usize];
                 if once {
                     found(owner);
                 } else {
@@ -384,13 +391,13 @@ impl<'t> Space3d<'t> {
     }
 
     /// The level this view of space meets.
-    pub(super) fn level(&self) -> Level3d<'t> {
+    pub(super) fn level(&self) -> FixedView<'t> {
         let held = if self.at_start {
-            &self.view.motion.level
+            self.view.rows.motion.level()
         } else {
             &self.view.level
         };
-        held.view(self.view.requests.as_deref(), self.view.tick_dt)
+        held.view(Some(self.view.requests.as_ref()), self.view.tick_dt)
     }
 
     fn found(&self, call: &'static str, centre: Vec3, area: Option<Area>) -> Found3d<'t> {
@@ -495,7 +502,7 @@ impl<'t> Space3d<'t> {
 
     fn path_start(&self, from: &Body, to: &Body) -> Vec3 {
         if !self.at_start
-            && let Some(trace) = self.view.paths.get(&to.entity)
+            && let Some(trace) = self.view.rows.paths.get(&to.entity)
             && trace.cut
         {
             return to.world_path_point(trace.path.start);
@@ -508,9 +515,9 @@ impl<'t> Space3d<'t> {
         if self.at_start {
             return Path::straight(to.centre, to.centre);
         }
-        let from = self.view.motion.start_of(to.entity).unwrap_or(to);
+        let from = self.view.rows.motion.start_of(to.entity).unwrap_or(to);
         let mut path = Path::straight(self.path_start(from, to), to.centre);
-        if let Some(trace) = self.view.paths.get(&to.entity)
+        if let Some(trace) = self.view.rows.paths.get(&to.entity)
             && trace.pose == to.position
         {
             // A continued path already includes the world pose at the start
@@ -565,7 +572,12 @@ impl<'t> Motion3d<'t> {
                 let from = if self.space.at_start {
                     to
                 } else {
-                    self.space.view.motion.start_of(self.entity).unwrap_or(to)
+                    self.space
+                        .view
+                        .rows
+                        .motion
+                        .start_of(self.entity)
+                        .unwrap_or(to)
                 };
                 to.centre - self.space.path_start(from, to)
             })
@@ -702,37 +714,6 @@ pub(crate) enum Struck {
     Entity(Entity),
 }
 
-/// One contact as the engine half gives it.
-#[derive(Clone, Copy)]
-pub(crate) struct Contact {
-    pub(crate) fraction: Num,
-    point: Vec3,
-    pub(crate) normal: Vec3,
-    depth: Num,
-}
-
-impl From<RayHit> for Contact {
-    fn from(hit: RayHit) -> Self {
-        Self {
-            fraction: Num(hit.fraction),
-            point: from_point(hit.point),
-            normal: from_point(hit.normal),
-            depth: Num(hit.depth),
-        }
-    }
-}
-
-impl From<SweepHit> for Contact {
-    fn from(hit: SweepHit) -> Self {
-        Self {
-            fraction: Num(hit.fraction),
-            point: from_point(hit.point),
-            normal: from_point(hit.normal),
-            depth: Num(hit.depth),
-        }
-    }
-}
-
 #[expect(
     clippy::large_enum_variant,
     reason = "a query is one value on the stack, and boxing it would allocate"
@@ -775,7 +756,7 @@ impl<'t> Swept3d<'t> {
     }
 
     pub(crate) fn fixed(
-        level: Level3d<'t>,
+        level: FixedView<'t>,
         call: &'static str,
         from: Vec3,
         to: Vec3,
@@ -937,15 +918,15 @@ impl<'t> Swept3d<'t> {
         let rows = space.rows();
         let candidates = space.view.sweeps.candidates(
             space.at_start,
-            rows.bodies.len(),
-            rows.fault.is_none().then_some((path, reach)),
+            rows.bodies().len(),
+            rows.valid().then_some((path, reach)),
             |row| {
-                let body = &rows.bodies[row];
+                let body = &rows.bodies()[row];
                 (space.path_of(body), body.reach)
             },
         );
         for index in candidates {
-            let body = &rows.bodies[index];
+            let body = &rows.bodies()[index];
             if body.entity == entity
                 || self.filter.except == Some(body.entity)
                 || !self.filter.includes_layer(body.layer)
@@ -1037,7 +1018,7 @@ impl Hit3d {
 impl Surface {
     /// Classify a normal by a slope of 45 degrees.
     fn of(normal: Vec3) -> Self {
-        let limit = super::movement::walkable(crate::Angle::degrees(45));
+        let limit = walkable(crate::Angle::degrees(45));
         if normal.y >= limit {
             Self::Floor
         } else if normal.y <= -limit {
@@ -1104,7 +1085,7 @@ fn hit_order(a: (Struck, Hit3d), b: (Struck, Hit3d)) -> Ordering {
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'t> {
     pub(crate) space: Option<Space3d<'t>>,
-    pub(crate) level: Level3d<'t>,
+    pub(crate) level: FixedView<'t>,
 }
 
 impl Source<'_> {
@@ -1131,23 +1112,23 @@ impl Source<'_> {
         if space.at_start {
             return space.cast_start(from, motion, ball, filter, hit);
         }
-        let current = &space.view.current;
-        for (&layer, rows) in &current.layers {
+        let current = &space.view.rows.current;
+        for (&layer, rows) in current.layers() {
             if !filter.includes_layer(layer) {
                 continue;
             }
             for half in rows.halves() {
                 let mut met = |slot: u32, contact: Contact| {
-                    let entity = current.rows.bodies[half.owners[slot as usize] as usize].entity;
+                    let entity = half.body(current.rows(), slot).entity;
                     if filter.except != Some(entity) {
                         hit(Struck::Entity(entity), layer, contact);
                     }
                 };
                 if let Some(ball) = ball {
-                    half.index
+                    half.index()
                         .each_sweep(ball, motion, |slot, hit| met(slot, hit.into()))?;
                 } else {
-                    half.index
+                    half.index()
                         .each_ray(from, motion, |slot, hit| met(slot, hit.into()))?;
                 }
             }
@@ -1167,7 +1148,7 @@ impl Space3d<'_> {
         mut hit: impl FnMut(Struck, Layer, Contact),
     ) -> Result<(), QueryError> {
         let rows = self.rows();
-        for body in &rows.bodies {
+        for body in rows.bodies() {
             if filter.except == Some(body.entity) || !filter.includes_layer(body.layer) {
                 continue;
             }

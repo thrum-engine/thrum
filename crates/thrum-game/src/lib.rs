@@ -57,7 +57,6 @@ mod scene;
 mod scenery;
 mod settings;
 pub mod sketch;
-mod solid_layer;
 mod sound;
 /// What one submitted frame cost, for the dev link's `frame_costs` request.
 #[cfg(feature = "dev")]
@@ -186,7 +185,6 @@ pub use scene::{
     HitStop, Phase, PhaseBlock, PhaseMut, PlayerLine, Scene, SceneCamera, Scenes, ShaderAsset,
 };
 pub use settings::Settings;
-pub use solid_layer::SolidLayer;
 pub use sound::{
     Acoustics, Audio, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlaySound, PlayedSound,
     PlayingMusic, RainOn, ShownSound, Sound, SoundAsset, SoundSpot, SoundingEntity, Unheard,
@@ -196,12 +194,16 @@ pub use space::path::edit::Moving2d;
 #[cfg(not(thrum_flat))]
 pub use space::path::edit::Moving3d;
 pub use space::{
-    CellSize, Collider2d, Found, Hit, Layer, Layers, Motion, Move2d, Moved2d, Near, Side, Space2d,
-    SpaceLoan, Swept,
+    CellSize, Collider2d, Layer, Layers, Space2d, SpaceLoan,
+    material::SolidLayer,
+    movement::{Move2d, Moved2d, Side},
+    query::{Found, Hit, Motion, Near, Swept},
 };
 #[cfg(not(thrum_flat))]
 pub use space3d::{
-    Collider3d, Found3d, Hit3d, Motion3d, Move3d, Moved3d, Near3d, Space3d, Surface, Swept3d,
+    Collider3d, Space3d,
+    movement::{Move3d, Moved3d},
+    query::{Found3d, Hit3d, Motion3d, Near3d, Surface, Swept3d},
 };
 /// Derive a portable screen command.
 ///

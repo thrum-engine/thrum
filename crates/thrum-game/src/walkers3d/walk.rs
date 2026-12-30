@@ -11,7 +11,7 @@ use crate::{
     Body3d, Collider3d, DoorUsed3d, Emit, Entity, Error, Family, Level3d, Num, Players, Query,
     Random, Result, Rot3, Seconds, Tick, Transform3d, Vec3, Without, num,
     space::Filter,
-    space3d::{Move3d, Solid, from_point, point},
+    space3d::{Solid, from_point, point},
     vec3,
 };
 
@@ -1425,7 +1425,7 @@ fn fall(
         shape = Collider3d::capsule(row.radius, row.height).standing();
     }
     let step = walker.velocity * dt;
-    let mut way = Move3d::fixed(*level, at.position, &shape, step).step_up(STEP);
+    let mut way = level.move_shape(at.position, &shape, step).step_up(STEP);
     if walker.velocity.y > 0 {
         way = way.step_up(0).snap_down(0);
     }

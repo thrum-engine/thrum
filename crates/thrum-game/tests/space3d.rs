@@ -305,3 +305,91 @@ fn a_question_that_makes_no_sense_names_its_argument() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn the_start_and_current_levels_keep_their_own_pieces_and_layer_bits() -> Result {
+    fn replace(mut level: LevelMut3d<'_>, tick: Tick) {
+        level.clear();
+        let layers = if tick.number() == Tick::test(1).number() {
+            [DOORS, PROPS]
+        } else {
+            [PROPS, SHOTS]
+        };
+        for (x, layer) in [2, 4].into_iter().zip(layers) {
+            level.add_box(vec3(x, 1, 0), vec3(1, 2, 2), layer);
+        }
+    }
+
+    fn compare(space: Space3d<'_>, level: Level3d<'_>, tick: Tick) {
+        if tick.number() != Tick::test(2).number() {
+            return;
+        }
+        let (from, to) = (vec3(0, 1, 0), vec3(6, 1, 0));
+        let start = space.at_tick_start();
+        let layers = |view: Space3d<'_>| {
+            view.ray(from, to)
+                .hits()
+                .map(|hit| hit.layer)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(layers(start), [DOORS, PROPS]);
+        assert_eq!(layers(space), [PROPS, SHOTS]);
+        let past = start
+            .sweep_sphere(from, to, 0.25)
+            .on(PROPS)
+            .first_hit()
+            .unwrap();
+        let now = space
+            .sweep_sphere(from, to, 0.25)
+            .on(PROPS)
+            .first_hit()
+            .unwrap();
+        assert_eq!(
+            Some(now),
+            level.sweep_sphere(from, to, 0.25).on(PROPS).first_hit()
+        );
+        assert_eq!(past.point.x - now.point.x, num(2.0));
+    }
+
+    let mut game = game(|scene| {
+        scene.rules((replace, compare));
+    })?;
+    game.step()?;
+    game.step()?;
+    let after = game.digest();
+    game.rewind(1)?;
+    assert!(game.replay_next()?);
+    assert_eq!(game.digest(), after);
+    Ok(())
+}
+
+#[test]
+fn the_first_spatial_refusal_owns_the_error_and_its_call_site() -> Result {
+    #[cfg(feature = "dev")]
+    const LINE: u32 = line!() + 2;
+    fn ask(space: Space3d<'_>, level: Level3d<'_>) {
+        assert!(!space.within(Vec3::ZERO, -1).any());
+        assert!(
+            level
+                .sweep_sphere(Vec3::ZERO, Vec3::ZERO, -2)
+                .first_hit()
+                .is_none()
+        );
+    }
+    let mut game = game(|scene| {
+        scene.rules(ask);
+    })?;
+    let before = game.digest();
+    let error = game
+        .step()
+        .expect_err("the invalid radius must refuse the rule");
+    assert_eq!(game.digest(), before);
+    assert_eq!(error.code(), "T0310");
+    let text = error.to_string();
+    assert!(text.contains("Space3d::within, radius"), "{text}");
+    #[cfg(feature = "dev")]
+    {
+        assert!(text.contains(&format!("{}:{LINE}:", file!())), "{text}");
+    }
+    Ok(())
+}

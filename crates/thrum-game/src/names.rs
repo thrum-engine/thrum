@@ -46,6 +46,15 @@ const MOVED: &[(&str, &str)] = &[
         "thrum::space::path::edit::Moving3d",
         "thrum::transform::Moving3d",
     ),
+    (
+        "thrum::space::filter::Layers",
+        "thrum::space::query::Layers",
+    ),
+    ("thrum::space::material::Feel", "thrum::solid_layer::Feel"),
+    (
+        "thrum::space::material::SolidLayer",
+        "thrum::solid_layer::SolidLayer",
+    ),
     ("thrum::space::layer::Layer", "thrum::space::Layer"),
     ("thrum::space::collider::Geometry", "thrum::space::Geometry"),
     (
@@ -146,6 +155,16 @@ mod tests {
     fn the_registered_player_and_bounds_keep_their_original_stream_names() {
         assert_eq!(type_name::<crate::Player>(), "thrum::player::Player");
         assert_eq!(type_name::<crate::Rect>(), "thrum::space::Rect");
+        assert_eq!(type_name::<crate::Layers>(), "thrum::space::query::Layers");
+    }
+
+    #[test]
+    fn level_materials_keep_their_nested_stream_names() {
+        type Tile = (Option<crate::SolidLayer>, [crate::space::material::Feel; 2]);
+        assert_eq!(
+            type_name::<Tile>(),
+            "(core::option::Option<thrum::solid_layer::SolidLayer>, [thrum::solid_layer::Feel; 2])"
+        );
     }
 
     #[test]
