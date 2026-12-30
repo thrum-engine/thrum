@@ -424,6 +424,12 @@ pub struct ForwardObservationPlaneLayout {
     pub format: wgpu::TextureFormat,
 }
 
+/// Active validated copy targets bound for one encoded frame.
+pub(crate) struct ActiveForwardObservation<'a> {
+    pub(crate) depth: Option<(&'a wgpu::Buffer, u64, ForwardObservationPlaneLayout)>,
+    pub(crate) identity: Option<(&'a wgpu::Buffer, u64, ForwardObservationPlaneLayout)>,
+}
+
 impl ForwardObservationPlaneLayout {
     /// Compute the padded copy layout for a 4-byte-per-texel observation plane
     /// (`Depth32Float` or `R32Uint`).

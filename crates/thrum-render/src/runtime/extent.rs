@@ -308,6 +308,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub fn admits_extent(&self, candidate: &PreparedExtent) -> bool {
         candidate.generation == self.generation
             && Arc::ptr_eq(&self.visual_owner, &candidate.owner)
+            && (candidate.contribution.is_none()
+                || (self.prepared.three_d().is_some() && self.contribution.is_some()))
             && match (&self.submitted_capture, &candidate.capture_owner) {
                 (Some(tap), Some(owner)) => tap.owns(owner),
                 (None, None) => true,
@@ -337,9 +339,14 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         }
         if let Some(prepared) = self.prepared.three_d() {
             let inputs = prepared.target_inputs();
+            let Some(active) = self.active.slots[0].target.three_d() else {
+                return false;
+            };
             for slot in &mut candidate.slots {
-                slot.target
-                    .share_view_history(&inputs, &self.active.slots[0].target);
+                let Ok(target) = slot.target.require_3d_mut() else {
+                    return false;
+                };
+                target.share_view_history(&inputs, active);
             }
         }
         self.take_extent(candidate, false)
@@ -357,18 +364,18 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .extend(previous.into_iter().filter(FrameSlot::is_pending));
         self.presenter = Some(candidate.presenter);
         self.surface_output_policy = candidate.output;
-        if let Some((views, replacement)) = candidate.contribution {
+        if let (Some((views, replacement)), Some(prepared), Some(contribution)) = (
+            candidate.contribution,
+            self.prepared.three_d_mut(),
+            self.contribution.as_deref_mut(),
+        ) {
             if let Some(views) = views {
-                self.prepared.publish_secondary_extent(views);
+                prepared.publish_secondary_extent(views);
             }
-            let contribution = self
-                .contribution
-                .as_deref_mut()
-                .expect("extent contribution owner");
             let graph = replacement.publish(contribution);
             let owners = crate::timing::ContributionOwners::of(contribution, &graph);
-            self.prepared.set_contribution_owners(owners);
-            self.prepared.set_effect_graph(graph);
+            prepared.set_contribution_owners(owners);
+            prepared.set_effect_graph(graph);
         }
         self.switch_capture_extent(candidate.capture);
         self.active.render_extent = candidate.extent;
@@ -417,7 +424,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .creations
             .region(CreationPhase::Transition, "resize-scene-surface");
         #[cfg(not(target_arch = "wasm32"))]
-        if self.prepared.traces() && self.prepared.secondary_view_count() != 0 {
+        if self.prepared.traces()
+            && let Some(scene) = self.prepared.three_d()
+            && scene.secondary_view_count() != 0
+        {
             let presenter = presenter
                 .refit(extent, extent)
                 .map_err(|error| FrameError::gpu("scene presenter resize", error))?;
@@ -433,7 +443,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     extent,
                     presenter: Some(&presenter),
                     frame: &frame,
-                    exposure: self.prepared.fallback_exposure(),
+                    exposure: scene.fallback_exposure(),
                 },
             )?;
             let contribution_prepared = staged.contribution.is_some();

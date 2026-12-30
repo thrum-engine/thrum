@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::recording::PassRecording;
-use super::{GraphTextures, RenderError, SCENE_FORMAT};
+use super::{RenderError, SCENE_FORMAT};
 use crate::binding;
 use crate::device::{PipelineDevice, PipelineInput};
 use crate::features::programs::Shader;
@@ -294,7 +294,7 @@ impl BloomTarget {
     pub(crate) fn new(
         device: &wgpu::Device,
         pipelines: &BloomPipelines,
-        textures: &GraphTextures,
+        textures: crate::graph::TextureLookup<'_>,
         resources: &BloomResources,
         input_view: &wgpu::TextureView,
         initial_intensity: f32,

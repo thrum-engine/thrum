@@ -2,12 +2,12 @@
 
 use crate::capabilities::LampShadowMethod;
 use crate::features::effect::declaration::EffectGraph;
+use crate::pass_key::PipelineRole;
 
 use super::{
-    AirShadowPrepared, Arc, AtmospherePrepared, BucketRoute, CasterCulling, CloudPrepared,
-    ContributionPasses, CullMode, DeviceContext, DirectionalLight, OffscreenTarget, PipelineKey,
-    PreparedSynthetic, SdrToneStage, StarPrepared, SyntheticView, TextureClasses, Vec3,
-    VisibilityPrepared, camera_culling::CountedSun, mesh_arena, mesh_route, packed_light_direction,
+    AirShadowPrepared, Arc, AtmospherePrepared, CasterCulling, CloudPrepared, ContributionPasses,
+    CullMode, DeviceContext, PipelineKey, SdrToneStage, StarPrepared, SyntheticView,
+    TextureClasses, VisibilityPrepared, camera_culling::CountedSun, mesh_arena, mesh_route,
     secondary, shadow, taau, temporal,
 };
 
@@ -92,6 +92,14 @@ pub(super) struct TargetSun {
 }
 
 impl TargetSun {
+    pub(super) fn from_shadow(shadow: &shadow::ShadowPrepared) -> Self {
+        Self {
+            samples: shadow.sample_buffer.clone(),
+            filter_sampler: shadow.filter_sampler.clone(),
+            maps: shadow.maps().clone(),
+        }
+    }
+
     pub(super) fn bindings(&self) -> super::forward::bindings::Sun<'_> {
         super::forward::bindings::Sun {
             samples: &self.samples,
@@ -110,282 +118,6 @@ impl SyntheticTargetInputs {
             .and_then(|native| native.for_whole_pictures())
         {
             self.native = Some(provider);
-        }
-    }
-}
-
-impl PreparedSynthetic {
-    pub(crate) fn target_inputs(&self) -> SyntheticTargetInputs {
-        SyntheticTargetInputs {
-            view_id: self.view_id,
-            capabilities: self.capabilities.clone(),
-            key: self.key,
-            owner: Arc::clone(&self.owner),
-            native: self.native.clone(),
-            temporal_inputs: self.temporal_inputs,
-            temporal: self.temporal.clone(),
-            taau: self.taau.clone(),
-            cloud: self.cloud.clone(),
-            sun_path: self.sun_path.is_some(),
-            classes: self.classes.clone(),
-            view_sheet: self.monitors.is_some(),
-            row_base_colour_slots: self
-                .row_materials
-                .as_ref()
-                .map_or(0, super::mesh_rows::material::RowMaterials::import_count),
-            mesh_buffers: self.mesh_arena.buffers().expect("prepared arena").clone(),
-            ray_demand: self.mesh_arena.ray_demand(),
-            ray_structure: self.ray_structure.is_some(),
-            ray_tree: self.ray_tree.is_some(),
-            ray_hit_radiance: self.hit_radiance.is_some(),
-            probe_volume: self.probe_volume.is_some(),
-            traced_view: self.traced_view.is_some(),
-            traced_reflection_view: self.traced_reflection_view.is_some(),
-            uses_shadow_rays: self.uses_shadow_rays(),
-            lamp_maps: self.shadow_selection.lamps,
-            screen_occlusion: self
-                .screen_occlusion
-                .as_ref()
-                .map(|screen| screen.pipelines.clone()),
-            bloom: self.bloom.clone(),
-            eye: self.eye.clone(),
-            screen_reflection: self
-                .screen_reflection
-                .as_ref()
-                .map(|screen| screen.pipelines.clone()),
-            ambient: self
-                .ambient
-                .as_ref()
-                .map(|ambient| ambient.pipelines().clone()),
-            soft_sun: self.soft_sun.as_ref().map(|soft| soft.pipelines().clone()),
-            bucket_route: self.bucket_route.as_ref().map(BucketRoute::target_members),
-            surfaces: self
-                .surfaces
-                .as_ref()
-                .map(|surfaces| surfaces.lighting().clone()),
-            marks: self.marks.clone(),
-            caster_culling: self
-                .caster_culling
-                .as_ref()
-                .map(|(culling, _)| culling.clone()),
-            display: self.display.clone(),
-            interface_inputs: self.interface_inputs.clone(),
-            view_layout: (*self.view_layout).clone(),
-            view_buffer: self.view_uniform.buffer().clone(),
-            view_sample: self.view_sample,
-            pending_view: self.pending_view,
-            frame_revision: self.frame_revision,
-            directional_buffer: self.directional_buffer.clone(),
-            environment_light: self.environment_light.clone(),
-            cluster_bounds_bytes: self
-                .cluster_compute
-                .as_ref()
-                .map(|compute| compute.bounds.size()),
-            exposure_samples: self.exposure.samples.clone(),
-            instance_buffer: self.instance_upload.buffer().clone(),
-            history_serials: self.history.serial_buffer().clone(),
-            material_bytes: self.material_bytes,
-            instance_bytes: self.instance_bytes,
-            instance_count: self.instance_count,
-            local_light_bytes: self.local_light_bytes,
-            cluster_head_bytes: self.cluster_head_bytes,
-            cluster_index_bytes: self.cluster_index_bytes,
-            shadow: self.shadow.as_ref().map(|shadow| TargetSun {
-                samples: shadow.sample_buffer.clone(),
-                filter_sampler: shadow.filter_sampler.clone(),
-                maps: shadow.maps().clone(),
-            }),
-            sun_cascade_count: self.shadow_cascade_count(),
-            sun_outline_count: self.shadow_outline_count(),
-            near_suns: self
-                .shadow
-                .as_ref()
-                .map_or(0, super::ShadowPrepared::near_views),
-            air_shadow: self.air_shadow.clone(),
-            atmosphere: self.atmosphere.clone(),
-            contribution_passes: self.contribution_passes,
-            effect_graph: self.effect_graph.clone(),
-            visibility: self.visibility.clone(),
-            stars: self.stars.clone(),
-            secondary: self.secondary.slots().to_vec(),
-        }
-    }
-
-    pub(super) fn update_auxiliary_history(
-        &mut self,
-        queue: &wgpu::Queue,
-        target: &OffscreenTarget,
-        view: &SyntheticView,
-        drawn: [u32; 2],
-        output: [u32; 2],
-        light_data: &DirectionalLight,
-    ) {
-        let history_valid = self.history.candidate_identity(view.history_reset())[1] != 0;
-        if let Some(taau) = &target.taau {
-            taau.update(
-                queue,
-                [view, &self.view_sample],
-                history_valid,
-                self.lamps_jumped,
-                drawn,
-                output,
-            );
-        }
-        if let Some((soft, target)) = self.soft_sun.as_mut().zip(target.soft_sun.as_ref()) {
-            soft.update(
-                queue,
-                target,
-                (view, &self.view_sample),
-                drawn,
-                history_valid,
-                packed_light_direction(light_data),
-            );
-        }
-        if let Some((ambient, target)) = self.ambient.as_mut().zip(target.ambient.as_ref()) {
-            ambient.update(
-                queue,
-                target,
-                (view, &self.view_sample),
-                drawn,
-                history_valid,
-            );
-        }
-        if let Some((screen, target)) = self
-            .screen_occlusion
-            .as_mut()
-            .zip(target.screen_occlusion.as_ref())
-        {
-            screen.update(
-                queue,
-                target,
-                (view, &self.view_sample),
-                drawn,
-                history_valid,
-            );
-        }
-        if let Some((reflections, target)) = self
-            .screen_reflection
-            .as_mut()
-            .zip(target.screen_reflection.as_ref())
-        {
-            reflections.update(
-                queue,
-                target,
-                (view, &self.view_sample),
-                drawn,
-                history_valid,
-            );
-        }
-        if let Some(probes) = self.probe_volume.as_mut() {
-            let camera = Vec3::from(view.camera_position());
-            let seat = self.view_id.audience().trailing_zeros() as usize;
-            let sky = (
-                Vec3::from_slice(&light_data.direction_to_light[..3]),
-                Vec3::from_slice(&light_data.irradiance[..3]),
-                self.atmosphere
-                    .as_ref()
-                    .map_or([0.0; 2], AtmospherePrepared::overlay_state)
-                    .into(),
-            );
-            if let Some(eyes) = self.shadow_pool.for_seat(seat) {
-                if self.shadow_pool.is_driver(seat) {
-                    let metal = cfg!(target_os = "macos")
-                        && self.capabilities.adapter().backend == wgpu::Backend::Metal;
-                    let quality = probes.settings.knobs()[0].value;
-                    if probes.held()
-                        && !view.camera_cut()
-                        && !self.shadow_pool.due(seat, quality, metal)
-                    {
-                        probes.borrow(queue, camera);
-                        return;
-                    }
-                    let budget = self.shadow_pool.updates(quality, metal);
-                    probes.update_cluster(
-                        queue,
-                        camera,
-                        eyes.probes.center,
-                        view.camera_cut(),
-                        sky,
-                        budget,
-                    );
-                } else {
-                    probes.borrow(queue, camera);
-                }
-            } else {
-                probes.update(queue, camera, view.camera_cut(), sky);
-            }
-        }
-    }
-
-    /// Advance retained camera, transform and exposure sides after successful submission.
-    pub fn commit_frame(&mut self) {
-        if let Some(atmosphere) = self.atmosphere.as_mut() {
-            atmosphere.commit();
-        }
-        if let Some(shadow) = &self.shadow {
-            shadow.kept().submitted();
-        }
-        if let Some(structure) = &mut self.ray_structure {
-            structure.submitted();
-        }
-        if let Some(lamps) = &mut self.lamp_shadows {
-            lamps.submitted();
-        }
-        if let Some(view) = self.pending_view.take() {
-            if self.view_id == crate::history::RenderViewId::PRIMARY {
-                self.shadow_pool.submitted();
-            }
-            self.view_sample = view;
-            self.jitter_phase = (self.phase_of(&view) + 1) % super::view::JITTER_FRAMES;
-            self.history.submitted();
-            if let Some(soft) = self.soft_sun.as_mut() {
-                soft.submitted();
-            }
-            if let Some(ambient) = &mut self.ambient {
-                ambient.submitted();
-            }
-            if let Some(screen) = &mut self.screen_occlusion {
-                screen.submitted();
-            }
-            if let Some(reflections) = &mut self.screen_reflection {
-                reflections.submitted();
-            }
-            if let Some(probes) = &mut self.probe_volume {
-                probes.submitted();
-            }
-        }
-    }
-
-    /// Have a detached capture read the light that the probes hold, and leave it for the picture after
-    /// it. `cut` says that they may hold another place's.
-    pub(crate) fn hold_probes(&mut self, cut: bool) {
-        if let Some(probes) = &mut self.probe_volume {
-            probes.hold(cut);
-        }
-    }
-
-    /// Draw the Sun's maps whole in the next picture.
-    pub(crate) fn forget_sun_maps(&self) {
-        if let Some(shadow) = &self.shadow {
-            shadow.kept().forget();
-        }
-    }
-
-    /// Reset temporal correspondence when the authoritative world or replay
-    /// timeline changes. A later submitted view establishes fresh history.
-    pub fn synchronize_history(&mut self, queue: &wgpu::Queue, epoch: u128, timeline: u64) {
-        let source = (epoch, timeline);
-        if self.history_source != Some(source) {
-            self.history.reset(queue);
-            self.forget_sun_maps();
-            if self
-                .shadow_pool
-                .is_driver(self.view_id.audience().trailing_zeros() as usize)
-                && let Some(probes) = &mut self.probe_volume
-            {
-                probes.invalidate();
-            }
-            self.history_source = Some(source);
         }
     }
 }
@@ -417,5 +149,55 @@ impl SyntheticTargetInputs {
         self.visibility
             .as_ref()
             .map_or(CullMode::Direct, VisibilityPrepared::mode)
+    }
+}
+
+impl SyntheticTargetInputs {
+    pub(super) fn exposure_key(&self) -> PipelineKey {
+        PipelineRole::Exposure.key(self.key)
+    }
+
+    pub(super) fn display_key(&self) -> PipelineKey {
+        PipelineRole::Display.key(self.key)
+    }
+    /// A Sun cascade or the horizon height map.
+    pub(super) fn shadow_key(&self, index: u32) -> PipelineKey {
+        match index {
+            0 => PipelineRole::ShadowNear,
+            1 => PipelineRole::ShadowFar,
+            index if index as usize == shadow::HEIGHT_LAYER => PipelineRole::HorizonHeights,
+            index => PipelineRole::SunCascade(index),
+        }
+        .key(self.key)
+    }
+    /// The Sun caster cull, on the bucket route in culled camera modes.
+    pub(super) fn caster_cull_key(&self) -> PipelineKey {
+        PipelineRole::CasterCull.key(self.key)
+    }
+    pub(super) fn air_shadow_key(&self) -> PipelineKey {
+        PipelineRole::AirShadow.key(self.key)
+    }
+    pub(super) fn cluster_key(&self) -> PipelineKey {
+        PipelineRole::Cluster.key(self.key)
+    }
+    pub(super) fn history_key(&self) -> PipelineKey {
+        PipelineRole::History.key(self.key)
+    }
+}
+impl SyntheticTargetInputs {
+    pub(super) fn validate_target_extent(
+        &self,
+        [width, height]: [u32; 2],
+    ) -> Result<(), super::RenderError> {
+        let limits = self.capabilities.limits();
+        if width == 0
+            || height == 0
+            || width > limits.max_texture_dimension_2d
+            || height > limits.max_texture_dimension_2d
+            || (self.shadow.is_some() && shadow::SIZE > limits.max_texture_dimension_2d)
+        {
+            return Err(super::RenderError::TargetExtent);
+        }
+        Ok(())
     }
 }

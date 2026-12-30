@@ -18,12 +18,13 @@ use crate::command_recording::{self, Clock};
 pub use crate::command_recording::{CommandRecording, NativeRecording, RecordingSpan};
 use crate::contribution::{ContributionPasses, FeatureEntry};
 use crate::features::frame_timing::SceneTimingLayout;
+use crate::runtime_host::renderer::{FrameTarget, PreparedRenderer};
 use crate::{
     capabilities::DeviceContext,
     capabilities::culling::{CullMode, CullingReason, CullingSelection},
     error::RenderError,
     extract::{ExtractReport, RenderExtractor, SourceTick},
-    history::RenderViewId,
+    history::{RenderViewId, ViewDiscontinuity},
     render_config::scale::RenderScale,
     resources::presentation::{PresentError, PresentationBinding, SurfacePresenter},
     resources::{
@@ -31,12 +32,11 @@ use crate::{
         readback::{CaptureSource, PixelReadback},
     },
     synthetic::{
-        CullingCounts, FrameLighting, OffscreenTarget, PictureRows, PreparedSynthetic,
-        SceneApplyReport, SyntheticScene, SyntheticView, ViewDiscontinuity, ViewStorage,
+        FrameLighting, OffscreenTarget, PreparedSynthetic, SceneApplyReport, SyntheticScene,
+        SyntheticView, ViewStorage,
     },
     timing::{FrameCounters, GpuTimings, TimingFrame, TimingRecords, TimingStats},
 };
-use preparation::{FrameTarget, PreparedRenderer};
 use thrum_core::sim::{WorldAdvance, WorldPublication};
 
 use crate::device::creation;
@@ -55,9 +55,10 @@ mod extent_transition;
 mod frame_timing;
 mod monitors;
 mod panes;
-pub use frame_timing::NumberedFrameAdmission;
+mod reports;
+pub use reports::NumberedFrameAdmission;
 #[cfg(target_os = "macos")]
-pub use frame_timing::{FrameSlotObservation, FrameSlotPoll};
+pub use reports::{FrameSlotObservation, FrameSlotPoll};
 mod governor;
 mod interface;
 #[cfg(not(target_arch = "wasm32"))]
@@ -69,9 +70,11 @@ pub use crate::error::frame::{DriveReport, FrameError, SurfaceFault};
 pub use crate::monitor::TemporalMode;
 pub use crate::resources::materials::MaterialRows;
 pub use crate::resources::presentation::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
-pub use governor::GovernorFrame;
+mod sample;
+pub use crate::runtime_host::input::{SceneFrame, SceneSource, SpriteSceneRequests};
 use interface::prepare_interface;
 pub use picture_part::PicturePart;
+pub use sample::{FrameOutput, FrameSample, GovernorFrame, SubmittedFrameClock};
 mod native_provider;
 mod preparation;
 mod presentation;
@@ -120,10 +123,6 @@ pub use world::{FrameWorld, IdleReadiness, PresentationActivity};
 
 use crate::device::GPU_WAIT;
 use crate::graph::IN_FLIGHT;
-// A native governor can have one detached timing report per render slot.
-// Released browser targets can also have one stored report per render slot.
-const COMPLETED_REPORTS: usize = 2 * IN_FLIGHT;
-
 /// A submitted capture of one committed endpoint, owned by the caller until
 /// [`RenderWorld::try_finish_capture`] returns its pixels. It retains its own
 /// readback and belongs to the recording host's device generation.
@@ -153,205 +152,6 @@ impl PendingCapture {
     pub fn extent(&self) -> [u32; 2] {
         self.extent
     }
-}
-
-/// Game-owned mapping from committed schema to the prepared renderer.
-pub trait SceneSource<P> {
-    /// Local cameras sharing one world and display. The first is primary.
-    fn local_views(&self) -> u8 {
-        1
-    }
-
-    /// Start one display sample, before any camera reads its screen.
-    fn begin_views(&mut self, _window: [u32; 2]) {}
-
-    /// Sample visible in-world cameras once for this display sample.
-    /// # Errors
-    /// Refuses a missing mount or a duplicate camera identity.
-    fn monitors(
-        &self,
-        _source: SourceTick,
-        _alpha: f32,
-        _window: [u32; 2],
-    ) -> Result<crate::monitor::Monitors, FrameError> {
-        Ok(crate::monitor::Monitors::default())
-    }
-
-    /// Reveal this slot only after the new camera's picture is on the queue.
-    fn monitor_submitted(&self, _slot: usize) {}
-
-    /// Select a screen before sampling its camera, rows, UI and immediate draws.
-    fn select_view(&mut self, _seat: u8) {}
-
-    /// Extract immutable game values into retained renderer columns.
-    fn extract(&self, into: &mut RenderExtractor, page: &P) -> ExtractReport;
-    /// Sample game camera and lighting policy for a presentation endpoint.
-    /// # Errors
-    /// Refuses invalid presentation values without changing world authority.
-    fn frame(
-        &self,
-        source: SourceTick,
-        alpha: f32,
-        extent: [u32; 2],
-        lighting: Option<FrameLighting>,
-    ) -> Result<SceneFrame, FrameError>;
-
-    /// Supply the camera and lighting for 3D host creation, resize and device replacement.
-    /// Sources with picture callbacks can answer without running them.
-    /// # Errors
-    /// Refuses invalid presentation values without changing world authority.
-    fn scene_view(
-        &self,
-        source: SourceTick,
-        alpha: f32,
-        extent: [u32; 2],
-        lighting: Option<FrameLighting>,
-    ) -> Result<SceneFrame, FrameError> {
-        self.frame(source, alpha, extent, lighting)
-    }
-
-    /// Map the committed publication to world sprite rows.
-    fn extract_sprites(&self, _into: &mut crate::sprite::SpriteSink<'_>, _page: &P) {}
-
-    /// Sample the game's unjittered 2D view and frame rows on the physical pixel grid.
-    /// # Errors
-    /// Refuses a missing or invalid game presentation policy.
-    fn sprites(
-        &self,
-        _source: SourceTick,
-        _alpha: f32,
-        _extent: [u32; 2],
-    ) -> Result<crate::sprite::SpriteFrame<'_>, FrameError> {
-        Err(FrameError::Render(RenderError::MissingSpriteSource))
-    }
-
-    /// Supply the camera for 2D host creation, resize and device replacement.
-    /// Sources with picture callbacks can validate the view without running them.
-    /// # Errors
-    /// Refuses a missing or invalid 2D view.
-    fn sprite_view(
-        &self,
-        source: SourceTick,
-        alpha: f32,
-        extent: [u32; 2],
-    ) -> Result<crate::sprite::SpriteView, FrameError> {
-        Ok(self.sprites(source, alpha, extent)?.view)
-    }
-
-    /// Sample one encoded 2D picture at the draw's publication and alpha.
-    /// The source can refill its frame rows and appearance changes before lending them to the host.
-    /// Submission and discard reuse that encoding.
-    /// # Errors
-    /// Refuses a missing or invalid game presentation policy.
-    fn sprite_picture(
-        &mut self,
-        source: SourceTick,
-        alpha: f32,
-        extent: [u32; 2],
-    ) -> Result<crate::sprite::SpritePicture<'_>, FrameError> {
-        Ok(self.sprites(source, alpha, extent)?.into())
-    }
-    /// Declare embedded sheets and capacity for the post-display interface stage.
-    fn interface_config(&self) -> Option<crate::sprite::InterfaceConfig> {
-        None
-    }
-
-    /// Sample an immutable paint list for this output. Reuse its row allocation while it is unchanged.
-    fn paint_list(&mut self, _extent: [u32; 2]) -> Option<crate::sprite::PaintList> {
-        None
-    }
-
-    /// Active and prepared paint lists, in that order, sampled with the same values.
-    fn paint_lists(&mut self, extent: [u32; 2]) -> [Option<crate::sprite::PaintList>; 2] {
-        [self.paint_list(extent), None]
-    }
-
-    /// Sample positions/intensities into the prepared local-light slice using
-    /// the same committed endpoint and alpha as the view. Keep the prepared
-    /// capacity and valid photometric values; the source remains their owner.
-    fn sample_local_lights(
-        &self,
-        _source: SourceTick,
-        _alpha: f32,
-        _lights: &mut [crate::lighting::lamps::SyntheticPointLight],
-    ) {
-    }
-
-    /// Sample the scene's material table for this picture. The slice is the
-    /// prepared table and holds what the last picture left, so write only the
-    /// rows that change. Its length is the capacity the scene declared
-    /// ([`SyntheticScene::reserve_materials`]). A changed row is uploaded with
-    /// the picture, and rays that hit it see the same values. A row the renderer
-    /// cannot shade goes back to its last valid value and is counted among the
-    /// frame's dropped rows. Light can pass through a surface
-    /// ([`MaterialRecord::transmission`](crate::abi::MaterialRecord::transmission))
-    /// only if some material of the prepared scene lets it.
-    fn sample_materials(
-        &self,
-        _source: SourceTick,
-        _alpha: f32,
-        _materials: &mut [crate::abi::MaterialRecord],
-    ) {
-    }
-
-    /// Sample just the material rows this picture touches. A source that
-    /// keeps its own changes can override this in place of [`Self::sample_materials`].
-    /// The default checks the whole slice after calling that method.
-    fn sample_material_rows(&self, source: SourceTick, alpha: f32, rows: MaterialRows<'_>) {
-        self.sample_materials(source, alpha, rows.into_slice());
-    }
-
-    /// Place rows for this picture alone, after [`Self::frame`] has settled the
-    /// camera: things that follow the eye, or that a frame function moves
-    /// without waiting for a tick.
-    fn sample_rows(&self, _source: SourceTick, _alpha: f32, _rows: &mut PictureRows<'_>) {}
-
-    /// The pixel somebody asks about, of the picture that was just submitted. The question is
-    /// taken, and its answer comes to [`Self::picked`] a few pictures later. The source still
-    /// holds what that picture was drawn from, so it can note here what its things are.
-    fn pick_asked(&mut self) -> Option<crate::pick::PickAsk> {
-        None
-    }
-
-    /// An answer to [`Self::pick_asked`], or why there is none. One that is not the source's own
-    /// is given back, for [`RenderWorld::take_pick`].
-    fn picked(
-        &mut self,
-        _id: u64,
-        answer: Result<crate::pick::Picked, RenderError>,
-    ) -> Option<Result<crate::pick::Picked, RenderError>> {
-        Some(answer)
-    }
-
-    /// The things that somebody has marked, whose place on every picture the source is told.
-    fn marked(&mut self) -> Vec<crate::pick::Thing> {
-        Vec::new()
-    }
-
-    /// The boxes that [`Self::marked`] things fill on the last picture, whose size is `extent`, in
-    /// its pixels: left, top, right and bottom.
-    fn mark_boxes(&mut self, _extent: [u32; 2], _boxes: Vec<Option<[f32; 4]>>) {}
-}
-
-/// Requests shared launch controls may offer when selecting a 2D scene.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SpriteSceneRequests {
-    /// A request for temporal sampling.
-    pub temporal_sampling: bool,
-    /// An explicit camera culling selection.
-    pub culling: Option<CullMode>,
-    /// A requested reconstruction provider or explicitly disabled reconstruction.
-    pub reconstruction: crate::render_config::display::Reconstruction,
-    /// A requested camera chain stage, refused on 2D scenes.
-    pub camera_chain: crate::capabilities::CameraChainRequest,
-}
-
-/// One sampled camera/lighting input; resource updates belong to the executor.
-pub struct SceneFrame {
-    /// Checked camera and display exposure selected by the game.
-    pub view: SyntheticView,
-    /// Checked renderer lighting handoff.
-    pub lighting: FrameLighting,
 }
 
 impl FrameError {
@@ -397,193 +197,6 @@ fn surface_encode_outcome(
         }),
         None => Ok(()),
     }
-}
-
-/// Resolved window output policy for one generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FrameOutput {
-    /// Window backing grid when this generation was requested.
-    pub backing_extent: [u32; 2],
-    /// Prepared scale applied to the backing grid.
-    pub output_scale: RenderScale,
-    /// Drawable and reconstruction grid.
-    pub output_extent: [u32; 2],
-    /// The launch configuration selected the output scale.
-    pub output_scale_forced: bool,
-}
-
-impl FrameOutput {
-    /// An output grid with one output pixel per backing pixel.
-    #[must_use]
-    pub fn native(extent: [u32; 2]) -> Self {
-        Self {
-            backing_extent: extent,
-            output_scale: RenderScale::Native,
-            output_extent: extent,
-            output_scale_forced: false,
-        }
-    }
-
-    /// Whether the picture is always drawn at the output's own size.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn always_whole(&self) -> bool {
-        crate::governor::always_whole(self.output_scale)
-    }
-}
-
-/// One completed simulation-to-GPU frame. GPU pass values are absent when the
-/// adapter lacks timestamp queries or a timing readback fails. Callback time
-/// excludes deferred GPU completion and must not be added to GPU pass times.
-#[derive(Clone, Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "completed telemetry records independent clock, presentation and timing outcomes rather than a mutable state machine"
-)]
-pub struct FrameSample {
-    /// Last complete world tick used by the draw.
-    pub tick: u64,
-    /// GPU submission order; independent of the visual source tick.
-    pub submission_order: u64,
-    /// Candidate and predecessor serials packed from the submitted transform state.
-    pub history_identity: [u64; 2],
-    /// Halton phase packed for this submission, if the view was jittered.
-    pub jitter_phase: Option<u32>,
-    /// Pixel extent of the drawn scene subrectangle.
-    pub render_extent: [u32; 2],
-    /// Resolved output policy recorded with this frame.
-    pub output: FrameOutput,
-    /// Dynamic quality committed for this frame, if enabled.
-    pub governor: Option<GovernorFrame>,
-    /// Committed updates served in this host call, including catch-up work.
-    pub completed_ticks: u32,
-    /// Due updates still queued after this call.
-    pub queued_ticks: u32,
-    /// CPU time spent inside authoritative simulation callbacks.
-    pub tick_cpu: Duration,
-    /// CPU time for committed-world visit and render-column extraction.
-    pub extract_cpu: Duration,
-    /// Committed ticks newer than this view at submission.
-    pub visual_age_ticks: u32,
-    /// Fraction between the previous and current committed world ticks.
-    pub presentation_alpha: f32,
-    /// Presentation phase at observation plus lead; may exceed one.
-    pub display_phase: f32,
-    /// Host-clock timestamp supplied to this drive.
-    pub observation: Duration,
-    /// Lead consumed by this frame's clock sample.
-    pub presentation_lead: Duration,
-    /// False for endpoint-only clock states.
-    pub clock_interpolating: bool,
-    /// Host due time of this frame's tick, present only while interpolating.
-    pub tick_due_time: Option<Duration>,
-    /// Runner's requested target in the host-clock origin, when supplied.
-    pub platform_target: Option<Duration>,
-    /// Status measured by the host from the same observation as the lead.
-    pub lead_status: Option<crate::frame::TargetLeadStatus>,
-    /// CPU time for scene mapping, ABI packing and queue writes.
-    pub upload_cpu: Duration,
-    /// Nanoseconds within upload for live camera, local lights and cascade refit.
-    pub view_update_ns: u32,
-    /// CPU time through command encoding, finish, submit and completion registration.
-    pub encode_cpu: Duration,
-    /// Detailed command recording receipt for an explicit Mac diagnostic run.
-    pub command_recording: Option<Box<CommandRecording>>,
-    /// CPU wall time for this drive call, including nonblocking GPU polling.
-    /// Separate completed-report draining is outside this value.
-    pub wall: Duration,
-    /// CPU wall attributable to the render owner, without `surface_wait`. Inline
-    /// hosts exclude their tick callback; threaded hosts keep the rest of the
-    /// render callback's wall.
-    pub render_cpu: Duration,
-    /// Time within `wall` between encoding the scene and submitting it, which
-    /// the owner spends waiting for the display to hand over a drawable.
-    pub surface_wait: Duration,
-    /// The world's updates ran on a thread of their own, beside the picture.
-    pub world_threaded: bool,
-    /// Actual GPU durations keyed by executed graph pass name. `None` means
-    /// unsupported or unusable counters; optional absent passes have no entry.
-    pub gpu_pass_ns: Option<crate::timing::SceneGpuTimings>,
-    /// Dedicated Metal segment times, separate from wgpu query clock counters.
-    pub native_segment: Option<crate::resources::native::NativeSegment>,
-    /// GPU time for the optional surface blit, when it was submitted and timed.
-    pub gpu_present_ns: Option<f64>,
-    /// GPU time for a scene contribution's compute pass alone (already in forward), when one is
-    /// attached and timed.
-    pub gpu_contribution_ns: Option<f64>,
-    /// This frame also wrote an acquired platform surface.
-    pub surface_presented: bool,
-    /// Surface encode refusal, if the scene completed without presentation.
-    pub surface_fault: Option<SurfaceFault>,
-    /// The GPU frame completed but its optional timing batch was unusable.
-    pub timing_fault: bool,
-    /// Whether this frame requested GPU timestamps when it was encoded.
-    pub timing_requested: bool,
-    /// The camera culling mode the prepared renderer ran this frame with.
-    pub culling_mode: CullMode,
-    /// Preparation-time request and capability reason for this frame's generation.
-    pub culling_selection: CullingSelection,
-    /// Requested and resolved direct-light shadow methods.
-    pub shadow_selection: crate::capabilities::ShadowSelection,
-    /// Requested and resolved ambient occlusion.
-    pub ambient_occlusion: crate::capabilities::AmbientOcclusionSelection,
-    /// Instances camera culling drew, read back on completion without
-    /// timestamps. `None` for Direct, which lists nothing, and when the
-    /// readback failed.
-    pub camera_culling: Option<CullingCounts>,
-    /// Records whose changed ABI bytes were enqueued for upload.
-    pub uploaded_rows: u32,
-    /// Sprite pass measurements for a 2D scene.
-    pub sprites: Option<crate::sprite::SpriteFrameStats>,
-    /// Post-display interface work, when the host was prepared with an interface.
-    pub interface: Option<crate::sprite::InterfaceFrameStats>,
-    /// Queue payload bytes for this update.
-    pub uploaded_bytes: usize,
-    /// Accepted movers with valid adjacent-tick previous positions.
-    pub moving: u32,
-    /// Presentation samples, updates or local-light sources dropped.
-    pub dropped_presentation: u32,
-    /// Local-light references omitted from this prepared view after a cluster
-    /// exceeds its capacity. The fixed fixture prepares them once.
-    pub dropped_light_references: usize,
-    /// Authored presentation light channels clamped during CPU preparation.
-    /// Does not count scene colour clamps after GPU exposure.
-    pub clamped_light_channels: u32,
-    /// Cooked visual product used by this submitted frame, if selected.
-    pub visual_revision: Option<[u8; 32]>,
-}
-
-impl FrameSample {
-    /// Move GPU timing data into storage owned by this consumer.
-    ///
-    /// Call this before retaining a long history of frame samples. The host
-    /// publishes from a finite pool so short-lived samples need no allocation.
-    /// Detaching may allocate on the consumer's thread.
-    pub fn detach_gpu_timing(&mut self) {
-        if let Some(timing) = &mut self.gpu_pass_ns {
-            timing.detach();
-        }
-    }
-}
-
-/// Clock of a frame accepted for GPU submission, available before completion.
-#[derive(Clone, Copy, Debug)]
-pub struct SubmittedFrameClock {
-    /// Complete world tick used by the submitted view.
-    pub tick: u64,
-    /// Fraction between the previous and current committed ticks.
-    pub presentation_alpha: f32,
-    /// GPU submission order.
-    pub submission_order: u64,
-    /// Monotonic display time consumed when evaluating the world clock.
-    pub display_time: Duration,
-    /// Runner's requested target in the host-clock origin, when supplied.
-    pub platform_target: Option<Duration>,
-    /// Host observation that admitted the committed endpoint.
-    pub observation: Duration,
-    /// Host due time of the committed endpoint while interpolating.
-    pub tick_due_time: Option<Duration>,
-    /// Whether the submission wrote to the platform surface.
-    pub surface_presented: bool,
 }
 
 enum SlotState {
@@ -749,7 +362,7 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
 
     #[cfg(target_os = "macos")]
     slot_polls: Option<Vec<FrameSlotPoll>>,
-    completed: VecDeque<FrameSample>,
+    completed: reports::Completed,
     next_submission_order: u64,
     timing_stats: TimingStats,
     frame_counters: FrameCounters,
@@ -760,7 +373,6 @@ pub struct RenderWorld<W: FrameWorld, V: SceneSource<W::Page>> {
     native_failed_generation: Option<u64>,
     dropped_views: u64,
     dropped_stale_views: u64,
-    dropped_reports: u64,
     dropped_capture_rows: u64,
     endpoint_readbacks: u64,
     dropped_surface: u64,
@@ -1012,8 +624,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     #[cfg(not(target_arch = "wasm32"))]
     fn refuses_rays(&self) -> bool {
         self.contribution.is_some()
-            && self.prepared.ray_structure_selection()
-                == crate::capabilities::RayStructureSelection::UnsupportedContribution
+            && self.prepared.three_d().is_some_and(|scene| {
+                scene.ray_structure_selection()
+                    == crate::capabilities::RayStructureSelection::UnsupportedContribution
+            })
     }
 
     fn record_contribution_error(&mut self, error: &FrameError) {
@@ -1497,7 +1111,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
             #[cfg(target_os = "macos")]
             slot_polls: None,
-            completed: VecDeque::with_capacity(COMPLETED_REPORTS),
+            completed: reports::Completed::new(),
             next_submission_order: 0,
             timing_stats: TimingStats::default(),
             frame_counters: FrameCounters::default(),
@@ -1508,7 +1122,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             native_failed_generation: None,
             dropped_views: 0,
             dropped_stale_views: 0,
-            dropped_reports: 0,
             dropped_capture_rows: 0,
             endpoint_readbacks: 0,
             dropped_surface: 0,
@@ -1629,6 +1242,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 "visual candidate already published",
             ))?
             .prepared
+            .require_3d()?
             .ray_structure_selection();
         let queue = self.queue.clone();
         let extent = candidate
@@ -1641,7 +1255,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 "visual candidate already published",
             ))?;
             let capabilities = detached.prepared.capabilities().clone();
-            let exposure = detached.prepared.fallback_exposure();
+            let exposure = detached.prepared.require_3d()?.fallback_exposure();
             let presenter = self.presenter.take();
             let replacement = candidate.extent.as_ref().map(|(_, presenter)| presenter);
             let staged = self.stage_attached_3d_transition(
@@ -1667,7 +1281,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             }
             let (view, inherit_rows) = self.refresh_replacement(scene, &queue, &frame)?;
             if inherit_rows {
-                scene.prepared.commit_mesh_rows(&mut self.prepared);
+                scene
+                    .prepared
+                    .require_3d_mut()?
+                    .commit_mesh_rows(self.prepared.require_3d_mut()?);
             }
             preparation::ScenePublication::Legacy(
                 candidate.scene.take().ok_or(FrameError::InvalidState(
@@ -1720,36 +1337,26 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let authority = self.world.source();
         let alpha = self.presentation_alpha();
         let view = frame.view.with_history_reset(true);
+        let active = self.prepared.require_3d()?;
+        let prepared = replacement.prepared.require_3d_mut()?;
+        let target = replacement.slots[0].target.require_3d_mut()?;
         let previous = std::mem::replace(&mut self.scene.view, view);
-        replacement.prepared.inherit_submitted_view(&self.prepared);
+        prepared.inherit_submitted_view(active);
         let refreshed = (|| {
-            let inherit_rows = replacement
-                .prepared
-                .stage_mesh_rows(&self.prepared, queue)
+            let inherit_rows = prepared
+                .stage_mesh_rows(active, queue)
                 .map_err(|error| FrameError::gpu("replacement mesh rows", error))?;
-            replacement
-                .prepared
-                .synchronize_history(queue, authority.epoch, authority.timeline);
+            prepared.synchronize_history(queue, authority.epoch, authority.timeline);
             self.changed_slots.clear();
             let count = u32::try_from(self.scene.instances.len())
                 .map_err(|_| FrameError::InvalidState("scene instance slots exceed u32"))?;
             self.changed_slots.extend(0..count);
-            if let Some(prepared) = replacement.prepared.three_d_mut() {
-                prepared.follow_meshes(&self.scene.instances, &self.changed_slots);
-            }
+            prepared.follow_meshes(&self.scene.instances, &self.changed_slots);
             // Fit current view/cascades before instance packing uses caster bounds.
-            replacement
-                .prepared
-                .update_frame(
-                    queue,
-                    &mut replacement.slots[0].target,
-                    &self.scene,
-                    frame.lighting,
-                    alpha,
-                )
+            prepared
+                .update_frame(queue, target, &self.scene, frame.lighting, alpha)
                 .map_err(|error| FrameError::gpu("replacement frame", error))?;
-            replacement
-                .prepared
+            prepared
                 .upload_instances(queue, &self.scene.instances, &self.changed_slots)
                 .map_err(|error| FrameError::gpu("replacement full upload", error))?;
             Ok((view, inherit_rows))
@@ -2122,6 +1729,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.commit_qualities();
         let mesh_reset = self
             .prepared
+            .require_3d_mut()?
             .record_mesh_rows(&self.queue)
             .map_err(|error| FrameError::gpu("mesh row update", error))?;
         self.request_history_reset(mesh_reset);
@@ -2149,12 +1757,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         #[cfg(target_arch = "wasm32")]
         let view = &frame_scene.view;
         self.scene.view = self.view_with_history_reset(view).with_render_scale(scale);
-        self.prepared
-            .synchronize_history(&self.queue, authority.epoch, authority.timeline);
+        let prepared = self.prepared.require_3d_mut()?;
+        prepared.synchronize_history(&self.queue, authority.epoch, authority.timeline);
         let view_update_start = Instant::now();
-        if let Err(error) = self.prepared.update_frame(
+        if let Err(error) = prepared.update_frame(
             &self.queue,
-            &mut self.active.slots[slot_index].target,
+            self.active.slots[slot_index].target.require_3d_mut()?,
             &self.scene,
             lighting,
             frame.presentation_alpha,
@@ -2163,7 +1771,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             return Err(FrameError::gpu("live view update", error));
         }
         let view_update_cpu = view_update_start.elapsed();
-        let uploaded = match self.prepared.upload_instances(
+        let uploaded = match prepared.upload_instances(
             &self.queue,
             &self.scene.instances,
             &self.changed_slots,
@@ -2177,16 +1785,16 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.upload_reset_pending = false;
         let upload_cpu = upload_start.elapsed();
         let visual_revision = self.visual_revision;
-        self.prepared
-            .set_effect_time(crate::contribution::EffectTime {
-                epoch: frame.source.epoch,
-                timeline: frame.source.timeline,
-                tick: frame.source.tick,
-                tick_duration: self.world.tick_duration(),
-                alpha: frame.presentation_alpha,
-                display_phase: frame.display_phase,
-                capture: false,
-            });
+        prepared.set_effect_time(crate::contribution::EffectTime {
+            epoch: frame.source.epoch,
+            timeline: frame.source.timeline,
+            tick: frame.source.tick,
+            tick_duration: self.world.tick_duration(),
+            alpha: frame.presentation_alpha,
+            display_phase: frame.display_phase,
+            capture: false,
+        });
+        let prepared = self.prepared.require_3d()?;
         Ok(Some(PreparedSample {
             sample: FrameSample {
                 tick: frame.source.tick,
@@ -2199,11 +1807,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 platform_target: self.platform_target,
                 lead_status: self.lead_status,
                 submission_order: 0,
-                history_identity: self.prepared.history_identity(),
-                jitter_phase: self
-                    .prepared
-                    .three_d()
-                    .and_then(PreparedSynthetic::pending_jitter_phase),
+                history_identity: prepared.history_identity(),
+                jitter_phase: prepared.pending_jitter_phase(),
                 render_extent: scale.extent(self.active.extent()),
                 output: self.frame_output(),
                 governor: self.governor_frame(),
@@ -2229,10 +1834,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 timing_fault: false,
                 native_segment: None,
                 timing_requested: self.timing_requested || self.governor.is_some(),
-                culling_mode: self.prepared.camera_culling(),
-                culling_selection: self.prepared.culling_selection(),
-                shadow_selection: self.prepared.shadow_selection(),
-                ambient_occlusion: self.prepared.ambient_occlusion_selection(),
+                culling_mode: prepared.camera_culling(),
+                culling_selection: prepared.culling_selection(),
+                shadow_selection: prepared.shadow_selection(),
+                ambient_occlusion: prepared.ambient_occlusion_selection(),
                 camera_culling: None,
                 sprites: None,
                 interface: None,
@@ -2246,11 +1851,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                         + dropped_invalid
                         + dropped_picture
                         + uploaded.dropped_invalid
-                        + self.prepared.dropped_light_sources(),
+                        + prepared.dropped_light_sources(),
                 )
                 .unwrap_or(u32::MAX),
-                dropped_light_references: self.prepared.dropped_light_references(),
-                clamped_light_channels: u32::try_from(self.prepared.presentation_light_clamps())
+                dropped_light_references: prepared.dropped_light_references(),
+                clamped_light_channels: u32::try_from(prepared.presentation_light_clamps())
                     .unwrap_or(u32::MAX),
                 visual_revision,
             },
@@ -2261,8 +1866,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
 
     /// Let this frame take the qualities that were asked for since the last one.
     fn commit_qualities(&mut self) {
-        self.prepared.commit_part_qualities();
         if let Some(scene) = self.prepared.three_d_mut() {
+            scene.commit_part_qualities();
             scene.commit_atmosphere_quality();
             scene.commit_sun_penumbra_quality();
             scene.commit_ambient_quality();

@@ -226,9 +226,9 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
             host.upload_reset_pending,
         );
         let before = (
-            host.completed.len(),
+            host.completed.pending().len(),
             host.next_submission_order,
-            host.dropped_reports,
+            host.dropped_reports(),
             host.source.frames.get(),
             host.world.publication_calls,
             host.scene.instances[0].current,
@@ -278,9 +278,9 @@ fn destroyed_device_with_pending_work_does_not_block_authority_or_touch_presenta
         );
         assert_eq!(
             (
-                host.completed.len(),
+                host.completed.pending().len(),
                 host.next_submission_order,
-                host.dropped_reports,
+                host.dropped_reports(),
                 host.source.frames.get(),
                 host.world.publication_calls,
                 host.scene.instances[0].current

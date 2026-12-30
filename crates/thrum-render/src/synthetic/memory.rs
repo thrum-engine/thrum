@@ -8,11 +8,11 @@ impl OffscreenTarget {
     /// histories, feature resources and camera-independent shadows.
     pub(crate) fn tally_transient(&self, tally: &mut MemoryTally) {
         let named = [
-            ("depth", Some(&self.ids.depth)),
-            ("scene light", Some(&self.ids.scene)),
-            ("motion", Some(&self.ids.motion)),
-            ("reactive mask", Some(&self.ids.reactive)),
-            ("display output", Some(&self.ids.output)),
+            ("depth", Some(&self.plan.ids.depth)),
+            ("scene light", Some(&self.plan.ids.scene)),
+            ("motion", Some(&self.plan.ids.motion)),
+            ("reactive mask", Some(&self.plan.ids.reactive)),
+            ("display output", Some(&self.plan.ids.output)),
         ];
         for (name, resource) in named {
             if let Some(texture) = resource.and_then(|id| self.textures.texture(id)) {

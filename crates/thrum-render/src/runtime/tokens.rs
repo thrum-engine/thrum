@@ -345,7 +345,10 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
                 history: None,
             });
         }
-        let target = &host.active.slots[ready.recorded.slot_index].target;
+        let target = host.active.slots[ready.recorded.slot_index]
+            .target
+            .three_d()?;
+        let prepared = host.prepared.three_d()?;
         let (target_textures, target_bytes) = target.texture_allocation();
         Some(super::FrameExtent {
             target_textures,
@@ -353,9 +356,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> EncodedFrame<'_, W, V> {
             attachments: target.attachment_extents(),
             forward_rect: target.forward_rect(),
             reconstruction: target.reconstruction_extent(),
-            history: host.prepared.temporal_history_key().map(|key| key.extent),
+            history: prepared.temporal_history_key().map(|key| key.extent),
             view_projection: host.scene.view.view_proj_columns(),
-            previous_view_projection: host.prepared.submitted_view_projection(),
+            previous_view_projection: prepared.submitted_view_projection(),
             source,
             destination: presenter.extent(),
             viewport,

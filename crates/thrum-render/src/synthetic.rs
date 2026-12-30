@@ -21,19 +21,17 @@ use crate::features::frame::{ContributionFrame, ContributionPasses};
 use crate::features::surface::{SceneSurface, SurfaceParts};
 use crate::graph::{
     CompiledPass, GraphColorAttachment, GraphDepthAttachment, GraphTextures, PipelineKey,
-    ResourceId,
 };
 use crate::graph_record::{ExecutableGraph, RecordFamily};
-use crate::pass_key::PipelineRole;
 use crate::timing::GpuTimings;
+pub use crate::visibility::CullingCounts;
 use crate::visibility::casters::{CasterCulling, CasterInputs};
 use crate::visibility::{VisibilityPrepared, VisibilityTarget};
-pub use camera_culling::{CountedFrame, CullingCounts};
+pub use camera_culling::CountedFrame;
 use glam::Vec3;
 pub(crate) use raytrace::RayMotion;
 pub use raytrace::{HitRadianceProducts, RayNormals, RayShape};
 use std::sync::Arc;
-use wgpu::util::DeviceExt;
 
 mod after_opaque;
 mod air_shadow;
@@ -43,6 +41,7 @@ mod cluster;
 mod cluster_gpu;
 #[cfg(feature = "creation-counters")]
 mod cluster_probe;
+mod commit;
 #[cfg(feature = "creation-counters")]
 pub use cluster_probe::LightListProbe;
 mod camera;
@@ -51,7 +50,6 @@ pub(crate) mod camera_eye;
 mod contributed;
 pub(crate) mod display;
 pub(crate) mod exposure;
-use crate::resources::readback::CaptureLayout;
 mod forward;
 mod forward_observation;
 mod memory;
@@ -64,7 +62,9 @@ pub use crate::features::observation::{
     IDENTITY_COLOR_FORMATS, IDENTITY_COLOR_TARGETS, IDENTITY_FORMAT, select_forward_observation,
     select_forward_observation_for_capabilities,
 };
-use forward_observation::{ActiveForwardObservation, ForwardObservationTarget, ObservationVariant};
+mod variants;
+use crate::features::observation::ActiveForwardObservation;
+use variants::{ForwardObservationTarget, ScenePlan, TargetResources};
 mod frame_stats;
 mod history_gpu;
 pub mod laid;
@@ -94,10 +94,12 @@ pub(crate) use raytrace::RetainedRayMeshes;
 pub use raytrace::{RayBuildProbe, RayBuildSample, RayStructureInstance};
 mod readback;
 pub use crate::render_config::scale::RenderScale;
+mod effect_recording;
 mod history_images;
 mod inspection;
 mod ray_scene;
 mod receivers;
+mod recorders;
 mod recording;
 #[cfg(feature = "creation-counters")]
 mod scale_witness;
@@ -134,7 +136,7 @@ mod view_uniform;
 pub use crate::render_config::display::MetalFxProbe;
 pub use crate::render_config::display::{DisplayOverlay, Reconstruction, SdrToneMap};
 pub(crate) use crate::resources::native::NativeFrame;
-use crate::resources::native::{NativeBinding, NativeGraph, NativeProvider};
+use crate::resources::native::{NativeBinding, NativeProvider};
 pub use crate::resources::native::{
     NativeOutcome, NativeProviderReport, NativeSegment, NativeTwinSelection, TwinReason,
 };
@@ -169,7 +171,6 @@ use stars::{StarPrepared, StarTarget};
 pub use upload::InstanceUploadReport;
 use upload::{InstanceUpload, PackedInstances};
 pub use view::SyntheticView;
-pub(crate) use view::ViewDiscontinuity;
 use view::{AUX_BYTES, Projection, VIEW_BYTES};
 
 use crate::error::RenderError;
@@ -548,7 +549,7 @@ impl SceneContext<'_> {
             view: &self.target.view,
             exposure_side: self.exposure_side,
         };
-        if std::ptr::eq(self.graph_ids, &raw const self.target.ids) {
+        if std::ptr::eq(self.graph_ids, &raw const self.target.plan.ids) {
             self.prepared.display.encode(
                 self.encoder,
                 self.generation,
@@ -774,20 +775,6 @@ impl PreparedSynthetic {
     pub fn presentation_light_clamps(&self) -> usize {
         self.presentation_light_clamps
     }
-    /// Timestamped scene passes in this scene's compiled graph: the most render
-    /// and compute passes any of its day, night, scene or readback variants
-    /// holds. The surface consumer is counted by its presenter. Zero only when
-    /// the graph does not compile, which timing refuses as an invalid capacity.
-    /// This compiles the scene's graphs, so call it to size a batch once; a
-    /// frame host's slots read the count from their targets' compiled graphs.
-    pub fn scene_pass_count(&self) -> u32 {
-        self.target_inputs()
-            .compile_graph(1, 1, CaptureSource::Sdr, None)
-            .ok()
-            .and_then(|compiled| u32::try_from(compiled.pipeline_pass_count()).ok())
-            .unwrap_or(0)
-    }
-
     pub(crate) fn wetness_bytes(&self) -> Option<u64> {
         self.wetness
             .as_ref()
@@ -1470,39 +1457,6 @@ impl PreparedSynthetic {
     }
 }
 
-impl SyntheticTargetInputs {
-    fn exposure_key(&self) -> PipelineKey {
-        PipelineRole::Exposure.key(self.key)
-    }
-
-    fn display_key(&self) -> PipelineKey {
-        PipelineRole::Display.key(self.key)
-    }
-    /// A Sun cascade or the horizon height map.
-    fn shadow_key(&self, index: u32) -> PipelineKey {
-        match index {
-            0 => PipelineRole::ShadowNear,
-            1 => PipelineRole::ShadowFar,
-            index if index as usize == shadow::HEIGHT_LAYER => PipelineRole::HorizonHeights,
-            index => PipelineRole::SunCascade(index),
-        }
-        .key(self.key)
-    }
-    /// The Sun caster cull, on the bucket route in culled camera modes.
-    fn caster_cull_key(&self) -> PipelineKey {
-        PipelineRole::CasterCull.key(self.key)
-    }
-    fn air_shadow_key(&self) -> PipelineKey {
-        PipelineRole::AirShadow.key(self.key)
-    }
-    fn cluster_key(&self) -> PipelineKey {
-        PipelineRole::Cluster.key(self.key)
-    }
-    fn history_key(&self) -> PipelineKey {
-        PipelineRole::History.key(self.key)
-    }
-}
-
 impl PreparedSynthetic {
     /// Encode an already prepared draw. The caller owns submission and device
     /// polling. Skipping or failing this method cannot advance view histories.
@@ -1799,39 +1753,6 @@ impl PreparedSynthetic {
     }
 }
 
-struct TargetResources {
-    secondary: Vec<secondary::Resources>,
-    native: Option<NativeGraph>,
-    refraction: Option<ResourceId>,
-    after_opaque_images: Vec<Vec<ResourceId>>,
-    soft_sun: Option<raytrace::soft::SoftResources>,
-    pre_tone: PreToneInput,
-    temporal: temporal::TemporalResources,
-    taau: Option<taau::TaauResources>,
-    depth: ResourceId,
-    scene: ResourceId,
-    motion: ResourceId,
-    reactive: ResourceId,
-    identity: Option<ResourceId>,
-    ambient_receiver: Option<ResourceId>,
-    surfaces: Option<surfaces::Resources>,
-    marks: Option<marks::Resources>,
-    screen_occlusion: Option<screen_occlusion::Resources>,
-    bloom: Option<camera_bloom::BloomResources>,
-    output: ResourceId,
-    shadow: Option<ResourceId>,
-    /// The faces of the cubes round the lamps, where they are drawn.
-    lamp_faces: Option<ResourceId>,
-    air_shadow: Option<ResourceId>,
-    /// Occlusion only: the private depth the prepass draws.
-    prepass_depth: Option<ResourceId>,
-}
-
-struct SceneGraphs<G> {
-    scene: G,
-    readback: G,
-}
-
 /// Generation-bound offscreen target. Retain while encoded/submitted work uses
 /// it; actual old/new allocation retirement belongs to the executor's fences.
 pub struct OffscreenTarget {
@@ -1847,12 +1768,10 @@ pub struct OffscreenTarget {
     screen_reflection: Option<screen_reflection::Target>,
     device: wgpu::Device,
     prepared_owner: Arc<()>,
-    day_graphs: SceneGraphs<ExecutableGraph<SceneFamily>>,
-    night_graphs: Option<SceneGraphs<ExecutableGraph<SceneFamily>>>,
-    observation: Option<ForwardObservationTarget>,
+    plan: ScenePlan<ExecutableGraph<SceneFamily>>,
+    observation: Option<ForwardObservationTarget<ExecutableGraph<SceneFamily>>>,
     draw_stars: bool,
     textures: GraphTextures,
-    ids: TargetResources,
     view: wgpu::TextureView,
     interface_view: Option<wgpu::TextureView>,
     scene_view: wgpu::TextureView,
@@ -1881,7 +1800,6 @@ pub struct OffscreenTarget {
     width: u32,
     height: u32,
     generation: u64,
-    capture_layout: CaptureLayout,
     frame_revision: u64,
 }
 
@@ -1962,398 +1880,48 @@ impl OffscreenTarget {
     pub fn native_witness_report(&self) -> Option<NativeWitnessReport> {
         self.native.as_deref().and_then(native_witness::report)
     }
-    /// Allocate a nonempty bounded target and display bind group from
-    /// one prepared view's generation, on the executor's device. The
-    /// prepared view retains both pipelines across resize and additional targets.
-    /// # Errors
-    /// Refuses empty/overflowing targets or extents beyond the device limits.
-    pub fn new(
-        device: &wgpu::Device,
-        prepared: &PreparedSynthetic,
-        width: u32,
-        height: u32,
-    ) -> Result<Self, RenderError> {
-        Self::with_capture_source(device, prepared, width, height, CaptureSource::Sdr)
-    }
-
-    /// Prepare a target whose capture graph reads the declared engine stage.
-    /// Normal targets retain the SDR graph and texture usage.
-    /// # Errors
-    /// Refuses invalid extents or a foreign device, as [`Self::new`].
-    pub fn with_capture_source(
-        device: &wgpu::Device,
-        prepared: &PreparedSynthetic,
-        width: u32,
-        height: u32,
-        capture_source: CaptureSource,
-    ) -> Result<Self, RenderError> {
-        let inputs = prepared.target_inputs();
-        if !inputs.capabilities.matches(device) {
-            return Err(RenderError::StaleTarget);
-        }
-        let compiled = inputs.compile_graph(width, height, capture_source, None)?;
-        Self::from_compiled_graph(device, &inputs, [width, height], compiled)
-    }
-
-    pub(crate) fn from_compiled_graph(
-        device: &wgpu::Device,
-        prepared: &SyntheticTargetInputs,
-        extent: [u32; 2],
-        compiled: scene_graph::CompiledScene,
-    ) -> Result<Self, RenderError> {
-        Self::from_compiled_graph_with_observation(
-            device,
-            prepared,
-            extent,
-            compiled,
-            ForwardObservationSelection::default(),
-            None,
-        )
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "prepares the scene attachments in dependency order"
-    )]
-    pub(crate) fn from_compiled_graph_with_observation(
-        device: &wgpu::Device,
-        prepared: &SyntheticTargetInputs,
-        [width, height]: [u32; 2],
-        compiled: scene_graph::CompiledScene,
-        observation_selection: ForwardObservationSelection,
-        mut flight: Option<&mut crate::graph::ViewGraphSlot>,
-    ) -> Result<Self, RenderError> {
-        if !prepared.capabilities.matches(device)
-            || flight
-                .as_ref()
-                .is_some_and(|slot| !slot.belongs_to(prepared.capabilities.key()))
-        {
-            return Err(RenderError::StaleTarget);
-        }
-        let recipe = prepared
-            .capabilities
-            .recipe()
-            .map_err(RenderError::Recipe)?;
-        target_allocation::started();
-        let day_depth = compiled.prepare_day_depth(
-            device,
-            recipe,
-            width,
-            height,
-            observation_selection.depth,
-            flight.as_deref_mut(),
-        );
-        let scene_graph::CompiledScene {
-            day,
-            night,
-            ids,
-            capture_layout,
-        } = compiled;
-        // The night capture extends scene and output lifetimes.
-        let textures = GraphTextures::with_options(
-            device,
-            &night.as_ref().unwrap_or(&day).readback,
-            recipe,
-            prepared.interface_inputs.as_ref().map(|_| &ids.output),
-            observation_selection.depth.then_some(&ids.depth),
-            observation_selection.identity.then_some(&ids.reactive),
-            flight,
-        );
-        let texture_view = |id: &ResourceId| {
-            textures
-                .texture(id)
-                .ok_or(RenderError::GraphPassMismatch)
-                .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
-        };
-        let view = texture_view(&ids.output)?;
-        let interface_view = prepared
-            .interface_inputs
-            .as_ref()
-            .map(|_| crate::sprite::interface::sdr_view(view.texture()));
-        let depth = texture_view(&ids.depth)?;
-        let scene_view = texture_view(&ids.scene)?;
-        let motion_view = texture_view(&ids.motion)?;
-        let reactive_view = texture_view(&ids.reactive)?;
-        let effects = crate::features::effect::target::TargetEffects::new(
-            device,
-            &prepared.effect_graph,
-            &textures,
-            &ids.scene,
-            &depth,
-            ids.refraction.as_ref(),
-            &ids.after_opaque_images,
-        )?;
-        let soft_sun = prepared
-            .soft_sun
-            .as_ref()
-            .zip(ids.soft_sun.as_ref())
-            .map(|(pipelines, ids)| {
-                pipelines.target(
-                    device,
-                    &textures,
-                    ids,
-                    [&depth, &motion_view],
-                    &prepared.directional_buffer,
-                    [width, height],
-                )
-            })
-            .transpose()?;
-        let ambient_receiver_view = ids
-            .ambient_receiver
-            .as_ref()
-            .map(texture_view)
-            .transpose()?;
-        let ambient = prepared
-            .ambient
-            .as_ref()
-            .zip(ambient_receiver_view.as_ref())
-            .map(|(pipelines, receiver)| {
-                pipelines.target(device, &depth, &motion_view, receiver, [width, height])
-            });
-        let screen_occlusion = prepared
-            .screen_occlusion
-            .as_ref()
-            .zip(ids.screen_occlusion.as_ref())
-            .map(|(pipelines, ids)| {
-                pipelines.target(
-                    device,
-                    &textures,
-                    ids,
-                    [&depth, &motion_view, &scene_view],
-                    &prepared.exposure_samples,
-                    [width, height],
-                )
-            })
-            .transpose()?;
-        let screen_reflection = prepared.screen_reflection.as_ref().map(|pipelines| {
-            screen_reflection::Target::new(
-                device,
-                pipelines,
-                [width, height],
-                [&scene_view, &depth, &motion_view],
-                &prepared.exposure_samples,
-            )
-        });
-        let surfaces = (prepared.surfaces.as_ref())
-            .zip(ids.surfaces.as_ref())
-            .map(|(lighting, ids)| lighting.target(device, &textures, ids))
-            .transpose()?;
-        let marks = (prepared.marks.as_ref())
-            .zip(ids.marks.as_ref())
-            .map(|(_, ids)| marks::Target::new(device, &textures, ids, [width, height]))
-            .transpose()?;
-        let temporal = prepared.temporal.target(
-            device,
-            &textures,
-            &ids.temporal,
-            [&depth, &motion_view, &reactive_view],
-            &prepared.exposure_samples,
-        )?;
-        let (stars, draw_stars) = prepared.prepare_star_target(device, &depth, [width, height]);
-        let native = prepared
-            .native
-            .as_ref()
-            .zip(ids.native.as_ref())
-            .map(|(provider, declaration)| provider.bind(&textures, declaration, prepared.view_id))
-            .transpose()?;
-        let taau = prepared.prepare_taau_target(
-            device,
-            &textures,
-            &ids,
-            [&scene_view, &depth, &motion_view, &reactive_view],
-            native.as_deref(),
-        )?;
-        let picture =
-            ids.pre_tone_view(&scene_view, &temporal, native.as_deref(), taau.as_ref())?;
-        let bloom = prepared.prepare_bloom_target(device, &textures, &ids, picture)?;
-        let eye = prepared.prepare_eye_target(device, picture);
-        let display = prepared.prepare_target_display(
-            device,
-            &ids,
-            picture,
-            [&motion_view, &depth],
-            (bloom.as_ref(), marks.as_ref()),
-        )?;
-        let aux = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("synthetic target view aux"),
-            contents: &prepared
-                .pending_view
-                .unwrap_or(prepared.view_sample)
-                .pack_aux(width, height),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let prepass_depth = ids
-            .prepass_depth
-            .as_ref()
-            .map(|id| {
-                textures
-                    .texture(id)
-                    .map(|texture| {
-                        (
-                            id.clone(),
-                            texture.create_view(&wgpu::TextureViewDescriptor::default()),
-                        )
-                    })
-                    .ok_or(RenderError::GraphPassMismatch)
-            })
-            .transpose()?;
-        let (visibility, occlusion) = prepared.camera_visibility_target(
-            device,
-            prepass_depth.as_ref().map(|(_, view)| view),
-            [width, height],
-        );
-        let visible = match (&prepared.bucket_route, &visibility, &prepared.visibility) {
-            (Some(_), Some(target), Some(culling)) => Some(wgpu::BindGroupEntry {
-                binding: forward::bindings::VISIBLE_BINDING,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: target.visible(),
-                    offset: 0,
-                    size: culling.segment_bytes().and_then(wgpu::BufferSize::new),
-                }),
-            }),
-            (Some(route), _, _) => Some(route.members_entry(forward::bindings::VISIBLE_BINDING)),
-            (None, ..) => forward::bindings::visible_entry(visibility.as_ref()),
-        };
-        let view_entries = forward::bindings::entries(
-            &prepared.view_buffer,
-            &aux,
-            visible,
-            prepared
-                .shadow
-                .as_ref()
-                .map(target_inputs::TargetSun::bindings),
-            prepared.air_shadow.as_ref(),
-        );
-        let secondary = prepared
-            .secondary
-            .iter()
-            .map(|slot| slot.target(device, &view_entries, prepared.bucket_route.as_ref()))
-            .collect();
-        let view_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("synthetic view and target aux"),
-            layout: &prepared.view_layout,
-            entries: &view_entries,
-        });
-        let occlusion = camera_culling::prepass_view_group(
-            device,
-            &prepared.view_layout,
-            &view_entries,
-            occlusion,
-            prepass_depth,
-        );
-        let day_graphs = day.bind(prepared)?;
-        let night_graphs = night.map(|graphs| graphs.bind(prepared)).transpose()?;
-        let observation = ForwardObservationTarget::prepare(
-            device,
-            prepared,
-            [width, height],
-            capture_layout.source(),
-            observation_selection,
-        )?;
-        Ok(Self {
-            draws: crate::device::draws::DrawCounts::default(),
-            secondary,
-            native,
-            effects,
-            soft_sun,
-            ambient,
-            screen_occlusion,
-            bloom,
-            eye,
-            screen_reflection,
-            device: device.clone(),
-            prepared_owner: Arc::clone(&prepared.owner),
-            day_graphs,
-            night_graphs,
-            observation,
-            draw_stars,
-            textures,
-            ids,
-            view,
-            interface_view,
-            scene_view,
-            motion_view,
-            reactive_view,
-            ambient_receiver_view,
-            surfaces,
-            marks,
-            temporal,
-            taau,
-            display,
-            view_bind_group,
-            aux_buffer: aux,
-            volume_group: prepared.prepare_target_volume(device),
-            shadow: prepared.shadow.as_ref().map(|sun| sun.maps.clone()),
-            air_shadow: prepared
-                .air_shadow
-                .as_ref()
-                .map(|air| air.heights().clone()),
-            visibility,
-            occlusion,
-            culling_stats: camera_culling::CullingStats::new(
-                device,
-                prepared.camera_culling(),
-                prepared.visibility.as_ref().map_or(
-                    crate::visibility::ARGS_BYTES,
-                    VisibilityPrepared::args_bytes,
-                ),
-                prepared.counted_suns(),
-            ),
-            stars,
-            depth,
-            day_depth,
-            drawn: [width, height],
-            #[cfg(feature = "creation-counters")]
-            border_witness: None,
-            width,
-            height,
-            generation: prepared.key.device_generation,
-            capture_layout,
-            frame_revision: prepared.frame_revision,
-        })
-    }
     /// Timed passes in this target's largest compiled graph: the timestamp
     /// pairs one frame on it can write. Read from the graphs compiled with the
     /// target, so it builds nothing.
     pub(crate) fn timed_pass_count(&self) -> u32 {
-        let base = [Some(&self.day_graphs), self.night_graphs.as_ref()]
-            .into_iter()
-            .flatten()
-            .flat_map(|graphs| [&graphs.scene, &graphs.readback])
-            .map(|graph| graph.plan().pipeline_pass_count())
-            .max()
-            .unwrap_or(0);
-        let obs = self
+        let plans = self
             .observation
-            .as_ref()
-            .into_iter()
-            .flat_map(|obs| [&obs.depth, &obs.identity])
-            .flatten()
-            .map(ObservationVariant::max_pipeline_pass_count)
+            .iter()
+            .flat_map(|observation| observation.plans.iter());
+        let count = std::iter::once(&self.plan)
+            .chain(plans)
+            .map(ScenePlan::<ExecutableGraph<SceneFamily>>::pipeline_pass_count)
             .max()
             .unwrap_or(0);
-        crate::pass_key::pass_index(base.max(obs))
+        crate::pass_key::pass_index(count)
     }
 
     fn graph(&self, readback: bool) -> &ExecutableGraph<SceneFamily> {
-        let graphs = self
-            .night_graphs
-            .as_ref()
-            .filter(|_| self.draw_stars)
-            .unwrap_or(&self.day_graphs);
-        if readback {
-            &graphs.readback
-        } else {
-            &graphs.scene
-        }
+        self.plan.graph(self.draw_stars, readback)
+    }
+
+    fn graph_for(
+        &self,
+        readback: bool,
+        mode: ForwardObservationMode,
+    ) -> Result<(&ExecutableGraph<SceneFamily>, &TargetResources), RenderError> {
+        let plan = match mode {
+            ForwardObservationMode::None => &self.plan,
+            _ => self
+                .observation
+                .as_ref()
+                .and_then(|target| target.plans.get(mode))
+                .ok_or(RenderError::GraphPassMismatch)?,
+        };
+        Ok((plan.graph(self.draw_stars, readback), &plan.ids))
     }
 
     pub(crate) fn capture_source(&self) -> CaptureSource {
-        self.capture_layout.source()
+        self.plan.capture_layout.source()
     }
 
     pub(crate) fn capture_extent(&self) -> [u32; 2] {
-        self.capture_layout.extent()
+        self.plan.capture_layout.extent()
     }
 
     fn set_drawn_viewport(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -2407,10 +1975,10 @@ impl OffscreenTarget {
     /// Actual depth, scene, motion and output texture dimensions for diagnostics.
     pub(crate) fn attachment_extents(&self) -> [[u32; 2]; 4] {
         [
-            &self.ids.depth,
-            &self.ids.scene,
-            &self.ids.motion,
-            &self.ids.output,
+            &self.plan.ids.depth,
+            &self.plan.ids.scene,
+            &self.plan.ids.motion,
+            &self.plan.ids.output,
         ]
         .map(|id| {
             let texture = self
@@ -2434,7 +2002,7 @@ impl OffscreenTarget {
         PixelReadback::new(
             device,
             self.generation,
-            self.capture_layout,
+            self.plan.capture_layout,
             "synthetic pixel readback",
         )
     }

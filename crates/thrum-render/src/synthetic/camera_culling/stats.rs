@@ -14,13 +14,13 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-use crate::capabilities::culling::CullMode;
 use crate::graph::{
     Access, AccessKind, FrameGraph, GraphError, PassScope, ResourceDescriptor, ResourceId,
     ResourceScope,
 };
 use crate::synthetic::shadow::{ShadowPrepared, kept::SHEETS};
 use crate::visibility::{ARGS_BYTES, VisibilityTarget, casters::CasterCulling};
+use crate::{capabilities::culling::CullMode, visibility::CullingCounts};
 
 /// Word index of `instance_count` in an indexed indirect argument record.
 const COUNT_WORD: usize = 1;
@@ -29,37 +29,6 @@ const IDLE: u8 = 0;
 const PENDING: u8 = 1;
 const READY: u8 = 2;
 const FAILED: u8 = 3;
-
-/// The instances camera culling drew in one submitted frame, read back on
-/// the completion path without timestamps. A Direct frame has none.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CullingCounts {
-    /// The frame's culling mode, as prepared by the renderer.
-    pub mode: CullMode,
-    /// Active instance slots the frame tested.
-    pub active: u32,
-    /// Instances the colour draw drew: the frustum list, or Occlusion's
-    /// final list.
-    pub drawn: u32,
-    /// Occlusion's depth prepass list (last frame's visible set in view).
-    /// Zero for Frustum.
-    pub prepass: u32,
-    /// Instances listed for the Sun's depth layers this frame drew, each
-    /// layer's added up. A scene that culls no casters reports none.
-    pub casters: u32,
-    /// The Sun's depth layers this frame drew. The others still held what they
-    /// should.
-    pub sun_layers: u32,
-}
-
-impl CullingCounts {
-    /// Active slots the cull rejected: outside the view or, under Occlusion,
-    /// hidden by this frame's depth.
-    #[must_use]
-    pub fn rejected(&self) -> u32 {
-        self.active.saturating_sub(self.drawn)
-    }
-}
 
 /// What one frame drew with, kept until its counts arrive.
 #[derive(Clone, Copy)]

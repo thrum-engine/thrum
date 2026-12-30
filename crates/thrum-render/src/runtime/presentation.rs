@@ -44,16 +44,6 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     }
 }
 
-impl PreparedRenderer {
-    pub(super) fn initialize_display(&self, queue: &wgpu::Queue, headroom: f32) {
-        // The platform record can change while a replacement is preparing.
-        // Initialize its new uniform from the render owner's latest value.
-        match self {
-            Self::ThreeD(scene) => scene.write_display_headroom(queue, headroom),
-            Self::TwoD(scene) => scene.write_display_headroom(queue, headroom),
-        }
-    }
-}
 // Validate binding and timing before opening the drawable pass. The portable
 // scene can still be submitted independently when one of those checks fails.
 pub(super) fn encode_surface_pass(

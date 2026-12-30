@@ -6,6 +6,8 @@ use super::super::{FrameLighting, SyntheticLight, SyntheticScene, SyntheticView}
 use super::*;
 use crate::capabilities::DeviceContext;
 use crate::contribution::FeatureEntry;
+use crate::pass_key::PassKey;
+use crate::render_config::DEPTH_FORMAT;
 use crate::visibility;
 
 /// Occlusion only: the prepass list's indirect arguments, for the Metal

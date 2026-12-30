@@ -368,7 +368,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 for (slot, canvas) in slots.iter_mut().zip(&output) {
                     if let FrameTarget::ThreeD(target) = &mut slot.target {
                         target
-                            .bind_surface_graph(&self.prepared, presenter.profile())
+                            .bind_surface_graph(self.prepared.require_3d()?, presenter.profile())
                             .map_err(|error| FrameError::gpu("pane presentation", error))?;
                     }
                     slot.presentation = Some(

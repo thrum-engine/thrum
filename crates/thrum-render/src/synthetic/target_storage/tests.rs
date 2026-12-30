@@ -66,8 +66,14 @@ fn metal_recipe_replacement_retains_old_target_and_exact_channels() {
                 new_target.day_depth.is_none(),
                 "no stored override-only twin without stars"
             );
-            let old_depth = old_target.textures.texture(&old_target.ids.depth).unwrap();
-            let new_depth = new_target.textures.texture(&new_target.ids.depth).unwrap();
+            let old_depth = old_target
+                .textures
+                .texture(&old_target.plan.ids.depth)
+                .unwrap();
+            let new_depth = new_target
+                .textures
+                .texture(&new_target.plan.ids.depth)
+                .unwrap();
             assert_eq!(
                 crate::test_device::metal_storage_mode(old_depth),
                 Some("Private")
@@ -160,7 +166,7 @@ fn four_panes_have_two_distinct_flights_of_scratch() {
                     Some(flight),
                 )
                 .unwrap();
-                let depth = target.textures.texture(&target.ids.depth).unwrap();
+                let depth = target.textures.texture(&target.plan.ids.depth).unwrap();
                 assert_eq!(
                     crate::test_device::metal_storage_mode(depth),
                     Some("Memoryless")
@@ -174,7 +180,7 @@ fn four_panes_have_two_distinct_flights_of_scratch() {
                 for texture in target.textures.allocated() {
                     held.texture("graph", texture);
                 }
-                let output = target.textures.texture(&target.ids.output).unwrap();
+                let output = target.textures.texture(&target.plan.ids.output).unwrap();
                 if !ids.contains(output) {
                     ids.push(output.clone());
                 }
@@ -213,11 +219,11 @@ fn four_panes_have_two_distinct_flights_of_scratch() {
             Some(&mut ring[0]),
         )
         .unwrap();
-        assert!(!ids.contains(odd.textures.texture(&odd.ids.output).unwrap()));
+        assert!(!ids.contains(odd.textures.texture(&odd.plan.ids.output).unwrap()));
         assert!(
             retained[0]
                 .textures
-                .texture(&retained[2].ids.output)
+                .texture(&retained[2].plan.ids.output)
                 .is_none()
         );
     });

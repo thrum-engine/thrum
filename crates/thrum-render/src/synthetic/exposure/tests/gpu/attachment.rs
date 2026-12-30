@@ -37,7 +37,11 @@ struct Probe {
 impl Probe {
     fn new(device: &wgpu::Device, target: &OffscreenTarget) -> Self {
         assert_eq!(
-            target.textures.texture(&target.ids.scene).unwrap().format(),
+            target
+                .textures
+                .texture(&target.plan.ids.scene)
+                .unwrap()
+                .format(),
             wgpu::TextureFormat::Rgba16Float
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -54,7 +54,7 @@ fn identity_pre_tone_rebind_preserves_exact_linear_and_sdr_bytes_and_rejects_for
                 .display
                 .prepare_input(
                     &device,
-                    target.ids.pre_tone.clone(),
+                    target.plan.ids.pre_tone.clone(),
                     PreToneViews {
                         colour: &target.scene_view,
                         motion: &target.motion_view,
@@ -74,7 +74,7 @@ fn identity_pre_tone_rebind_preserves_exact_linear_and_sdr_bytes_and_rejects_for
                 .display
                 .prepare_input(
                     &device,
-                    foreign.ids.pre_tone.clone(),
+                    foreign.plan.ids.pre_tone.clone(),
                     PreToneViews {
                         colour: &foreign.scene_view,
                         motion: &foreign.motion_view,

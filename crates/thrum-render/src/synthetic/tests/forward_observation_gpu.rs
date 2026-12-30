@@ -15,6 +15,7 @@ use crate::runtime::FrameError;
 use glam::Vec3;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use wgpu::util::DeviceExt;
 
 const EXTENT: u32 = 64;
 const ROW_BYTES: u32 = 256; // 64 * 4 = 256, aligned to COPY_BYTES_PER_ROW_ALIGNMENT
@@ -545,7 +546,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
             );
             let disabled_depth = target_disabled
                 .textures
-                .texture(&target_disabled.ids.depth)
+                .texture(&target_disabled.plan.ids.depth)
                 .unwrap();
             let expected_disabled_mode = if expected_recipe == Recipe::AppleTile {
                 Some("Memoryless")
@@ -602,7 +603,10 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
             .unwrap();
             assert!(target_sel.depth && target_sel.identity);
             assert!(target_obs.identity_texture().is_some());
-            let stored_depth = target_obs.textures.texture(&target_obs.ids.depth).unwrap();
+            let stored_depth = target_obs
+                .textures
+                .texture(&target_obs.plan.ids.depth)
+                .unwrap();
             assert_eq!(
                 crate::test_device::metal_storage_mode(stored_depth),
                 Some("Private"),
@@ -800,7 +804,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
                 &queue,
                 target_base
                     .textures
-                    .texture(&target_base.ids.scene)
+                    .texture(&target_base.plan.ids.scene)
                     .unwrap(),
                 thrum_test_support::readback::Mip::level(0),
                 ..,
@@ -810,7 +814,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
                 &queue,
                 target_base
                     .textures
-                    .texture(&target_base.ids.motion)
+                    .texture(&target_base.plan.ids.motion)
                     .unwrap(),
                 thrum_test_support::readback::Mip::level(0),
                 ..,
@@ -820,7 +824,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
                 &queue,
                 target_base
                     .textures
-                    .texture(&target_base.ids.reactive)
+                    .texture(&target_base.plan.ids.reactive)
                     .unwrap(),
                 thrum_test_support::readback::Mip::level(0),
                 ..,
@@ -893,7 +897,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
                 &queue,
                 target_surv
                     .textures
-                    .texture(&target_surv.ids.scene)
+                    .texture(&target_surv.plan.ids.scene)
                     .unwrap(),
                 thrum_test_support::readback::Mip::level(0),
                 ..,
@@ -903,7 +907,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
                 &queue,
                 target_surv
                     .textures
-                    .texture(&target_surv.ids.motion)
+                    .texture(&target_surv.plan.ids.motion)
                     .unwrap(),
                 thrum_test_support::readback::Mip::level(0),
                 ..,
@@ -913,7 +917,7 @@ fn forward_observation_gpu_both_recipes_depth_identity_survival_refusal_and_disa
                 &queue,
                 target_surv
                     .textures
-                    .texture(&target_surv.ids.reactive)
+                    .texture(&target_surv.plan.ids.reactive)
                     .unwrap(),
                 thrum_test_support::readback::Mip::level(0),
                 ..,

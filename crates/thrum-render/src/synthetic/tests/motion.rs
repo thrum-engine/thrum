@@ -63,7 +63,7 @@ fn frame_at(
         .expect("checked Metal motion witness");
     let motion = target
         .textures
-        .texture(&target.ids.motion)
+        .texture(&target.plan.ids.motion)
         .expect("checked Metal motion witness");
     let readback = thrum_test_support::readback::Readback::texture(
         device,

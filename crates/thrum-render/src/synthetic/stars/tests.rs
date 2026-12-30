@@ -286,7 +286,7 @@ fn assert_variant(target: &OffscreenTarget, stars: bool) {
             assert_eq!(observer.range, 0..extent);
         }
         let depth = passes[forward]
-            .attachment_ops(&target.ids.depth, 0..1, 0.0)
+            .attachment_ops(&target.plan.ids.depth, 0..1, 0.0)
             .expect("forward depth");
         assert_eq!(
             depth.store,

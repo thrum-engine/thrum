@@ -1,24 +1,6 @@
 //! Prepared variant attachment residency and native storage diagnostics.
-use super::{DEPTH_FORMAT, OffscreenTarget, scene_graph::CompiledScene};
+use super::{DEPTH_FORMAT, OffscreenTarget, variants::CompiledScene};
 use crate::capabilities::Recipe;
-
-impl super::SyntheticTargetInputs {
-    pub(super) fn validate_target_extent(
-        &self,
-        [width, height]: [u32; 2],
-    ) -> Result<(), super::RenderError> {
-        let limits = self.capabilities.limits();
-        if width == 0
-            || height == 0
-            || width > limits.max_texture_dimension_2d
-            || height > limits.max_texture_dimension_2d
-            || (self.shadow.is_some() && super::shadow::SIZE > limits.max_texture_dimension_2d)
-        {
-            return Err(super::RenderError::TargetExtent);
-        }
-        Ok(())
-    }
-}
 
 impl CompiledScene {
     pub(super) fn prepare_day_depth(
@@ -32,7 +14,7 @@ impl CompiledScene {
     ) -> Option<(wgpu::Texture, wgpu::TextureView)> {
         // A sampled night depth or armed observation depth and a discard-only day depth
         // are unique resident allocations. No stored twin is allocated solely for a force override.
-        super::forward_observation::allocates_separate_day_depth(
+        super::scene_graph::observation::allocates_separate_day_depth(
             recipe,
             self.night.is_some(),
             armed_observation_depth,
@@ -72,14 +54,14 @@ impl OffscreenTarget {
     #[must_use]
     pub fn storage_report(&self) -> String {
         let graphs = [
-            Some(("day", &self.day_graphs)),
-            self.night_graphs.as_ref().map(|graphs| ("stars", graphs)),
+            Some(("day", &self.plan.day)),
+            self.plan.night.as_ref().map(|graphs| ("stars", graphs)),
         ];
         let mut lines = Vec::new();
         for (name, graphs) in graphs.into_iter().flatten() {
             for (capture, graph) in [(false, &graphs.scene), (true, &graphs.readback)] {
                 for item in &graph.plan().attachment_storage {
-                    let texture = if name == "day" && item.resource == self.ids.depth {
+                    let texture = if name == "day" && item.resource == self.plan.ids.depth {
                         self.day_depth
                             .as_ref()
                             .map(|(texture, _)| texture)
@@ -92,17 +74,17 @@ impl OffscreenTarget {
                         let mode = crate::capabilities::apple::storage_mode(texture);
                         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                         let mode: Option<&str> = None;
-                        let role = if item.resource == self.ids.depth {
+                        let role = if item.resource == self.plan.ids.depth {
                             "depth"
-                        } else if item.resource == self.ids.motion {
+                        } else if item.resource == self.plan.ids.motion {
                             "motion"
-                        } else if item.resource == self.ids.reactive {
+                        } else if item.resource == self.plan.ids.reactive {
                             "reactive"
-                        } else if item.resource == self.ids.temporal.exposure {
+                        } else if item.resource == self.plan.ids.temporal.exposure {
                             "resolved exposure"
-                        } else if item.resource == self.ids.scene {
+                        } else if item.resource == self.plan.ids.scene {
                             "scene"
-                        } else if item.resource == self.ids.output {
+                        } else if item.resource == self.plan.ids.output {
                             "output"
                         } else {
                             "auxiliary"

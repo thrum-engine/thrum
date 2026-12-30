@@ -1,6 +1,6 @@
 //! Feed the clock-free quality policy from the frame owner's lifecycle.
 
-use super::{FrameError, FrameSample, FrameWorld, RenderWorld, SceneSource};
+use super::{FrameError, FrameSample, FrameWorld, GovernorFrame, RenderWorld, SceneSource};
 use crate::{
     features::surface::Rebuild,
     governor::{
@@ -29,35 +29,6 @@ pub(super) enum Repreparation {
     Ready,
     Draining,
     Restoring,
-}
-
-/// Quality committed for one encoded frame.
-#[derive(Clone, Debug)]
-pub struct GovernorFrame {
-    /// Scale, effect tier and last change.
-    pub state: QualityState,
-    /// Committed values of the controls governed at this tier.
-    pub knobs: Arc<[QualityKnob]>,
-    /// The order in which parts give way.
-    pub order: Order,
-    /// Whether every part that may give way has given all it can.
-    pub spent: bool,
-    /// Most recently admitted measurement source.
-    pub source: Option<TimingSource>,
-    /// Budget calculated from the platform's display interval.
-    pub budget: Duration,
-    /// Display interval and thermal record used to encode the frame.
-    pub display: DisplayRecord,
-    /// Frame lifecycle mark, retained with a delayed sample.
-    pub mark: SampleMark,
-    /// Age in submitted frames of the primary aerial lookup used by this frame.
-    pub aerial_age: Option<u32>,
-    /// Cause of a whole chart update scheduled for this encoded frame.
-    pub chart_update: Option<&'static str>,
-    /// Active chart refresh's spread and zero-based submission within it.
-    pub chart_position: Option<(u32, u32)>,
-    /// Input change in tolerances on the submission that chose the refresh's spread.
-    pub chart_change: Option<f32>,
 }
 
 pub(super) struct GovernorHost {

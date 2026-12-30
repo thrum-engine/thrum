@@ -13,6 +13,7 @@ use crate::{
     contribution::ContributionPasses,
     resources::presentation::{SurfacePresenter, SurfaceProfile},
     resources::readback::CaptureSource,
+    runtime_host::renderer::{FrameTarget, PreparedRenderer},
     solid::Solid,
     sprite::{PreparedSprites, SpriteTarget, interface::SpriteInputs},
     synthetic::{
@@ -35,7 +36,7 @@ pub(super) struct PreparedScene<R = PreparedRenderer, S = Vec<FrameSlot>> {
 /// Rebuild the contribution against the supplied scene and its exact layouts.
 /// A new slot set is needed only when the graph or secondary views changed.
 pub(super) fn rebuild_3d_contribution(
-    prepared: &mut PreparedRenderer,
+    renderer: &mut PreparedRenderer,
     contribution: &mut dyn FeatureEntry,
     queue: &wgpu::Queue,
     scene: &SyntheticScene,
@@ -46,15 +47,15 @@ pub(super) fn rebuild_3d_contribution(
     use crate::contribution::SecondaryViewError;
 
     // Another contribution's casters, or this one's rebuilt, answer for none that were drawn before.
-    if let Some(scene) = prepared.three_d() {
-        scene.forget_sun_maps();
-    }
+    let prepared = renderer.require_3d_mut()?;
+    prepared.forget_sun_maps();
     let had_views = prepared.secondary_view_count() != 0;
     let previous_views = prepared.take_secondary();
     let previous_graph = prepared.effect_graph().clone();
     let previous_passes = prepared.contribution_passes();
     let previous_owners = prepared.contribution_owners().clone();
     let result = super::compile_together(|| {
+        let prepared = renderer.require_3d_mut()?;
         let declarations = contribution.secondary_view_slots();
         prepared
             .prepare_secondary_views(queue, &declarations, extent, &scene.local_lights)
@@ -99,11 +100,12 @@ pub(super) fn rebuild_3d_contribution(
         }
         prepared.set_effect_graph(graph);
         prepared.set_contribution_passes(passes);
-        let mut slots = prepare_slots(prepared, queue, extent, presenter.into())?;
-        bind_presenter(prepared, &mut slots, presenter)?;
+        let mut slots = prepare_slots(renderer, queue, extent, presenter.into())?;
+        bind_presenter(renderer, &mut slots, presenter)?;
         Ok(Some(slots))
     });
     if result.is_err() {
+        let prepared = renderer.require_3d_mut()?;
         prepared.set_contribution_owners(previous_owners);
         prepared.set_effect_graph(previous_graph);
         prepared.set_contribution_passes(previous_passes);
@@ -112,20 +114,7 @@ pub(super) fn rebuild_3d_contribution(
     result
 }
 
-pub(super) enum PreparedRenderer {
-    ThreeD(Solid<PreparedSynthetic>),
-    TwoD(Box<PreparedSprites>),
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl PreparedRenderer {
-    pub(super) fn traces(&self) -> bool {
-        self.three_d()
-            .is_some_and(|scene| scene.ray_structure_selection() == RayStructureSelection::Enabled)
-    }
-}
-
-pub(super) enum TargetInputs {
+enum TargetInputs {
     ThreeD(Solid<SyntheticTargetInputs>),
     TwoD(Box<PreparedSprites>),
 }
@@ -293,137 +282,6 @@ impl TargetPreparation {
     }
 }
 
-impl PreparedRenderer {
-    pub(super) fn three_d_mut(&mut self) -> Option<&mut PreparedSynthetic> {
-        match self {
-            Self::ThreeD(scene) => Some(scene),
-            Self::TwoD(_) => None,
-        }
-    }
-
-    pub(super) fn has_monitors(&self) -> bool {
-        self.three_d().is_some_and(PreparedSynthetic::has_monitors)
-    }
-
-    pub(super) fn three_d(&self) -> Option<&PreparedSynthetic> {
-        match self {
-            Self::ThreeD(scene) => Some(scene),
-            Self::TwoD(_) => None,
-        }
-    }
-
-    pub(super) fn capabilities(&self) -> &DeviceContext {
-        match self {
-            Self::ThreeD(scene) => scene.capabilities(),
-            Self::TwoD(scene) => &scene.capabilities,
-        }
-    }
-
-    // Timed passes of a 2D scene's slot; zero for a 3D scene, whose slots
-    // count their targets' compiled graphs.
-    fn sprite_pass_count(&self) -> u32 {
-        match self {
-            Self::ThreeD(_) => 0,
-            Self::TwoD(scene) => {
-                2 + u32::from(scene.interface_inputs.is_some())
-                    + u32::from(scene.is_lit())
-                    + u32::from(scene.contribution_passes.compute)
-                    + u32::try_from(scene.effects.passes.len()).unwrap_or(u32::MAX - 3)
-            }
-        }
-    }
-}
-
-pub(super) enum FrameTarget {
-    ThreeD(Solid<OffscreenTarget>),
-    TwoD(Box<SpriteTarget>),
-}
-
-impl FrameTarget {
-    pub(super) fn draws(&self) -> &crate::device::draws::DrawCounts {
-        match self {
-            Self::TwoD(target) => &target.draws,
-            Self::ThreeD(target) => &target.draws,
-        }
-    }
-
-    pub(super) fn take_culling_counts_if_3d(&mut self) -> Option<crate::synthetic::CullingCounts> {
-        match self {
-            Self::ThreeD(target) => target.take_culling_counts(),
-            Self::TwoD(_) => None,
-        }
-    }
-
-    pub(super) fn three_d(&self) -> Option<&OffscreenTarget> {
-        match self {
-            Self::ThreeD(target) => Some(target),
-            Self::TwoD(_) => None,
-        }
-    }
-
-    pub(super) fn capture_source(&self) -> CaptureSource {
-        match self {
-            Self::ThreeD(target) => target.capture_source(),
-            Self::TwoD(target) => target.capture_source(),
-        }
-    }
-
-    pub(super) fn capture_extent(&self) -> [u32; 2] {
-        match self {
-            Self::ThreeD(target) => target.capture_extent(),
-            Self::TwoD(target) => target.extent,
-        }
-    }
-
-    pub(super) fn readback(
-        &self,
-        device: &wgpu::Device,
-    ) -> crate::resources::readback::PixelReadback {
-        match self {
-            Self::ThreeD(target) => target.readback(device),
-            Self::TwoD(target) => target.readback(device),
-        }
-    }
-
-    pub(super) fn copies_depth(&self) -> bool {
-        self.three_d()
-            .is_some_and(|target| target.forward_observation_selection().depth)
-    }
-
-    pub(super) fn storage_report(&self) -> String {
-        match self {
-            Self::ThreeD(target) => target.storage_report(),
-            Self::TwoD(target) => target.storage_report(),
-        }
-    }
-}
-
-// The private wrappers preserve the 3D-only call sites. The shared paths
-// dispatch on the variant before accessing any 3D attachments or state.
-macro_rules! three_d_access {
-    ($wrapper:ty, $inner:ty) => {
-        impl std::ops::Deref for $wrapper {
-            type Target = $inner;
-            fn deref(&self) -> &Self::Target {
-                match self {
-                    Self::ThreeD(inner) => inner,
-                    Self::TwoD(_) => unreachable!("3D operation on a 2D scene"),
-                }
-            }
-        }
-        impl std::ops::DerefMut for $wrapper {
-            fn deref_mut(&mut self) -> &mut Self::Target {
-                match self {
-                    Self::ThreeD(inner) => inner,
-                    Self::TwoD(_) => unreachable!("3D operation on a 2D scene"),
-                }
-            }
-        }
-    };
-}
-three_d_access!(PreparedRenderer, PreparedSynthetic);
-three_d_access!(FrameTarget, OffscreenTarget);
-
 impl PreparedScene {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn stage_contribution(
@@ -436,7 +294,8 @@ impl PreparedScene {
     ) -> Result<ContributionCandidate, FrameError> {
         use crate::contribution::SecondaryViewError;
 
-        self.prepared
+        let prepared = self.prepared.require_3d_mut()?;
+        prepared
             .prepare_secondary_views(
                 queue,
                 &contribution.secondary_view_slots(),
@@ -451,7 +310,7 @@ impl PreparedScene {
                 }
                 _ => FrameError::SecondaryView(error),
             })?;
-        let surface = self.prepared.scene_surface_with_views(
+        let surface = prepared.scene_surface_with_views(
             queue,
             contribution.secondary_views_enabled(),
             extent,
@@ -463,16 +322,15 @@ impl PreparedScene {
             .map_err(FrameError::EffectGraph)?;
         candidate
             .graph
-            .validate_draw_targets(self.prepared.capabilities(), |index| {
+            .validate_draw_targets(prepared.capabilities(), |index| {
                 candidate.draw_targets.get(&index)
             })
             .map_err(FrameError::EffectGraph)?;
-        self.prepared
-            .set_contribution_owners(candidate.owners(contribution));
-        self.prepared.set_effect_graph(candidate.graph.clone());
+        prepared.set_contribution_owners(candidate.owners(contribution));
+        prepared.set_effect_graph(candidate.graph.clone());
         let mut passes = candidate.passes;
-        passes.upload |= self.prepared.secondary_view_count() != 0;
-        self.prepared.set_contribution_passes(passes);
+        passes.upload |= prepared.secondary_view_count() != 0;
+        prepared.set_contribution_passes(passes);
         self.slots = prepare_slots(&self.prepared, queue, extent, presenter.into())?;
         self.bind_presenter(presenter)?;
         if !candidate.initialization.is_empty() {
@@ -611,7 +469,10 @@ impl<R, S, V> SceneTransition<R, S, V> {
             return false;
         }
         if let Some(member) = self.contribution {
-            (*member).commit(target.contribution.expect("prepared contribution owner"));
+            let Some(owner) = target.contribution else {
+                return false;
+            };
+            (*member).commit(owner);
         }
         prepare_install(target.prepared, &mut self.scene.prepared, self.inherit_rows);
         *target.prepared = self.scene.prepared;
@@ -693,6 +554,9 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
         current: impl FnOnce() -> bool,
         contribution: Option<&mut dyn FeatureEntry>,
     ) -> bool {
+        if self.prepared.three_d().is_none() || staged.scene.prepared.three_d().is_none() {
+            return false;
+        }
         let refusal = staged.refusal.clone();
         let committed = staged.commit(
             ScenePublicationTarget {
@@ -703,8 +567,11 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
             },
             current,
             |previous, prepared, inherit_rows| {
-                if inherit_rows {
-                    prepared.commit_mesh_rows(previous);
+                if inherit_rows
+                    && let (Some(next), Some(old)) =
+                        (prepared.three_d_mut(), previous.three_d_mut())
+                {
+                    next.commit_mesh_rows(old);
                 }
                 prepared.initialize_display(&self.queue, self.display_headroom);
             },
@@ -712,8 +579,9 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
         if committed {
             self.discard_split();
             // What was said holds while the scene is prepared without the rays that were refused.
-            let without = self.prepared.ray_structure_selection()
-                == RayStructureSelection::UnsupportedContribution;
+            let without = self.prepared.three_d().is_some_and(|scene| {
+                scene.ray_structure_selection() == RayStructureSelection::UnsupportedContribution
+            });
             self.ray_refusal = refusal.or(self.ray_refusal.take().filter(|_| without));
         }
         committed
@@ -734,10 +602,13 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
             async |selection| {
                 let mut scene = match detached.take() {
                     Some(scene)
-                        if scene.prepared.ray_structure_selection() == selection
-                            && self.prepared.three_d().is_none_or(|current| {
-                                scene.prepared.can_refresh_mesh_rows(current)
-                            }) =>
+                        if scene.prepared.three_d().is_some_and(|next| {
+                            next.ray_structure_selection() == selection
+                                && self
+                                    .prepared
+                                    .three_d()
+                                    .is_some_and(|current| next.can_refresh_mesh_rows(current))
+                        }) =>
                     {
                         scene
                     }
@@ -760,7 +631,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                                     && **inputs.capabilities.device()
                                         == **self.prepared.capabilities().device()
                                 {
-                                    self.prepared.retained_ray_meshes()
+                                    self.prepared.require_3d()?.retained_ray_meshes()
                                 } else {
                                     None
                                 },
@@ -815,30 +686,8 @@ pub(super) fn bind_presenter(
     slots: &mut [FrameSlot],
     presenter: Option<&SurfacePresenter>,
 ) -> Result<(), FrameError> {
-    let device = prepared.capabilities().device();
     for slot in slots {
-        if let FrameTarget::TwoD(target) = &slot.target {
-            slot.presentation = presenter
-                .map(|presenter| {
-                    presenter.bind_output(
-                        device,
-                        prepared.capabilities().generation(),
-                        target.output(),
-                    )
-                })
-                .transpose()
-                .map_err(|error| FrameError::gpu("sprite surface binding", error))?;
-            continue;
-        }
-        if let Some(presenter) = presenter {
-            slot.target
-                .bind_surface_graph(prepared, presenter.profile())
-                .map_err(|error| FrameError::gpu("merged surface graph", error))?;
-        }
-        slot.presentation = presenter
-            .map(|presenter| presenter.bind_target(device, &slot.target))
-            .transpose()
-            .map_err(|error| FrameError::gpu("replacement surface binding", error))?;
+        slot.presentation = slot.target.bind_presenter(prepared, presenter)?;
     }
     Ok(())
 }
@@ -1018,7 +867,7 @@ impl TargetPreparation {
                     )
                     .map_err(|error| FrameError::gpu("scene target", error))?;
                     if let Some((first, _, _)) = targets.first() {
-                        target.share_view_history(prepared, first);
+                        target.share_view_history(prepared, first.require_3d()?);
                     }
                     let timing_layout = self
                         .timing
@@ -1144,6 +993,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
         let extent = self.active.render_extent;
         let frame = self.replacement_frame(extent, self.visual_lighting)?;
         let queue = self.queue.clone();
+        let exposure = self.prepared.require_3d()?.fallback_exposure();
         let presenter = self.presenter.take();
         let staged = self.stage_3d_transition(
             selection,
@@ -1154,7 +1004,7 @@ impl<W: super::FrameWorld, V: super::SceneSource<W::Page>> super::RenderWorld<W,
                 extent,
                 presenter: presenter.as_ref(),
                 frame: &frame,
-                exposure: self.prepared.fallback_exposure(),
+                exposure,
             },
             contribution.as_deref(),
         );

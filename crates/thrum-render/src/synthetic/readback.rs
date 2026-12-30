@@ -8,7 +8,7 @@ use crate::resources::{
 
 impl OffscreenTarget {
     pub(super) fn check_readback(&self, readback: &PixelReadback) -> Result<(), RenderError> {
-        readback.check(self.generation, self.capture_layout)
+        readback.check(self.generation, self.plan.capture_layout)
     }
 
     pub(super) fn copy_into(
@@ -21,12 +21,12 @@ impl OffscreenTarget {
         let texture = match self.capture_source() {
             CaptureSource::Sdr => self
                 .textures
-                .texture(&self.ids.output)
+                .texture(&self.plan.ids.output)
                 .ok_or(RenderError::GraphPassMismatch)?,
             CaptureSource::Edr => return Err(RenderError::GraphPassMismatch),
             CaptureSource::SceneLinear => self
                 .textures
-                .texture(&self.ids.scene)
+                .texture(&self.plan.ids.scene)
                 .ok_or(RenderError::GraphPassMismatch)?,
             CaptureSource::NativeOutput => self
                 .native

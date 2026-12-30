@@ -69,7 +69,10 @@ fn metal_temporal_reader_storage_and_invalid_geometry_w1_w2() {
             .expect("M2 pipelines");
             let mut target =
                 OffscreenTarget::new(device, &prepared, 64, 64).expect("M2 graph target");
-            let depth = target.textures.texture(&target.ids.depth).expect("depth");
+            let depth = target
+                .textures
+                .texture(&target.plan.ids.depth)
+                .expect("depth");
             assert_eq!(
                 depth.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING),
                 enabled
@@ -96,7 +99,7 @@ fn metal_temporal_reader_storage_and_invalid_geometry_w1_w2() {
                     &queue,
                     target
                         .textures
-                        .texture(&target.ids.output)
+                        .texture(&target.plan.ids.output)
                         .expect("normal output"),
                     thrum_test_support::readback::Mip::level(0),
                     ..,
@@ -117,7 +120,7 @@ fn metal_temporal_reader_storage_and_invalid_geometry_w1_w2() {
                     &queue,
                     target
                         .textures
-                        .texture(&target.ids.reactive)
+                        .texture(&target.plan.ids.reactive)
                         .expect("reactive attachment"),
                     thrum_test_support::readback::Mip::level(0),
                     ..,
@@ -144,7 +147,7 @@ fn metal_temporal_reader_storage_and_invalid_geometry_w1_w2() {
                     &queue,
                     target
                         .textures
-                        .texture(&target.ids.output)
+                        .texture(&target.plan.ids.output)
                         .expect("enabled output"),
                     thrum_test_support::readback::Mip::level(0),
                     ..
@@ -226,7 +229,7 @@ fn metal_sky_and_star_reactive_edit_then_steady_w4_w5() {
                     &queue,
                     target
                         .textures
-                        .texture(&target.ids.reactive)
+                        .texture(&target.plan.ids.reactive)
                         .expect("reactive"),
                     thrum_test_support::readback::Mip::level(0),
                     ..,
@@ -258,7 +261,7 @@ pub(in crate::synthetic) fn assert_history_rescale(
 ) {
     let resolved = target
         .textures
-        .texture(&target.ids.temporal.exposure)
+        .texture(&target.plan.ids.temporal.exposure)
         .expect("resolved exposure texture");
     assert_eq!(
         resolved.size(),

@@ -29,14 +29,14 @@ fn metal_readback_preserves_sdr_and_linear_channels_and_removes_row_padding() {
                 let target =
                     OffscreenTarget::with_capture_source(&device, &prepared, width, 3, source)
                         .unwrap();
-                let scene = target.textures.texture(&target.ids.scene).unwrap();
+                let scene = target.textures.texture(&target.plan.ids.scene).unwrap();
                 assert_eq!(
                     scene.usage().contains(wgpu::TextureUsages::COPY_SRC),
                     source == CaptureSource::SceneLinear
                 );
                 let resource = match source {
-                    CaptureSource::Sdr => &target.ids.output,
-                    CaptureSource::SceneLinear => &target.ids.scene,
+                    CaptureSource::Sdr => &target.plan.ids.output,
+                    CaptureSource::SceneLinear => &target.plan.ids.scene,
                     _ => unreachable!("ordinary source fixture"),
                 };
                 let texture = target.textures.texture(resource).unwrap();

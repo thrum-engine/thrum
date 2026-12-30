@@ -1,16 +1,15 @@
 //! Late effects share one refraction source and independently request scene depth.
-use super::{RenderError, SceneContext, SyntheticTargetInputs};
+use super::{RenderError, SyntheticTargetInputs};
 use crate::features::effect::EffectResources;
-use crate::features::effect::access::EffectCadence;
 use crate::features::effect::after_opaque::{AfterOpaqueImages, AfterOpaqueKind};
 use crate::features::effect::declaration::EffectGraph;
 use crate::graph::PassBody;
 use crate::graph::{
-    Access, AccessKind, CompiledPass, FrameGraph, GraphColorAttachment, GraphDepthAttachment,
-    PassScope, PipelineKey, ResourceDescriptor, ResourceId, ResourceScope,
+    Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceId,
+    ResourceScope,
 };
 use crate::pass_key::{PassKey, PipelineRole};
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 pub(super) struct LateGraph {
     pub(super) copy: Option<ResourceId>,
@@ -60,19 +59,6 @@ impl LateGraph {
             }
         }
         Ok(())
-    }
-}
-
-impl super::OffscreenTarget {
-    pub(crate) fn first_late_pass(&self) -> Option<&Arc<str>> {
-        if !self.effects.has_late_pass() {
-            return None;
-        }
-        self.graph(false)
-            .plan()
-            .pass_bindings()
-            .find(|(_, pass)| pass.key == Some(PassKey::AfterOpaque(0)))
-            .map(|(_, pass)| &pass.name)
     }
 }
 
@@ -329,127 +315,4 @@ fn capture_images(
             Ok(id)
         })
         .collect()
-}
-
-impl SceneContext<'_> {
-    pub(super) fn refraction_copy(&mut self) -> Result<(), RenderError> {
-        let source = self
-            .target
-            .textures
-            .texture(&self.target.ids.scene)
-            .ok_or(RenderError::GraphPassMismatch)?;
-        let dest = self
-            .target
-            .ids
-            .refraction
-            .as_ref()
-            .and_then(|id| self.target.textures.texture(id))
-            .ok_or(RenderError::GraphPassMismatch)?;
-        self.encoder.copy_texture_to_texture(
-            source.as_image_copy(),
-            dest.as_image_copy(),
-            source.size(),
-        );
-        Ok(())
-    }
-    pub(super) fn after_opaque(
-        &mut self,
-        index: usize,
-        compiled: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        let declaration = &self.prepared.effect_graph.after_opaque[index];
-        let pre_tone = match declaration.kind {
-            AfterOpaqueKind::Compute => return self.after_opaque_compute(index, compiled),
-            AfterOpaqueKind::Render | AfterOpaqueKind::LitRender => false,
-            AfterOpaqueKind::PreTone => true,
-        };
-        if (pre_tone || declaration.cadence == EffectCadence::Skippable)
-            && !self
-                .contribution
-                .as_deref()
-                .is_some_and(|effect| effect.after_opaque_runs(index, &self.contribution_frame))
-        {
-            return Ok(());
-        }
-        let (colour, colour_view) = if pre_tone {
-            (&self.graph_ids.pre_tone.colour, &self.target.display.colour)
-        } else {
-            (&self.graph_ids.scene, &self.target.scene_view)
-        };
-        let attachment = |resource, view| {
-            Some(GraphColorAttachment {
-                resource,
-                view,
-                range: 0..1,
-                clear: wgpu::Color::BLACK,
-            })
-        };
-        let mut pass = if pre_tone {
-            compiled.begin_render(
-                self.encoder,
-                [attachment(colour, colour_view)],
-                None,
-                self.generation,
-                self.timings.as_deref_mut(),
-            )?
-        } else {
-            compiled.begin_render(
-                self.encoder,
-                [
-                    attachment(colour, colour_view),
-                    attachment(&self.graph_ids.motion, &self.target.motion_view),
-                    attachment(&self.graph_ids.reactive, &self.target.reactive_view),
-                ],
-                declaration.write_depth.then_some(GraphDepthAttachment {
-                    resource: &self.graph_ids.depth,
-                    view: &self.target.depth,
-                    range: 0..1,
-                    clear: 0.0,
-                    renewed: false,
-                }),
-                self.generation,
-                self.timings.as_deref_mut(),
-            )?
-        }
-        .ok_or(RenderError::GraphPassMismatch)?;
-        if colour == &self.graph_ids.scene {
-            self.target.set_drawn_viewport(&mut pass);
-        }
-        self.prepared
-            .bind_view(&mut pass, self.target, &self.target.view_bind_group);
-        if declaration.kind == AfterOpaqueKind::LitRender {
-            self.prepared
-                .bind_forward_lighting(&mut pass, self.target, self.exposure_side)?;
-            if declaration.depth {
-                pass.set_bind_group(2, self.target.effects.inputs(index)?, &[]);
-            }
-        } else {
-            pass.set_bind_group(1, self.target.effects.inputs(index)?, &[]);
-        }
-        if let Some(contribution) = self.contribution.as_deref() {
-            contribution.draw_after_opaque(index, &mut pass, &self.contribution_frame);
-        }
-        Ok(())
-    }
-    fn after_opaque_compute(
-        &mut self,
-        index: usize,
-        compiled: &CompiledPass,
-    ) -> Result<(), RenderError> {
-        if let Some(contribution) = self.contribution.as_deref_mut()
-            && contribution.after_opaque_runs(index, &self.contribution_frame)
-        {
-            let mut pass = compiled
-                .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-                .ok_or(RenderError::GraphPassMismatch)?;
-            self.prepared
-                .view_binding(self.target, &self.target.view_bind_group)
-                .compute(&mut pass, 0);
-            pass.set_bind_group(1, self.target.effects.inputs(index)?, &[]);
-            contribution.encode_after_opaque(index, &mut pass, &self.contribution_frame);
-            drop(pass);
-            contribution.encode_after_opaque_readback(index, self.encoder);
-        }
-        Ok(())
-    }
 }

@@ -453,6 +453,22 @@ fn attaches_and_runs_only_upload_and_simulate_before_sprites() {
     let actions = std::sync::Arc::clone(&entry.actions);
     host.set_scene_contribution(Box::new(entry))
         .expect("attach the upload and simulation contribution");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use thrum_render::synthetic::{FrameLighting, SyntheticLight};
+
+        // Even with a contribution, the host can copy its preparation inputs.
+        // Asking them for a 3D replacement must leave this sprite scene usable.
+        let lighting = FrameLighting::Diagnostic(SyntheticLight::default());
+        let replacement =
+            pollster::block_on(host.visual_prepare_inputs().prepare(lighting, 1.0, None));
+        assert!(matches!(
+            replacement,
+            Err(FrameError::InvalidState(
+                "2D scene refuses a 3D visual replacement"
+            ))
+        ));
+    }
     assert_eq!(
         host.scene_graph()
             .expect("inspect the prepared graph")

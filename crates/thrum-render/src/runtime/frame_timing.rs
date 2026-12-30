@@ -1,46 +1,14 @@
 //! Frame-slot ownership and publication of delayed GPU timestamp batches.
 
-use super::completion::{pop_report_before_pending, retain_sample};
+#[cfg(target_os = "macos")]
+use super::reports::{FrameSlotObservation, FrameSlotPoll};
+use super::reports::{NUMBERED_REPORT_LIMIT, NumberedFrameAdmission};
 use super::{
     AdmissionEvent, FrameSample, FrameSlot, FrameTarget, FrameTimingBatch, FrameWorld, IN_FLIGHT,
     PreparedRenderer, RenderWorld, SceneSource, SlotState,
 };
 use std::sync::Arc;
 
-const NUMBERED_REPORT_LIMIT: usize = 3;
-
-/// Numbered-frame capacity at the most recent host poll, before drawable acquisition.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct NumberedFrameAdmission {
-    /// Submitted frames without a published report, including retiring surfaces.
-    pub pending_reports: usize,
-    /// Active and retiring submissions whose rendering has not been retired.
-    pub rendering: usize,
-    /// A current target is reusable and the render bound allows another submission.
-    pub render_slot_available: bool,
-}
-
-impl NumberedFrameAdmission {
-    fn from_occupancy(pending_reports: usize, rendering: usize, free_target: bool) -> Self {
-        Self {
-            pending_reports,
-            rendering,
-            render_slot_available: free_target && rendering < IN_FLIGHT,
-        }
-    }
-
-    /// Whether a report can be reserved, independent of target availability.
-    #[must_use]
-    pub const fn report_capacity_available(self) -> bool {
-        self.pending_reports < NUMBERED_REPORT_LIMIT
-    }
-
-    /// Whether both a render slot and report capacity are available.
-    #[must_use]
-    pub const fn can_submit(self) -> bool {
-        self.render_slot_available && self.report_capacity_available()
-    }
-}
 use crate::{
     features::frame_timing::validate_pass_timings,
     sprite::graph::validate_sprite_timings,
@@ -137,7 +105,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .flat_map(FrameSlot::samples)
             .map(|sample| sample.submission_order)
             .min();
-        pop_report_before_pending(&mut self.completed, oldest_pending)
+        self.completed.pop_before(oldest_pending)
     }
 
     /// Release each completed render's target at the next poll, moving its
@@ -330,7 +298,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     draw_counts: sample.camera_culling.is_some(),
                 });
             }
-            retain_sample(&mut self.completed, &mut self.dropped_reports, sample);
+            self.completed.retain(sample);
         }
     }
 }
@@ -677,30 +645,6 @@ impl FrameTimingBatch {
         }
         Ok(true)
     }
-}
-
-/// The current occupant of a reusable presentation slot on the Mac.
-#[cfg(target_os = "macos")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FrameSlotObservation {
-    /// Queue submission occupying this slot.
-    pub submission: u64,
-    /// The queue completion callback has been observed. Its delivery can lag
-    /// the GPU and must not be read as a device timestamp.
-    pub completion_observed: bool,
-}
-
-/// A poll that observed a completion or retired an occupied Mac frame slot.
-#[cfg(target_os = "macos")]
-pub struct FrameSlotPoll {
-    /// Start of the host observation.
-    pub start: std::time::Instant,
-    /// End of the host observation.
-    pub end: std::time::Instant,
-    /// Slots inspected before polling.
-    pub before: [Option<FrameSlotObservation>; IN_FLIGHT],
-    /// Slots inspected after retirement and timing readback processing.
-    pub after: [Option<FrameSlotObservation>; IN_FLIGHT],
 }
 
 #[cfg(target_os = "macos")]

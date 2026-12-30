@@ -1,30 +1,15 @@
-//! The scene contribution's place in the prepared scene: its graph passes, the surface it draws
-//! into and the camera facts it is given.
+//! Contributed feature surfaces, timing owners and camera samples.
 
-use crate::features::effect::EffectResources;
-use crate::features::effect::access::EffectCadence;
 use crate::features::effect::declaration::EffectGraph;
 use crate::features::effect::state::EffectTime;
 use crate::features::entry::FeatureEntry;
 use crate::features::shadow::sun::SunCasterVolume;
 use crate::features::surface::AmbientReceiverSurface;
-use crate::graph::PassBody;
-use crate::pass_key::{PassKey, PipelineRole};
-use std::collections::BTreeSet;
 
 use super::{
     ContributionFrame, ContributionPasses, DEPTH_FORMAT, MOTION_FORMAT, PreparedSynthetic,
-    RenderError, SCENE_FORMAT, SceneSurface,
+    SCENE_FORMAT, SceneSurface,
 };
-use crate::graph::ResourceId;
-use crate::graph::{
-    Access, AccessKind, FrameGraph, PassScope, PipelineKey, ResourceDescriptor, ResourceScope,
-};
-
-/// Extent of each contribution token resource. Tokens only order the contribution passes before
-/// forward for resources the contribution owns; they are not those resources' extent, memory or
-/// hazard evidence.
-const CONTRIBUTION_TOKEN_BYTES: u64 = 4;
 
 impl PreparedSynthetic {
     pub(crate) fn set_effect_graph(&mut self, graph: EffectGraph) {
@@ -65,153 +50,6 @@ impl PreparedSynthetic {
     /// The contribution passes targets of this scene include.
     pub(crate) fn contribution_passes(&self) -> ContributionPasses {
         self.contribution_passes
-    }
-}
-
-/// Resources the graph declares for this picture's ray queries.
-pub(super) struct RayInputs {
-    /// The hardware's own structure.
-    pub(super) structure: Option<ResourceId>,
-    /// The engine's trees, for a shader.
-    tree: Option<ResourceId>,
-}
-
-impl RayInputs {
-    /// Match the reader to the producer chosen for hit radiance.
-    pub(super) fn probe_read(&self) -> Result<Access, RenderError> {
-        Ok(match (&self.tree, &self.structure) {
-            (Some(tree), _) => Access::new(tree.clone(), 0..1, AccessKind::StorageRead),
-            (None, Some(structure)) => Access::new(structure.clone(), 0..1, AccessKind::RayQuery),
-            (None, None) => return Err(RenderError::GraphPassMismatch),
-        })
-    }
-}
-
-impl super::SyntheticTargetInputs {
-    pub(super) fn contribution_key(&self) -> PipelineKey {
-        PipelineRole::ContributionCompute.key(self.key)
-    }
-
-    /// Declare the contribution's upload and compute passes before forward; forward reads what
-    /// they write, so the graph orders them, and the compute pass is timed like any other.
-    pub(super) fn append_contribution(
-        &self,
-        graph: &mut FrameGraph,
-        accesses: &mut Vec<Access>,
-        prepared_keys: &mut BTreeSet<PipelineKey>,
-        mesh: &[Access; 2],
-        overlay_inputs: &[Access],
-    ) -> Result<(EffectResources, RayInputs), RenderError> {
-        let passes = self.contribution_passes;
-        let token = |graph: &mut FrameGraph, usage| {
-            graph.resource(
-                ResourceDescriptor::Buffer {
-                    bytes: CONTRIBUTION_TOKEN_BYTES,
-                    usage,
-                },
-                ResourceScope::Imported { initialized: true },
-            )
-        };
-        let (upload, products) = if passes.upload {
-            let products = token(
-                graph,
-                wgpu::BufferUsages::COPY_DST
-                    | wgpu::BufferUsages::STORAGE
-                    | if self.ray_demand {
-                        wgpu::BufferUsages::BLAS_INPUT
-                    } else {
-                        wgpu::BufferUsages::empty()
-                    },
-            )?;
-            let upload = graph.declare(
-                PassKey::ContributionUpload,
-                PassBody {
-                    scope: PassScope::View(1),
-                    pipeline: None,
-                    accesses: vec![Access::new(
-                        products.clone(),
-                        0..CONTRIBUTION_TOKEN_BYTES,
-                        AccessKind::CopyWrite,
-                    )],
-                    external_side_effect: false,
-                },
-            );
-            accesses.push(Access::new(
-                products.clone(),
-                0..CONTRIBUTION_TOKEN_BYTES,
-                AccessKind::StorageRead,
-            ));
-            (Some(upload), Some(products))
-        } else {
-            (None, None)
-        };
-        let rays = RayInputs {
-            structure: self
-                .ray_structure
-                .then(|| {
-                    let input = products.as_ref().map(|products| {
-                        Access::new(
-                            products.clone(),
-                            0..CONTRIBUTION_TOKEN_BYTES,
-                            AccessKind::AccelerationInput,
-                        )
-                    });
-                    super::raytrace::append_graph(graph, mesh, input)
-                })
-                .transpose()?,
-            tree: (self.ray_tree)
-                .then(|| super::raytrace::compute::append_graph(graph, upload))
-                .transpose()?,
-        };
-        if passes.compute {
-            let draws = token(
-                graph,
-                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
-            )?;
-            let mut compute = vec![Access::new(
-                draws.clone(),
-                0..CONTRIBUTION_TOKEN_BYTES,
-                AccessKind::StorageWrite,
-            )];
-            if let Some(products) = products {
-                compute.push(Access::new(
-                    products,
-                    0..CONTRIBUTION_TOKEN_BYTES,
-                    AccessKind::StorageRead,
-                ));
-            }
-            prepared_keys.insert(self.contribution_key());
-            graph.declare(
-                PassKey::ContributionCompute,
-                PassBody {
-                    scope: PassScope::View(1),
-                    pipeline: Some(self.contribution_key()),
-                    accesses: compute,
-                    external_side_effect: false,
-                },
-            );
-            accesses.push(Access::new(
-                draws,
-                0..CONTRIBUTION_TOKEN_BYTES,
-                AccessKind::IndirectRead,
-            ));
-        }
-        let resources = self
-            .effect_graph
-            .append(graph, self.key, prepared_keys, overlay_inputs)?;
-        if let Some(upload) = upload {
-            for &draw in &resources.simulate_draws {
-                graph.dependency(upload, draw)?;
-            }
-        }
-        self.effect_graph
-            .validate_draw_formats(&self.capabilities)?;
-        self.effect_graph.validate_tick_texture_support(
-            self.capabilities.limits(),
-            self.capabilities.features(),
-        )?;
-        accesses.extend_from_slice(&resources.opaque_reads);
-        Ok((resources, rays))
     }
 }
 
@@ -388,77 +226,5 @@ impl PreparedSynthetic {
             generation: self.key.device_generation,
             history_reset: view.history_reset(),
         }
-    }
-}
-
-impl super::SceneContext<'_> {
-    pub(super) fn effect(
-        &mut self,
-        index: usize,
-        compiled: &super::CompiledPass,
-    ) -> Result<(), RenderError> {
-        let Some(contribution) = self.contribution.as_deref_mut() else {
-            return Ok(());
-        };
-        let graph = self.prepared.effect_graph();
-        let declaration = &graph.passes[index];
-        if compiled.kind == Some(crate::graph::PassKind::Render) {
-            let attachment = declaration
-                .attachments()
-                .next()
-                .ok_or(RenderError::GraphPassMismatch)?;
-            if (self.contribution_frame.time.capture
-                && matches!(
-                    graph.resources[attachment.resource].1,
-                    ResourceScope::Persistent { .. }
-                ))
-                || (declaration.cadence == EffectCadence::Skippable
-                    && !contribution.effect_runs(index, &self.contribution_frame))
-            {
-                return Ok(());
-            }
-            let target = contribution
-                .effect_draw_target(index)
-                .ok_or(RenderError::GraphPassMismatch)?;
-            let color = compiled
-                .single_color_attachment(&target.view, target.clear)
-                .ok_or(RenderError::GraphPassMismatch)?;
-            let mut pass = compiled
-                .begin_render(
-                    self.encoder,
-                    [Some(color)],
-                    None,
-                    self.generation,
-                    self.timings.as_deref_mut(),
-                )?
-                .ok_or(RenderError::GraphPassMismatch)?;
-            contribution.draw_effect(index, &mut pass, &self.contribution_frame);
-        } else {
-            // The first of a chain that runs opens the encoder and takes the rest along.
-            let mut steps = graph.chain(index);
-            if steps.find(|&step| contribution.effect_runs(step, &self.contribution_frame))
-                != Some(index)
-            {
-                return Ok(());
-            }
-            let mut pass = compiled
-                .begin_compute(self.encoder, self.generation, self.timings.as_deref_mut())?
-                .ok_or(RenderError::GraphPassMismatch)?;
-            let mut encoded = vec![index];
-            encoded.extend(
-                steps.filter(|&step| contribution.effect_runs(step, &self.contribution_frame)),
-            );
-            for &step in &encoded {
-                contribution.encode_effect(step, &mut pass, &self.contribution_frame);
-            }
-            drop(pass);
-            for step in encoded {
-                contribution.encode_effect_readback(step, self.encoder);
-                self.overlay_written |= graph.writes_overlay(step);
-            }
-            return Ok(());
-        }
-        self.overlay_written |= graph.writes_overlay(index);
-        Ok(())
     }
 }

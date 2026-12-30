@@ -451,7 +451,11 @@ fn metal_native_submission_failure_loss_native_recording_refused_and_extent_repl
             .submit(Some(&surface))
             .unwrap();
         drain(&mut host);
-        let prior = host.prepared.history_identity();
+        let prior = host
+            .prepared
+            .require_3d()
+            .expect("3D scene")
+            .history_identity();
         let mut advanced = host.advance(Duration::ZERO).unwrap();
         let mut report = advanced.report.take().unwrap();
         let owner = advanced.host.take().unwrap();
@@ -475,7 +479,14 @@ fn metal_native_submission_failure_loss_native_recording_refused_and_extent_repl
                 )
                 .is_err()
         );
-        assert_eq!(owner.prepared.history_identity(), prior);
+        assert_eq!(
+            owner
+                .prepared
+                .require_3d()
+                .expect("3D scene")
+                .history_identity(),
+            prior
+        );
         assert_eq!(owner.native_witness_report().unwrap().discarded, 1);
         let flushes = super::super::super::tokens::staging_flush::attempts();
         let inputs = owner.device_prepare_inputs().unwrap();
@@ -578,7 +589,15 @@ fn metal_native_generation_resources_survive_until_completion_delivery() {
             .prepare(&second, &queue2, Some(surface()))
             .await
             .unwrap();
-        let weak = Arc::downgrade(host.active.slots[0].target.native.as_ref().unwrap());
+        let weak = Arc::downgrade(
+            host.active.slots[0]
+                .target
+                .require_3d()
+                .expect("3D target")
+                .native
+                .as_ref()
+                .unwrap(),
+        );
         let old_device = host.device.clone();
         let view = output(first.device(), [64, 64]);
         host.advance(Duration::ZERO)

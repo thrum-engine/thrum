@@ -238,7 +238,7 @@ thrum_test_support::macos_gpu_test! {
             let extent = [target::SIZE; 2];
             let drawable = target::new(&host.device, target::Depth::Without);
             let view = &drawable.colour.view;
-            let target = host.active.slots[0].target.output_view().clone();
+            let target = host.active.slots[0].target.require_3d().expect("3D target").output_view().clone();
             assert_eq!(submit(&mut host, 1, view, extent), 0);
             assert_eq!(submit(&mut host, 2, view, extent), 1);
             capacity(&host, 2, 2, false);
@@ -279,7 +279,7 @@ thrum_test_support::macos_gpu_test! {
             assert!(host.last_governor_order().is_none());
 
             assert_eq!(submit(&mut host, 3, view, extent), 2);
-            assert_eq!(host.active.slots[0].target.output_view(), &target);
+            assert_eq!(host.active.slots[0].target.require_3d().expect("3D target").output_view(), &target);
             assert_eq!(host.frame_slot_observations()[0].unwrap().submission, 2);
             assert_eq!(host.active.slots[0].deferred_sample().unwrap().submission_order, 0);
             capacity(&host, 3, 1, true);
@@ -476,13 +476,13 @@ thrum_test_support::macos_gpu_test! {
             let drawable = target::new(&host.device, target::Depth::Without);
             let view = &drawable.colour.view;
             let resized_view = resized_drawable(&host.device, new_extent);
-            let old_target = host.active.slots[0].target.output_view().clone();
+            let old_target = host.active.slots[0].target.require_3d().expect("3D target").output_view().clone();
             assert_eq!(submit(&mut host, 1, view, old_extent), 0);
             resolve_completed_renders(&mut host);
             let retired = hold_deferred(&mut host, 0);
             assert_eq!(submit(&mut host, 2, view, old_extent), 1);
             assert!(host.publish_extent(replacement));
-            assert_ne!(host.active.slots[0].target.output_view(), &old_target);
+            assert_ne!(host.active.slots[0].target.require_3d().expect("3D target").output_view(), &old_target);
             assert_eq!(host.active.retired_slots.len(), 2);
             capacity(&host, 2, 1, true);
             assert_eq!(submit(&mut host, 3, &resized_view, new_extent), 2);
@@ -554,7 +554,11 @@ async fn replace_device_with_reports_pending(
     let view = &drawable.colour.view;
     assert_eq!(submit(host, 6, view, old_extent), 5);
     let successor = host.last_submitted_clock().unwrap().submission_order;
-    let history = host.prepared.history_identity();
+    let history = host
+        .prepared
+        .require_3d()
+        .expect("3D scene")
+        .history_identity();
     let before_late = host.timing_stats();
     let governor = host.governor_frame().unwrap().source;
     abandoned.deliver(true);
@@ -564,7 +568,13 @@ async fn replace_device_with_reports_pending(
         successor
     );
     assert_eq!(host.timing_stats(), before_late);
-    assert_eq!(host.prepared.history_identity(), history);
+    assert_eq!(
+        host.prepared
+            .require_3d()
+            .expect("3D scene")
+            .history_identity(),
+        history
+    );
     assert_eq!(host.governor_frame().unwrap().source, governor);
     assert!(host.last_governor_order().is_none());
     resolve_completed_renders(host);

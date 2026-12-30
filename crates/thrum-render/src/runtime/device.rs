@@ -1,9 +1,9 @@
 //! Detached GPU-only reconstruction on a platform-selected replacement device.
 
 use super::{
-    FrameError, FrameWorld, RenderWorld, SceneSource,
+    FrameError, FrameWorld, PreparedRenderer, RenderWorld, SceneSource,
     creation::{CreationPhase, Ledger},
-    preparation::{self, PreparedRenderer, PreparedScene, prepare_scene, prepare_sprites},
+    preparation::{self, PreparedScene, prepare_scene, prepare_sprites},
     prepare_interface,
 };
 use crate::{
@@ -316,7 +316,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             "device replacement already published",
         ))?;
         let mut publication = if let Some(previous) = self.prepared.three_d() {
-            if !scene.prepared.has_current_mesh_rows(previous) {
+            let replacement = scene.prepared.require_3d()?;
+            if !replacement.has_current_mesh_rows(previous) {
                 return Err(FrameError::InvalidState(
                     "stale mesh rows in device replacement",
                 ));
@@ -329,9 +330,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             let frame = self.replacement_frame(candidate.render_extent, self.visual_lighting)?;
             #[cfg(not(target_arch = "wasm32"))]
             let staged = {
-                let selection = scene.prepared.ray_structure_selection();
+                let selection = replacement.ray_structure_selection();
                 if preparation::is_candidate_transition(selection) {
-                    let exposure = scene.prepared.fallback_exposure();
+                    let exposure = replacement.fallback_exposure();
                     Some(self.stage_attached_3d_transition(
                         selection,
                         candidate.scene.take(),
@@ -393,11 +394,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.retire_device_timings();
         self.ticks.retire_device();
         self.gate.retire_device();
-        let discarded = self.pending_frames().saturating_add(self.completed.len());
-        self.dropped_reports = self
-            .dropped_reports
-            .saturating_add(u64::try_from(discarded).unwrap_or(u64::MAX));
-        self.completed.clear();
+        self.completed.retire(self.pending_frames());
         #[cfg(live_shaders)]
         self.device_capabilities()
             .site()

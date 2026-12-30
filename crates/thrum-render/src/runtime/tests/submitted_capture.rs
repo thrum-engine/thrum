@@ -36,11 +36,21 @@ fn disabled_capture_frame_hook_allocates_nothing_and_has_no_readback_graph_pass(
         let (host, _) = Box::pin(host_and_output(&test_gpu, wgpu::TextureFormat::Rgba8Unorm)).await;
         let off = host
             .prepared
-            .graph(&host.active.slots[0].target, false)
+            .require_3d()
+            .expect("3D scene")
+            .graph(
+                host.active.slots[0].target.require_3d().expect("3D target"),
+                false,
+            )
             .unwrap();
         let on = host
             .prepared
-            .graph(&host.active.slots[0].target, true)
+            .require_3d()
+            .expect("3D scene")
+            .graph(
+                host.active.slots[0].target.require_3d().expect("3D target"),
+                true,
+            )
             .unwrap();
         assert!(
             !off.pass_bindings()
@@ -334,7 +344,12 @@ fn surface_resize_admits_only_the_configured_drawable_in_sdr_and_edr() {
             for readback in [false, true] {
                 let graph = host
                     .prepared
-                    .graph(&host.active.slots[0].target, readback)
+                    .require_3d()
+                    .expect("3D scene")
+                    .graph(
+                        host.active.slots[0].target.require_3d().expect("3D target"),
+                        readback,
+                    )
                     .unwrap();
                 assert_eq!(
                     graph

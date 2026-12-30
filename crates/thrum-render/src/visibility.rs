@@ -46,6 +46,37 @@ pub(crate) const FINAL_PASS: &str = PassKey::FinalCull.constant_name();
 pub(crate) use pyramid::PASS as PYRAMID_PASS;
 pub(crate) mod secondary;
 
+/// The instances camera culling drew in one submitted frame, read back on
+/// the completion path without timestamps. A Direct frame has none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CullingCounts {
+    /// The frame's culling mode, as prepared by the renderer.
+    pub mode: CullMode,
+    /// Active instance slots the frame tested.
+    pub active: u32,
+    /// Instances the colour draw drew: the frustum list, or Occlusion's
+    /// final list.
+    pub drawn: u32,
+    /// Occlusion's depth prepass list (last frame's visible set in view).
+    /// Zero for Frustum.
+    pub prepass: u32,
+    /// Instances listed for the Sun's depth layers this frame drew, each
+    /// layer's added up. A scene that culls no casters reports none.
+    pub casters: u32,
+    /// The Sun's depth layers this frame drew. The others still held what they
+    /// should.
+    pub sun_layers: u32,
+}
+
+impl CullingCounts {
+    /// Active slots the cull rejected: outside the view or, under Occlusion,
+    /// hidden by this frame's depth.
+    #[must_use]
+    pub fn rejected(&self) -> u32 {
+        self.active.saturating_sub(self.drawn)
+    }
+}
+
 /// Stable mesh row: index range and local bounds. Rows never move once
 /// assigned, so a bucket's first index and base vertex stay fixed.
 #[derive(Clone, Copy, Debug, PartialEq)]

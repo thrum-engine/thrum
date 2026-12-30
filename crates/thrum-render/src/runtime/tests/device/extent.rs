@@ -187,11 +187,20 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
         for extent in [[48, 96], [96, 48], [48, 96]] {
             assert!(host.resize_scene_surface(extent).expect("coupled resize"));
             assert!(host.active.history_reset_pending.resets_history());
-            let target = host.active.slots[0].target.output_view().clone();
+            let target = host.active.slots[0]
+                .target
+                .require_3d()
+                .expect("3D target")
+                .output_view()
+                .clone();
             let revision = host.presenter_generation;
             assert!(host.resize_scene_surface(extent).expect("same extent"));
             assert_eq!(
-                host.active.slots[0].target.output_view(),
+                host.active.slots[0]
+                    .target
+                    .require_3d()
+                    .expect("3D target")
+                    .output_view(),
                 &target,
                 "same grid reuses resources"
             );
@@ -205,7 +214,12 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
             host.publish_visual(&mut stale_visual).is_err(),
             "old-size candidates cannot publish"
         );
-        let target = host.active.slots[0].target.output_view().clone();
+        let target = host.active.slots[0]
+            .target
+            .require_3d()
+            .expect("3D target")
+            .output_view()
+            .clone();
         assert!(!host.resize_scene_surface([0, 96]).expect("zero defers"));
         assert!(host.resize_scene_surface([u32::MAX, 96]).is_err());
         assert!(
@@ -215,7 +229,14 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
         );
         assert_eq!(host.active.render_extent, [48, 96]);
         assert_eq!(host.presenter.as_ref().unwrap().extent(), [48, 96]);
-        assert_eq!(host.active.slots[0].target.output_view(), &target);
+        assert_eq!(
+            host.active.slots[0]
+                .target
+                .require_3d()
+                .expect("3D target")
+                .output_view(),
+            &target
+        );
         assert!(
             host.advance(Duration::ZERO)
                 .expect("pending advance")
@@ -227,7 +248,14 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
         );
         assert!(host.pending_frames() > 0);
         assert!(!host.resize_scene_surface([96, 48]).expect("busy defers"));
-        assert_eq!(host.active.slots[0].target.output_view(), &target);
+        assert_eq!(
+            host.active.slots[0]
+                .target
+                .require_3d()
+                .expect("3D target")
+                .output_view(),
+            &target
+        );
         retire(&mut host);
         assert!(
             host.resize_scene_surface([96, 48])
@@ -238,7 +266,11 @@ fn coupled_extent_changes_real_targets_projection_and_history_atomically() {
             .expect("fixed-render surface-only caller");
         assert_eq!(host.active.render_extent, [96, 48]);
         assert_eq!(
-            host.active.slots[0].target.attachment_extents(),
+            host.active.slots[0]
+                .target
+                .require_3d()
+                .expect("3D target")
+                .attachment_extents(),
             [[96, 48]; 4]
         );
         assert_eq!(

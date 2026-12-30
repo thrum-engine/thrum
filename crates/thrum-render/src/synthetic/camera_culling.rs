@@ -1,5 +1,5 @@
 //! Camera culling glue between the prepared synthetic scene and the private
-//! GPU visibility module: graph declarations, the compute records, the opaque
+//! GPU visibility module: the compute records, the opaque
 //! draws and the forward view-group binding of the compacted lists.
 //!
 //! Occlusion declares four passes before `synthetic forward opaque`: the
@@ -9,41 +9,23 @@
 //! the final list, so atmosphere, the list in slot order into cleared depth,
 //! then any contribution draw exactly as in Direct.
 
-use crate::graph::PassBody;
-use crate::pass_key::{PassKey, PipelineRole};
-use crate::timing::GpuTimings;
-use std::collections::BTreeSet;
+use crate::{graph::PipelineKey, pass_key::PipelineRole, timing::GpuTimings};
 
 use super::forward::CameraDraw;
 use super::mesh_arena::MeshArena;
 use super::mesh_route::BucketRoute;
 use super::recording::PassRecording;
 use super::{
-    CompiledPass, DEPTH_FORMAT, OffscreenTarget, PreparedSynthetic, RenderError,
-    SYNTHETIC_REVISION, SceneContext, VIEW_BYTES, history_gpu,
+    CompiledPass, OffscreenTarget, PreparedSynthetic, RenderError, SYNTHETIC_REVISION, SceneContext,
 };
 use crate::capabilities::culling::CullMode;
-use crate::graph::{
-    Access, AccessKind, FrameGraph, GraphError, PassScope, PipelineKey, ResourceDescriptor,
-    ResourceId, ResourceScope,
-};
 
-use crate::visibility::{
-    MeshRecord, OcclusionTarget, VisibilityIds, VisibilityPrepared, VisibilityTarget,
-};
+use crate::visibility::{MeshRecord, OcclusionTarget, VisibilityPrepared, VisibilityTarget};
 mod prepass;
+use crate::visibility::CullingCounts;
 pub(super) use prepass::{PrepassCulling, prepass_view_group};
-pub use stats::{CountedFrame, CullingCounts};
+pub use stats::CountedFrame;
 pub(super) use stats::{CountedSun, CullingStats};
-
-/// What the scene graph needs back from camera culling's declarations.
-pub(super) struct CameraGraph {
-    /// Argument buffers whose counts the stats copy reads: the drawn list
-    /// first, then Occlusion's prepass list.
-    pub(super) stats: Vec<ResourceId>,
-    /// Occlusion only: the private prepass depth target.
-    pub(super) prepass_depth: Option<ResourceId>,
-}
 
 /// Visibility pipelines for this scene's slot capacity: over the cube mesh
 /// row for the legacy route, or member-indexed over the arena's rows for
@@ -96,110 +78,6 @@ pub(super) fn prepare(
     );
     prepared.set_member_counts(route.counts());
     Ok(Some(prepared))
-}
-
-impl super::SyntheticTargetInputs {
-    /// Culled modes: declare the visibility passes and the forward reads of
-    /// the drawn list (storage) and its arguments (indirect). Frustum
-    /// declares one compute pass. Occlusion declares the prepass list, the
-    /// depth prepass into a private `extent` target, the pyramid and the
-    /// final cull, whose list the forward pass reads.
-    pub(super) fn append_camera_visibility(
-        &self,
-        graph: &mut FrameGraph,
-        (view, instance, mesh, route): (ResourceId, &ResourceId, &[Access], &[Access]),
-        extent: [u32; 2],
-        accesses: &mut Vec<Access>,
-        keys: &mut BTreeSet<PipelineKey>,
-    ) -> Result<CameraGraph, GraphError> {
-        let Some(prepared) = &self.visibility else {
-            return Ok(CameraGraph {
-                stats: Vec::new(),
-                prepass_depth: None,
-            });
-        };
-        // The cull reads the same submitted-history serials as the forward
-        // vertex stage (presentation alpha) through its own uniform binding.
-        let serials = graph.resource(
-            ResourceDescriptor::Buffer {
-                bytes: history_gpu::SERIAL_BYTES,
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-            ResourceScope::Imported { initialized: true },
-        )?;
-        let reads = vec![
-            Access::new(view, 0..VIEW_BYTES as u64, AccessKind::UniformRead),
-            Access::new(
-                instance.clone(),
-                0..self.instance_bytes,
-                AccessKind::StorageRead,
-            ),
-            Access::new(
-                serials,
-                0..history_gpu::SERIAL_BYTES,
-                AccessKind::UniformRead,
-            ),
-        ];
-        let mut list_inputs = reads.clone();
-        list_inputs.extend_from_slice(route);
-        let first = prepared.append_graph(graph, list_inputs)?;
-        keys.insert(prepared.key());
-        if prepared.mode() != CullMode::Occlusion {
-            accesses.extend(list_reads(prepared, &first));
-            return Ok(CameraGraph {
-                stats: vec![first.args],
-                prepass_depth: None,
-            });
-        }
-        let depth = graph.resource(
-            ResourceDescriptor::Texture {
-                dimension: crate::graph::TextureKind::D2,
-                width: extent[0],
-                height: extent[1],
-                layers: 1,
-                mips: 1,
-                samples: 1,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-            },
-            ResourceScope::Transient,
-        )?;
-        let mut prepass = reads.clone();
-        prepass.extend(list_reads(prepared, &first));
-        prepass.extend_from_slice(mesh);
-        prepass.push(Access::new(
-            depth.clone(),
-            0..1,
-            AccessKind::AttachmentClear,
-        ));
-        graph.declare(
-            PassKey::DepthPrepass,
-            PassBody {
-                scope: PassScope::View(1),
-                pipeline: Some(self.depth_prepass_key()),
-                accesses: prepass,
-                external_side_effect: false,
-            },
-        );
-        let mut final_reads = reads;
-        final_reads.extend_from_slice(route);
-        let last = prepared.append_final_graph(graph, final_reads, &first, &depth, extent)?;
-        keys.extend([
-            prepared.final_key(),
-            prepared.pyramid_key(),
-            self.depth_prepass_key(),
-        ]);
-        accesses.extend(list_reads(prepared, &last));
-        Ok(CameraGraph {
-            stats: vec![last.args, first.args],
-            prepass_depth: Some(depth),
-        })
-    }
-
-    pub(super) fn depth_prepass_key(&self) -> PipelineKey {
-        PipelineRole::DepthPrepass.key(self.key)
-    }
 }
 
 impl PreparedSynthetic {
@@ -337,21 +215,6 @@ impl PreparedSynthetic {
             CameraDraw::Depth,
         )
     }
-}
-
-fn list_reads(prepared: &VisibilityPrepared, ids: &VisibilityIds) -> [Access; 2] {
-    [
-        Access::new(
-            ids.visible.clone(),
-            0..prepared.visible_bytes(),
-            AccessKind::StorageRead,
-        ),
-        Access::new(
-            ids.args.clone(),
-            0..prepared.args_bytes(),
-            AccessKind::IndirectRead,
-        ),
-    ]
 }
 
 impl SceneContext<'_> {

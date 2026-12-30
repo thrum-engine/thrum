@@ -5,12 +5,20 @@ use crate::contribution::{
     EffectAccess, EffectCadence, EffectGraph, EffectPass, FeatureEntry, FeatureTable,
     SceneDrawStage, SceneSurface,
 };
-use crate::features::observation::{ForwardIdentityPrimitiveKey, select_forward_observation};
-use crate::graph::{Access, AccessKind, CompiledGraph, FrameGraph, PassBody, PassScope};
+use crate::features::observation::{
+    ForwardIdentityPrimitiveKey, ForwardObservationMode, select_forward_observation,
+};
+use crate::graph::{
+    Access, AccessKind, CompiledGraph, FrameGraph, PassBody, PassScope, PipelineKey,
+    ResourceDescriptor, ResourceId, ResourceScope, TextureKind,
+};
 use crate::pass_key::{PassKey, PipelineRole};
 use crate::render_config::SCENE_FORMAT;
 use crate::runtime::FrameError;
 use crate::synthetic::{CaptureSource, after_opaque, scene_graph};
+use crate::{
+    capabilities::Recipe, synthetic::scene_graph::observation::allocates_separate_day_depth,
+};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 

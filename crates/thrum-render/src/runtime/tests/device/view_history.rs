@@ -137,7 +137,10 @@ fn m2_history_commits_in_submission_order_with_two_in_flight_and_cancelled_acqui
         held.submit(None).unwrap();
         assert_eq!(host.pending_frames(), 2);
         assert_eq!(
-            host.prepared.history_identity()[1],
+            host.prepared
+                .require_3d()
+                .expect("3D scene")
+                .history_identity()[1],
             b[0],
             "submit accepts without CPU completion"
         );
@@ -157,7 +160,10 @@ fn m2_history_commits_in_submission_order_with_two_in_flight_and_cancelled_acqui
         assert_eq!(c[1], b[0]);
         cancelled.skip();
         assert_eq!(
-            host.prepared.history_identity(),
+            host.prepared
+                .require_3d()
+                .expect("3D scene")
+                .history_identity(),
             c,
             "failed acquisition does not advance"
         );
@@ -213,7 +219,11 @@ fn m2_forced_submission_refusal_resets_without_publishing_the_candidate() {
             .submit(None)
             .unwrap();
         drain_history_frames(&mut host, 1);
-        let prior = host.prepared.history_identity();
+        let prior = host
+            .prepared
+            .require_3d()
+            .expect("3D scene")
+            .history_identity();
         let mut advanced = host.advance(Duration::ZERO).unwrap();
         let mut report = advanced.report.take().unwrap();
         let host = advanced.host.take().unwrap();
@@ -230,7 +240,13 @@ fn m2_forced_submission_refusal_resets_without_publishing_the_candidate() {
             ))
         });
         assert!(result.is_err());
-        assert_eq!(host.prepared.history_identity(), prior);
+        assert_eq!(
+            host.prepared
+                .require_3d()
+                .expect("3D scene")
+                .history_identity(),
+            prior
+        );
         assert!(host.active.history_reset_pending.resets_history());
         assert_eq!(host.pending_frames(), 0);
         let next = host

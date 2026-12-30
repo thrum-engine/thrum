@@ -84,7 +84,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         let dropped_picture = self.sample_scene_tables(self.world.source(), capture_alpha)?;
         self.restore_upload_slots()?;
         self.follow_meshes();
-        let mesh_reset = match self.prepared.record_mesh_rows(&self.queue) {
+        let mesh_reset = match self
+            .prepared
+            .require_3d_mut()?
+            .record_mesh_rows(&self.queue)
+        {
             Ok(reset) => reset,
             Err(error) => {
                 self.retry_upload();
@@ -96,7 +100,8 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .view_with_history_reset(&frame_scene.view)
             .without_jitter();
         let cut = self.scene.view.camera_cut();
-        if self.prepared.reconstruction() != crate::render_config::display::Reconstruction::Off {
+        let prepared = self.prepared.require_3d_mut()?;
+        if prepared.reconstruction() != crate::render_config::display::Reconstruction::Off {
             // This detached endpoint oracle owns no submitted temporal sample.
             // The real T2 tap instead captures the ordinary reconstructed frame.
             self.scene.view = self
@@ -105,7 +110,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .with_reconstruction(false)
                 .with_history_reset(true);
         }
-        let uploaded = match self.prepared.upload_instances(
+        let uploaded = match prepared.upload_instances(
             &self.queue,
             &self.scene.instances,
             &self.changed_slots,
@@ -129,12 +134,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.dropped_capture_rows = self.dropped_capture_rows.saturating_add(dropped);
         let mut target = OffscreenTarget::new(
             &self.device,
-            &self.prepared,
+            prepared,
             self.active.extent()[0],
             self.active.extent()[1],
         )
         .map_err(|error| FrameError::gpu("capture target", error))?;
-        if let Err(error) = self.prepared.update_frame(
+        if let Err(error) = prepared.update_frame(
             &self.queue,
             &mut target,
             &self.scene,
@@ -145,27 +150,27 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             return Err(FrameError::gpu("capture view update", error));
         }
         let source = self.world.source();
-        self.prepared
-            .set_effect_time(crate::contribution::EffectTime {
-                epoch: source.epoch,
-                timeline: source.timeline,
-                tick: source.tick,
-                tick_duration: self.world.tick_duration(),
-                alpha: capture_alpha,
-                display_phase: 1.0,
-                capture: true,
-            });
+        prepared.set_effect_time(crate::contribution::EffectTime {
+            epoch: source.epoch,
+            timeline: source.timeline,
+            tick: source.tick,
+            tick_duration: self.world.tick_duration(),
+            alpha: capture_alpha,
+            display_phase: 1.0,
+            capture: true,
+        });
         self.update_interface(Some(self.active.extent()), None)?;
-        self.prepared.hold_probes(cut);
+        let prepared = self.prepared.require_3d_mut()?;
+        prepared.hold_probes(cut);
         // A capture shows the scene as it is now, whichever frames came before it. What it draws is
         // never committed, so the next recording draws every map whole too. It has to: the
         // contribution may take the casters of a capture for the last ones drawn.
-        self.prepared.forget_sun_maps();
+        prepared.forget_sun_maps();
         let mut pixels = readback.then(|| target.readback(&self.device));
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.prepared
+        prepared
             .encode_contributed(
                 &mut encoder,
                 self.generation,
@@ -179,10 +184,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             )
             .map_err(|error| FrameError::gpu("capture render/readback", error))?;
         if let Some((index, camera)) = self.active.monitor {
-            self.prepared
-                .three_d()
-                .ok_or(FrameError::InvalidState("missing 3D camera"))?
-                .publish_monitor(&mut encoder, &target, index, camera)?;
+            prepared.publish_monitor(&mut encoder, &target, index, camera)?;
         }
         if let (Some(pane), Some(output)) = (self.active.pane, canvas) {
             pane.copy(&mut encoder, target.output_view().texture(), output)?;
@@ -191,7 +193,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             .gate
             .capture(&self.queue, encoder)
             .map_err(FrameError::InvalidState)?;
-        self.prepared.submit_mesh_rows();
+        prepared.submit_mesh_rows();
         if let Some(contribution) = self.contribution.as_mut() {
             contribution.submitted(false);
         }

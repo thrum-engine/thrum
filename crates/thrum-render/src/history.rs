@@ -1,6 +1,22 @@
 //! Explicit submitted-sample and accepted-history metadata. No global frame
 //! parity, skipped draw or submission completion can manufacture valid history.
 
+/// How a new view relates to the last submitted one. A camera cut also
+/// resets temporal filters while an ordinary history reset keeps the pose.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum ViewDiscontinuity {
+    #[default]
+    None,
+    HistoryReset,
+    CameraCut,
+}
+
+impl ViewDiscontinuity {
+    pub(crate) fn resets_history(self) -> bool {
+        self != Self::None
+    }
+}
+
 /// Use the same time the camera actually integrated, clamped exactly as
 /// in pack_step. Ten slow (dark) time constants leave less than 0.005%
 /// of the initial gap. Never wait for a synchronous GPU readback.

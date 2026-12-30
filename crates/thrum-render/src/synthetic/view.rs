@@ -1,6 +1,7 @@
 //! Checked view input for the synthetic scene. The game/V2 side creates this
 //! packet; V1 only packs and consumes it. Matrices stay column-major.
 
+use crate::history::ViewDiscontinuity;
 use crate::records::{ViewAuxRecord, ViewRecord};
 use crate::render_config::Reconstruction;
 use crate::resources::native::NativeFrameValues;
@@ -26,20 +27,6 @@ pub(super) enum Projection {
         near: f32,
         far: f32,
     },
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum ViewDiscontinuity {
-    #[default]
-    None,
-    HistoryReset,
-    CameraCut,
-}
-
-impl ViewDiscontinuity {
-    pub(crate) fn resets_history(self) -> bool {
-        self != Self::None
-    }
 }
 
 #[cfg(feature = "creation-counters")]

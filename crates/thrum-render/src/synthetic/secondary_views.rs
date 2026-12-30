@@ -2,9 +2,9 @@
 //! Slots own their local targets, light clusters, Sun maps and visibility lists.
 
 use super::{
-    PreparedSynthetic, SceneContext, SyntheticTargetInputs, SyntheticView,
+    PreparedSynthetic, SceneContext, SyntheticView,
     recording::PassRecording,
-    secondary::{self, Resources, SecondaryPrepared, SecondarySet, Stage},
+    secondary::{self, SecondaryPrepared, SecondarySet, Stage},
     shadow,
 };
 use crate::{
@@ -13,12 +13,11 @@ use crate::{
         entry::FeatureShadows,
         views::{SecondaryView, SecondaryViewError, SecondaryViewRequest, SecondaryViewSlot},
     },
-    graph::{Access, AccessKind, CompiledPass, FrameGraph, PipelineKey, ResourceId},
+    graph::CompiledPass,
 };
-use std::collections::BTreeSet;
 
 #[cfg(not(target_arch = "wasm32"))]
-impl SyntheticTargetInputs {
+impl super::SyntheticTargetInputs {
     pub(crate) fn resize_secondary(&mut self, extents: &[[u32; 2]]) -> SecondarySet {
         SecondarySet::resized(
             &mut self.secondary,
@@ -248,59 +247,6 @@ impl PreparedSynthetic {
         ))
     }
 }
-impl SyntheticTargetInputs {
-    pub(super) fn append_secondary_views(
-        &self,
-        graph: &mut FrameGraph,
-        keys: &mut BTreeSet<PipelineKey>,
-        shared: &[Access],
-    ) -> Result<(Vec<Resources>, Vec<Access>), RenderError> {
-        let mut resources = Vec::with_capacity(self.secondary.len());
-        let mut reads = Vec::with_capacity(self.secondary.len() * 3);
-        for (index, slot) in self.secondary.iter().enumerate() {
-            let (ids, mut inputs) =
-                slot.append(graph, keys, shared, index, self.visibility.as_ref())?;
-            resources.push(ids);
-            reads.append(&mut inputs);
-        }
-        Ok((resources, reads))
-    }
-
-    pub(super) fn secondary_inputs(&self, accesses: &[Access], route: &[Access]) -> Vec<Access> {
-        if self.secondary.is_empty() {
-            return Vec::new();
-        }
-        let mut inputs = accesses.to_vec();
-        if self.bucket_route.is_some() && self.visibility.is_some() {
-            inputs.extend_from_slice(route);
-        }
-        inputs
-    }
-
-    pub(super) fn append_secondary_consumers(
-        &self,
-        graph: &mut FrameGraph,
-        keys: &mut BTreeSet<PipelineKey>,
-        mut shared: Vec<Access>,
-        exposure: &ResourceId,
-        opaque: &mut Vec<Access>,
-        late: &mut Vec<Access>,
-    ) -> Result<Vec<Resources>, RenderError> {
-        if self.secondary.is_empty() {
-            return Ok(Vec::new());
-        }
-        shared.push(Access::new(
-            exposure.clone(),
-            0..super::exposure::SAMPLE_BYTES,
-            AccessKind::UniformRead,
-        ));
-        let (resources, reads) = self.append_secondary_views(graph, keys, &shared)?;
-        opaque.extend_from_slice(&reads);
-        late.extend(reads);
-        Ok(resources)
-    }
-}
-
 impl PreparedSynthetic {
     fn secondary_camera(&self, request: &SecondaryViewRequest) -> SyntheticView {
         SecondaryPrepared::camera(

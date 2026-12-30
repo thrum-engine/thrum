@@ -58,7 +58,7 @@ fn submitted_motion_x_at_alpha(
         &mut encoder,
         target
             .textures
-            .texture(&target.ids.motion)
+            .texture(&target.plan.ids.motion)
             .expect("motion target"),
         thrum_test_support::readback::Mip::level(0),
         ..,

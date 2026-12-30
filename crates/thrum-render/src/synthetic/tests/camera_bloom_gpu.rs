@@ -309,7 +309,8 @@ fn off_creates_nothing_and_matches_bytes_on_taau_and_metalfx_sdr_and_edr() {
             "off scene must create no bloom pipelines on {reconstruction:?}"
         );
         let off_bloom_passes = off_target
-            .day_graphs
+            .plan
+            .day
             .scene
             .plan()
             .pass_bindings()
@@ -578,7 +579,7 @@ fn run_bloom_standalone(gpu: &Opened, input_pixels: &[[f32; 4]], intensity: f32)
     let target = BloomTarget::new(
         &gpu.device,
         &pipelines,
-        &textures,
+        textures.lookup(),
         &resources,
         &input_view,
         intensity,
@@ -801,6 +802,17 @@ fn resize_replaced_device_and_discarded_frame() {
         CaptureSource::Sdr,
     )
     .unwrap();
+    // Identical graph roles and generation cannot transfer ownership
+    // between separately prepared scenes. The target must still render below.
+    let profile = SurfaceProfile {
+        extent: discard_target.extent(),
+        format: wgpu::TextureFormat::Rgba16Float,
+    };
+    let rebound = discard_target.bind_surface_graph(&clean_prepared, profile);
+    assert!(
+        matches!(rebound, Err(RenderError::StaleTarget)),
+        "foreign scene rebind returned {rebound:?}"
+    );
     discard_prepared
         .update_frame(
             &gpu1.queue,

@@ -154,7 +154,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     /// Replacement includes abandoned pending reports, without claiming GPU
     /// completion. This never changes authoritative ticks.
     pub fn dropped_reports(&self) -> u64 {
-        self.dropped_reports
+        self.completed.dropped()
     }
 
     /// Presentation rows omitted while refreshing an explicit capture.
@@ -283,11 +283,12 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                 .inspection_plan(capture, self.sprite_sdr_capture_enabled())
                 .clone());
         }
+        let scene = self.prepared.require_3d()?;
         if let Some(graph) = self
             .active
             .slots
             .iter()
-            .find_map(|slot| self.prepared.graph(&slot.target, capture).ok())
+            .find_map(|slot| scene.graph(slot.target.three_d()?, capture).ok())
         {
             return Ok(graph);
         }
@@ -296,9 +297,9 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         // Once frames have submitted, a stale slot may hold a different graph
         // variant, so its preparation identity alone is not enough.
         if self.last_submission().is_none() {
-            return self
-                .prepared
-                .inspect_owned_graph(&self.active.slots[0].target, capture)
+            let target = self.active.slots[0].target.require_3d()?;
+            return scene
+                .inspect_owned_graph(target, capture)
                 .map_err(|error| FrameError::gpu("graph inspection", error));
         }
         Err(FrameError::gpu(

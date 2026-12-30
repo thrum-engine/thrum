@@ -2,8 +2,8 @@
 //! their optional reports move to report storage or publish in submission order.
 
 use super::{
-    COMPLETED_REPORTS, FrameError, FrameSample, FrameSlot, FrameWorld, Ordering, RenderWorld,
-    SceneSource, SlotState, VecDeque, admission_trace,
+    FrameError, FrameSlot, FrameWorld, Ordering, RenderWorld, SceneSource, SlotState,
+    admission_trace,
 };
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
@@ -150,7 +150,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                             admission_trace::report_timing(&sample, supported, refusal),
                             (pair, pass),
                         );
-                        retain_sample(&mut self.completed, &mut self.dropped_reports, sample);
+                        self.completed.retain(sample);
                     }
                     if index < current && matches!(slot.state, SlotState::Free) {
                         admission_trace::released(trace, generation, submission, index);
@@ -172,51 +172,4 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
         self.sync_sprite_capture_stage();
         Ok(())
     }
-}
-
-pub(super) fn retain_sample(
-    queue: &mut VecDeque<FrameSample>,
-    dropped: &mut u64,
-    sample: FrameSample,
-) {
-    if queue.len() == COMPLETED_REPORTS {
-        // A measured report outranks an untimed one: a stored report published
-        // late, behind later untimed frames, must not be the one dropped.
-        let untimed = queue
-            .iter()
-            .rposition(|queued| queued.gpu_pass_ns.is_none());
-        if sample.gpu_pass_ns.is_some()
-            && let Some(index) = untimed
-        {
-            queue.remove(index);
-            *dropped += 1;
-        } else if queue
-            .front()
-            .is_some_and(|oldest| sample.submission_order <= oldest.submission_order)
-        {
-            *dropped += 1;
-            return;
-        } else {
-            queue.pop_front();
-            *dropped += 1;
-        }
-    }
-    let insert = queue
-        .iter()
-        .position(|prior| prior.submission_order > sample.submission_order)
-        .unwrap_or(queue.len());
-    queue.insert(insert, sample);
-}
-
-pub(super) fn pop_report_before_pending(
-    queue: &mut VecDeque<FrameSample>,
-    oldest_pending: Option<u64>,
-) -> Option<FrameSample> {
-    queue
-        .front()
-        .is_some_and(|sample| {
-            oldest_pending.is_none_or(|pending| sample.submission_order < pending)
-        })
-        .then(|| queue.pop_front())
-        .flatten()
 }

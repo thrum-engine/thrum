@@ -1,4 +1,5 @@
 use super::*;
+use crate::graph::IN_FLIGHT;
 use crate::{
     atmosphere::AtmosphereFrame, resources::presentation::SurfaceProfile, runtime::FrameError,
     synthetic::CullMode,
@@ -248,7 +249,7 @@ fn timing_replay_across_slots_and_after_a_refusal_never_publishes() {
                 _ => pairs(base + 500, index),
             });
             host.collect_frame_timings();
-            assert!(host.completed.is_empty());
+            assert!(host.completed.pending().next().is_none());
             assert_eq!(host.timing_stats().pending, 2);
             let before = host.timing_stats();
             complete_mapping(&mut host, 0, |index| match (round, index) {
@@ -700,9 +701,21 @@ mod metal {
                 false,
             )
             .await;
-            assert_eq!(host.prepared.camera_culling(), CullMode::Frustum);
+            assert_eq!(
+                host.prepared
+                    .require_3d()
+                    .expect("3D scene")
+                    .camera_culling(),
+                CullMode::Frustum
+            );
             pending_slots(&mut host);
-            assert_eq!(host.prepared.active_instance_count(), 1);
+            assert_eq!(
+                host.prepared
+                    .require_3d()
+                    .expect("3D scene")
+                    .active_instance_count(),
+                1
+            );
             let populated = drain_samples(&mut host);
             for sample in &populated {
                 let counts = sample.camera_culling.expect("frustum counts");
@@ -729,7 +742,13 @@ mod metal {
             // visibility still dispatches its offsets pass and stays timed.
             host.source_mut().empty = true;
             pending_slots(&mut host);
-            assert_eq!(host.prepared.active_instance_count(), 0);
+            assert_eq!(
+                host.prepared
+                    .require_3d()
+                    .expect("3D scene")
+                    .active_instance_count(),
+                0
+            );
             let empty = drain_samples(&mut host);
             for sample in &empty {
                 let counts = sample.camera_culling.expect("frustum counts");
@@ -804,8 +823,10 @@ mod metal {
             .slots
             .iter()
             .map(|slot| {
-                let args = crate::synthetic::camera_culling::tests::prepass_args(&slot.target)
-                    .expect("occlusion slot");
+                let args = crate::synthetic::camera_culling::tests::prepass_args(
+                    slot.target.require_3d().expect("3D target"),
+                )
+                .expect("occlusion slot");
                 let bytes =
                     thrum_test_support::readback::buffer(&host.device, &host.queue, args, ..20);
                 u32::from_le_bytes(bytes[4..8].try_into().expect("instance count"))
@@ -848,7 +869,10 @@ mod metal {
                 drain_timed(&mut host);
                 host.resize_surface([96, 48]).expect("resize");
                 assert_eq!(
-                    host.prepared.camera_culling(),
+                    host.prepared
+                        .require_3d()
+                        .expect("3D scene")
+                        .camera_culling(),
                     mode,
                     "{mode:?} after resize"
                 );
@@ -873,7 +897,10 @@ mod metal {
                 host.publish_device(&mut candidate).expect("publish");
                 assert_eq!(host.generation, 8);
                 assert_eq!(
-                    host.prepared.camera_culling(),
+                    host.prepared
+                        .require_3d()
+                        .expect("3D scene")
+                        .camera_culling(),
                     mode,
                     "{mode:?} after replacement"
                 );
@@ -916,7 +943,13 @@ mod metal {
                 false,
             )
             .await;
-            assert_eq!(host.prepared.camera_culling(), CullMode::Occlusion);
+            assert_eq!(
+                host.prepared
+                    .require_3d()
+                    .expect("3D scene")
+                    .camera_culling(),
+                CullMode::Occlusion
+            );
             // Each frame's counts arrive on its own report, without waiting, and
             // match the prepass arguments its slot's GPU work wrote.
             let timed = |host: &mut Host, label: &str| {
@@ -1020,7 +1053,10 @@ mod metal {
             // A mapping callback that never arrives leaves frames retiring
             // without counts, and copies nothing into the busy buffer.
             for slot in &mut host.active.slots {
-                slot.target.stall_culling_stats(true);
+                slot.target
+                    .require_3d_mut()
+                    .expect("3D target")
+                    .stall_culling_stats(true);
             }
             for _ in 0..2 {
                 pending_slots(&mut host);
@@ -1032,7 +1068,10 @@ mod metal {
                 }
             }
             for slot in &mut host.active.slots {
-                slot.target.stall_culling_stats(false);
+                slot.target
+                    .require_3d_mut()
+                    .expect("3D target")
+                    .stall_culling_stats(false);
             }
             pending_slots(&mut host);
             for sample in drain_samples(&mut host) {
@@ -1122,6 +1161,8 @@ mod metal {
             .expect("frame A");
             let real = host.active.slots[0]
                 .target
+                .require_3d_mut()
+                .expect("3D target")
                 .defer_culling_mapping()
                 .expect("Frustum counts");
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -1163,7 +1204,11 @@ mod metal {
                 super::super::super::Instant::now(),
             )
             .expect("frame B");
-            host.active.slots[0].target.reveal_culling_mapping(&real);
+            host.active.slots[0]
+                .target
+                .require_3d_mut()
+                .expect("3D target")
+                .reveal_culling_mapping(&real);
             let b = thrum_test_support::wait::until("frame B", Duration::from_secs(10), || {
                 host.poll_completed().expect("poll B")
             });
@@ -1202,7 +1247,13 @@ mod metal {
             )
             .await;
             pending_slots(&mut host);
-            assert_eq!(host.prepared.active_instance_count(), 0);
+            assert_eq!(
+                host.prepared
+                    .require_3d()
+                    .expect("3D scene")
+                    .active_instance_count(),
+                0
+            );
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             for _ in 0..IN_FLIGHT {
                 // Every in-flight frame shares the one deadline.
@@ -1302,7 +1353,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
             .map(|slot| Arc::clone(&slot.render_done))
             .collect::<Vec<_>>();
         let order = host.next_submission_order;
-        let dropped = host.dropped_reports;
+        let dropped = host.dropped_reports();
         let owner = Arc::clone(&host.visual_owner);
         host.source_mut().camera = 0.7;
         assert!(
@@ -1349,9 +1400,9 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         assert_eq!(host.generation, 8);
         assert_eq!(host.device, **replacement.device());
         assert_eq!(host.next_submission_order, order);
-        assert_eq!(host.dropped_reports, dropped + IN_FLIGHT as u64);
+        assert_eq!(host.dropped_reports(), dropped + IN_FLIGHT as u64);
         assert_eq!(host.pending_frames(), 0);
-        assert!(host.completed.is_empty());
+        assert!(host.completed.pending().next().is_none());
         assert!(host.active.history_reset_pending.resets_history() && host.upload_reset_pending);
         assert!(host.extractor.frame().source().is_none());
         assert!(host.active.last_view_source.is_none());
@@ -1362,7 +1413,11 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
         );
         assert_eq!(host.visual_revision, None);
         assert_eq!(
-            host.prepared.fallback_exposure().to_bits(),
+            host.prepared
+                .require_3d()
+                .expect("3D scene")
+                .fallback_exposure()
+                .to_bits(),
             0.125_f32.to_bits()
         );
         let current = host
@@ -1400,7 +1455,7 @@ fn gpu_device_replacement_abandons_slots_and_isolates_old_candidates_and_callbac
             .expect("current lighting")
             .lighting;
         let actual = packed_pixels(
-            &mut host.prepared,
+            host.prepared.require_3d_mut().expect("3D scene"),
             &scene,
             lighting,
             &replacement,
@@ -1543,7 +1598,11 @@ fn gpu_device_replacement_refuses_wrong_host_mode_and_failed_setup_without_losin
         assert!(a.visual_lighting.is_some());
         assert_eq!(a.visual_revision, Some([9; 32]));
         assert_eq!(
-            a.prepared.fallback_exposure().to_bits(),
+            a.prepared
+                .require_3d()
+                .expect("3D scene")
+                .fallback_exposure()
+                .to_bits(),
             0.0625_f32.to_bits()
         );
         assert!(a.source.last_override.get());
@@ -1566,7 +1625,14 @@ fn gpu_device_replacement_refuses_wrong_host_mode_and_failed_setup_without_losin
         assert!(a.publish_visual(&mut newer).expect("new selected visual"));
         assert!(a.publish_device(&mut obsolete).is_err());
         assert_eq!(a.visual_revision, Some([10; 32]));
-        assert_eq!(a.prepared.fallback_exposure().to_bits(), 0.25_f32.to_bits());
+        assert_eq!(
+            a.prepared
+                .require_3d()
+                .expect("3D scene")
+                .fallback_exposure()
+                .to_bits(),
+            0.25_f32.to_bits()
+        );
     });
 }
 
@@ -1801,7 +1867,13 @@ fn a_refused_contribution_keeps_the_prepared_replacement_usable() {
             .expect("prepared replacement");
         host.publish_device(&mut candidate)
             .expect("install base scene");
-        assert_eq!(host.prepared.contribution_passes(), passes);
+        assert_eq!(
+            host.prepared
+                .require_3d()
+                .expect("3D scene")
+                .contribution_passes(),
+            passes
+        );
         assert_eq!(
             host.contribution_error(),
             Some("fixture refuses the replacement device")

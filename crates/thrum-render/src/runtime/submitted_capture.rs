@@ -341,7 +341,7 @@ impl Tap {
         &mut self,
         staging_slots: usize,
         cpu_buffers: usize,
-        target: &super::preparation::FrameTarget,
+        target: &super::FrameTarget,
         device: &wgpu::Device,
     ) {
         for _ in self.slots.len()..staging_slots {
@@ -472,7 +472,7 @@ impl Tap {
 
 pub(super) fn capture_extent(
     source: CaptureSource,
-    target: &super::preparation::FrameTarget,
+    target: &super::FrameTarget,
     presenter: Option<&SurfacePresenter>,
     panes: Option<&super::SplitViews>,
 ) -> [u32; 2] {
@@ -613,9 +613,11 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             )?;
             if let Some(prepared) = self.prepared.three_d() {
                 let inputs = prepared.target_inputs();
+                let active = self.active.slots[0].target.require_3d()?;
                 for slot in &mut slots {
                     slot.target
-                        .share_view_history(&inputs, &self.active.slots[0].target);
+                        .require_3d_mut()?
+                        .share_view_history(&inputs, active);
                 }
             }
             Some(slots)

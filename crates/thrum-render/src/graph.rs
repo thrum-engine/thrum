@@ -503,15 +503,50 @@ pub struct GraphTextures {
     resource_slots: Vec<Option<usize>>,
 }
 
+/// Borrowed texture slots with the graph identity used to look them up.
+/// A replacement graph can validate its bindings before it takes ownership.
+#[derive(Clone, Copy)]
+pub(crate) struct TextureLookup<'a> {
+    owner: &'a ResourceIds,
+    slots: &'a [Option<wgpu::Texture>],
+    resource_slots: &'a [Option<usize>],
+}
+
+impl<'a> TextureLookup<'a> {
+    pub(crate) fn texture(self, resource: &ResourceId) -> Option<&'a wgpu::Texture> {
+        if !self.owner.owns(resource) {
+            return None;
+        }
+        let slot = self
+            .resource_slots
+            .get(resource.index())
+            .copied()
+            .flatten()?;
+        self.slots[slot].as_ref()
+    }
+}
+
 impl GraphTextures {
+    pub(crate) fn lookup(&self) -> TextureLookup<'_> {
+        TextureLookup {
+            owner: &self.owner,
+            slots: &self.slots,
+            resource_slots: &self.resource_slots,
+        }
+    }
+
     /// Transfer allocation lookup when every live transient keeps its descriptor
     /// and backing slot. A culled pass can leave a prepared texture idle for a
     /// later surface variant.
-    pub(crate) fn rebind(
+    pub(crate) fn rebind<T, E: From<GraphError>>(
         &mut self,
         old: &CompiledGraph,
         new: &CompiledGraph,
-    ) -> Result<(), GraphError> {
+        prepare: impl FnOnce(TextureLookup<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        if !self.owner.same_graph(&old.owner) {
+            return Err(GraphError::SurfacePhase.into());
+        }
         for life in &new.lifetimes {
             if let Some(slot) = life.transient_slot {
                 let index = life.resource.index();
@@ -523,13 +558,17 @@ impl GraphTextures {
                         != new.memoryless_eligible(&life.resource)
                     || self.resource_slots.get(index) != Some(&Some(slot))
                 {
-                    return Err(GraphError::SurfacePhase);
+                    return Err(GraphError::SurfacePhase.into());
                 }
             }
         }
+        let prepared = prepare(TextureLookup {
+            owner: &new.owner,
+            ..self.lookup()
+        })?;
         self.owner = new.owner.clone();
         self.resource_slots.resize(new.resources.len(), None);
-        Ok(())
+        Ok(prepared)
     }
     /// Allocate the compiled transient texture slots once during preparation.
     #[must_use]
@@ -679,12 +718,7 @@ impl GraphTextures {
     /// Resolve a transient texture; foreign identities and non-transients return `None`.
     #[must_use]
     pub fn texture(&self, resource: &ResourceId) -> Option<&wgpu::Texture> {
-        if !self.owner.owns(resource) {
-            return None;
-        }
-        self.resource_slots
-            .get(resource.index())
-            .and_then(|slot| slot.and_then(|index| self.slots[index].as_ref()))
+        self.lookup().texture(resource)
     }
 }
 
@@ -1837,6 +1871,44 @@ mod tests {
     };
     use crate::timing::TimingCategory;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn only_a_successful_surface_rebind_transfers_resource_ownership() {
+        let graph = || {
+            let mut graph = FrameGraph::default();
+            let id = graph
+                .resource(
+                    ResourceDescriptor::Buffer {
+                        bytes: 4,
+                        usage: wgpu::BufferUsages::COPY_DST,
+                    },
+                    ResourceScope::Imported { initialized: true },
+                )
+                .unwrap();
+            (graph.compile(1, &BTreeSet::new()).unwrap(), id)
+        };
+        let (old, first) = graph();
+        let (new, second) = graph();
+        let mut textures = super::GraphTextures {
+            owner: old.owner.clone(),
+            slots: Vec::new(),
+            resource_slots: vec![None],
+        };
+        let failed = textures.rebind(&old, &new, |lookup| {
+            assert!(lookup.owner.owns(&second));
+            assert!(!lookup.owner.owns(&first));
+            Err::<(), _>(super::GraphError::SurfacePhase)
+        });
+        assert!(failed.is_err());
+        assert!(textures.lookup().owner.owns(&first));
+        textures
+            .rebind(&old, &new, |_| Ok::<_, super::GraphError>(()))
+            .unwrap();
+        assert!(textures.lookup().owner.owns(&second));
+        let stale = textures.rebind(&old, &old, |_| Ok::<_, super::GraphError>(()));
+        assert!(stale.is_err());
+        assert!(textures.lookup().owner.owns(&second));
+    }
 
     #[test]
     fn equal_slots_in_distinct_graphs_cannot_alias() {

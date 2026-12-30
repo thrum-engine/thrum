@@ -13,9 +13,9 @@ mod submitted_capture;
 #[cfg(not(target_arch = "wasm32"))]
 mod without_rendering;
 
-use super::completion::{pop_report_before_pending, retain_sample};
-use super::{COMPLETED_REPORTS, FrameSample, IN_FLIGHT};
-use std::{collections::VecDeque, time::Duration};
+use super::FrameSample;
+use super::reports::{COMPLETED_REPORTS, Completed};
+use std::time::Duration;
 
 use super::{FrameConfig, FrameWorld, RenderWorld, SceneFrame, SceneSource};
 use crate::{
@@ -89,45 +89,50 @@ pub(super) fn sample(tick: u64) -> FrameSample {
 
 #[test]
 fn reused_source_ticks_do_not_hide_earlier_completed_submissions() {
-    let mut queue = VecDeque::with_capacity(IN_FLIGHT);
-    let mut dropped = 0;
+    let mut queue = Completed::new();
     let mut first = sample(1);
     first.submission_order = 7;
     let mut second = sample(1);
     second.submission_order = 8;
-    retain_sample(&mut queue, &mut dropped, first.clone());
+    queue.retain(first.clone());
     assert_eq!(
-        pop_report_before_pending(&mut queue, Some(second.submission_order))
+        queue
+            .pop_before(Some(second.submission_order))
             .expect("earlier completed submission")
             .submission_order,
         first.submission_order
     );
-    assert!(queue.is_empty());
-    retain_sample(&mut queue, &mut dropped, second.clone());
-    assert!(pop_report_before_pending(&mut queue, Some(7)).is_none());
+    assert!(queue.pending().next().is_none());
+    queue.retain(second.clone());
+    assert!(queue.pop_before(Some(7)).is_none());
     assert_eq!(
-        pop_report_before_pending(&mut queue, None)
+        queue
+            .pop_before(None)
             .expect("remaining submission")
             .submission_order,
         second.submission_order
     );
-    assert_eq!(dropped, 0);
+    assert_eq!(queue.dropped(), 0);
 }
 
 #[test]
 fn full_report_queue_drops_the_oldest_tick_even_when_it_finishes_late() {
-    let mut queue = VecDeque::with_capacity(COMPLETED_REPORTS);
-    let mut dropped = 0;
+    let mut queue = Completed::new();
     let final_tick = COMPLETED_REPORTS as u64 + 1;
     for tick in 2..=final_tick {
-        retain_sample(&mut queue, &mut dropped, sample(tick));
+        queue.retain(sample(tick));
     }
-    retain_sample(&mut queue, &mut dropped, sample(1));
-    assert_eq!(dropped, 1);
-    assert!(queue.iter().map(|entry| entry.tick).eq(2..=final_tick));
-    retain_sample(&mut queue, &mut dropped, sample(final_tick + 1));
-    assert_eq!(dropped, 2);
-    assert!(queue.iter().map(|entry| entry.tick).eq(3..=final_tick + 1));
+    queue.retain(sample(1));
+    assert_eq!(queue.dropped(), 1);
+    assert!(queue.pending().map(|entry| entry.tick).eq(2..=final_tick));
+    queue.retain(sample(final_tick + 1));
+    assert_eq!(queue.dropped(), 2);
+    assert!(
+        queue
+            .pending()
+            .map(|entry| entry.tick)
+            .eq(3..=final_tick + 1)
+    );
 }
 
 pub(super) struct StaticWorld {

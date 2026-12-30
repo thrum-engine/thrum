@@ -110,7 +110,15 @@ fn metal_native_detached_extent_preparation_admission_and_overlap() {
             },
         )
         .await;
-        let old = Arc::downgrade(host.active.slots[0].target.native.as_ref().unwrap());
+        let old = Arc::downgrade(
+            host.active.slots[0]
+                .target
+                .require_3d()
+                .expect("3D target")
+                .native
+                .as_ref()
+                .unwrap(),
+        );
         let old_bytes = host.native_witness_report().unwrap().resident_bytes;
         let lighting = FrameLighting::Diagnostic(SyntheticLight::default());
         assert!(
@@ -138,6 +146,8 @@ fn metal_native_detached_extent_preparation_admission_and_overlap() {
         let mut candidate = worker.join().unwrap().unwrap();
         let new_bytes = candidate.scene.as_ref().unwrap().slots[0]
             .target
+            .require_3d()
+            .expect("3D target")
             .native_witness_report()
             .unwrap()
             .resident_bytes;
