@@ -1,7 +1,8 @@
 //! GPU completion polling: completed renders release their frame slots, and
 //! their optional reports move to report storage or publish in submission order.
 
-use super::{FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource, admission_trace};
+use super::{FrameError, FrameSlot, FrameWorld, RenderWorld, SceneSource};
+use crate::runtime_host::admission_trace;
 
 impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
     pub(super) fn poll_gpu(&mut self) -> Result<(), FrameError> {

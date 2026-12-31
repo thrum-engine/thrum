@@ -1,7 +1,6 @@
 //! Join frame costs to the display opportunities and quality settings that
 //! produced them. This state outlives individual render slots.
 
-use super::sample::{FrameSample, GovernorFrame};
 use crate::{
     governor::{
         DisplayRecord, FrameCost, GivesWay, Governor, Order, QualityState, SampleMark, TimingSource,
@@ -11,6 +10,7 @@ use crate::{
         native::{NativeOutcome, NativeSegment},
         quality::QualityKnob,
     },
+    runtime_host::sample::{FrameSample, GovernorFrame},
     timing::TimingCategory,
 };
 use std::{

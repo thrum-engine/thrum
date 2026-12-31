@@ -7,8 +7,7 @@ use crate::{
     graph::{IN_FLIGHT, ViewGraphSlot},
     history::RenderViewId,
     resources::readback::CaptureSource,
-    runtime::slot::FrameSlot,
-    runtime_host::{renderer::PreparedRenderer, targets},
+    runtime_host::{renderer::PreparedRenderer, slot::FrameSlot, targets},
     synthetic::{SyntheticScene, ViewStorage},
 };
 

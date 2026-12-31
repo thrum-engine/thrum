@@ -1,9 +1,11 @@
 //! Target preparation and late surface rebinding; no frame recording.
 use super::{
-    BucketRoute, CaptureSource, ForwardObservationTarget, GraphTextures, OffscreenTarget,
-    PreToneViews, PreparedPreToneInput, PreparedSynthetic, RenderError, SyntheticTargetInputs,
-    TargetResources, VisibilityPrepared, camera_culling, forward, marks, screen_reflection,
-    target_allocation, target_inputs, temporal, variants,
+    BucketRoute, CaptureSource, ExecutableGraph, ForwardObservationMode, ForwardObservationTarget,
+    GraphTextures, NativeFrame, NativeWitnessReport, OffscreenTarget, PixelReadback, PreToneViews,
+    PreparedPreToneInput, PreparedSynthetic, RenderError, SceneFamily, ScenePlan,
+    SyntheticTargetInputs, SyntheticView, TargetResources, VisibilityPrepared, camera_culling,
+    forward, marks, native_witness, screen_reflection, target_allocation, target_inputs, temporal,
+    variants,
 };
 use crate::features::observation::ForwardObservationSelection;
 use crate::graph::{CompiledGraph, ResourceId};
@@ -40,7 +42,7 @@ impl OffscreenTarget {
             }
             compiled.bind(|graph| prepared.bind_scene_graph(graph))
         };
-        let next = compile(super::ForwardObservationMode::None)?;
+        let next = compile(ForwardObservationMode::None)?;
         let observation = self
             .observation
             .as_ref()
@@ -780,5 +782,188 @@ impl SurfacePresenter {
             return Err(PresentError::StaleTarget);
         }
         self.bind_source(device, target.device_generation(), target.output_view())
+    }
+}
+
+impl OffscreenTarget {
+    pub(crate) fn reconstruction_motion(&self) -> &wgpu::Texture {
+        self.motion_view.texture()
+    }
+
+    /// What the last picture, of `view`, was drawn from.
+    pub(crate) fn drawn_from(&self, view: &SyntheticView) -> crate::history::Drawn<'_> {
+        crate::history::Drawn {
+            depth: &self.depth,
+            motion: &self.motion_view,
+            extent: self.drawn,
+            camera: view.lens_angles(),
+            seconds: view.picture_seconds(),
+            reset: view.history_reset(),
+        }
+    }
+
+    /// Air-shadow height field, when CPU readback was requested at preparation.
+    #[cfg(all(feature = "creation-counters", target_os = "macos"))]
+    #[must_use]
+    pub fn air_shadow_witness(&self) -> Option<&wgpu::Texture> {
+        let texture = self.air_shadow.as_ref()?;
+        texture
+            .usage()
+            .contains(wgpu::TextureUsages::COPY_SRC)
+            .then_some(texture)
+    }
+
+    #[cfg(feature = "creation-counters")]
+    pub(crate) fn shadow_witness(&self) -> Option<&wgpu::Texture> {
+        let texture = self.shadow.as_ref()?.array_view.texture();
+        texture
+            .usage()
+            .contains(wgpu::TextureUsages::COPY_SRC)
+            .then_some(texture)
+    }
+
+    pub(crate) fn reserve_native(
+        &self,
+        view: &SyntheticView,
+    ) -> Result<Option<NativeFrame>, RenderError> {
+        self.native
+            .as_ref()
+            .map(|native| {
+                let values = view.native_content([self.width, self.height])?;
+                native.reserve(view.history_reset(), values)
+            })
+            .transpose()
+    }
+
+    /// Diagnostic provider outcomes for this extent/generation, when enabled.
+    #[must_use]
+    pub fn native_witness_report(&self) -> Option<NativeWitnessReport> {
+        self.native.as_deref().and_then(native_witness::report)
+    }
+    /// Timed passes in this target's largest compiled graph: the timestamp
+    /// pairs one frame on it can write. Read from the graphs compiled with the
+    /// target, so it builds nothing.
+    pub(crate) fn timed_pass_count(&self) -> u32 {
+        let plans = self
+            .observation
+            .iter()
+            .flat_map(|observation| observation.plans.iter());
+        let count = std::iter::once(&self.plan)
+            .chain(plans)
+            .map(ScenePlan::<ExecutableGraph<SceneFamily>>::pipeline_pass_count)
+            .max()
+            .unwrap_or(0);
+        crate::pass_key::pass_index(count)
+    }
+
+    pub(super) fn graph(&self, readback: bool) -> &ExecutableGraph<SceneFamily> {
+        self.plan.graph(self.draw_stars, readback)
+    }
+
+    pub(super) fn graph_for(
+        &self,
+        readback: bool,
+        mode: ForwardObservationMode,
+    ) -> Result<(&ExecutableGraph<SceneFamily>, &TargetResources), RenderError> {
+        let plan = match mode {
+            ForwardObservationMode::None => &self.plan,
+            _ => self
+                .observation
+                .as_ref()
+                .and_then(|target| target.plans.get(mode))
+                .ok_or(RenderError::GraphPassMismatch)?,
+        };
+        Ok((plan.graph(self.draw_stars, readback), &plan.ids))
+    }
+
+    pub(crate) fn capture_source(&self) -> CaptureSource {
+        self.plan.capture_layout.source()
+    }
+
+    pub(crate) fn capture_extent(&self) -> [u32; 2] {
+        self.plan.capture_layout.extent()
+    }
+
+    pub(super) fn set_drawn_viewport(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let [_, _, width, height] = self.forward_rect();
+        if self.drawn != self.extent() {
+            pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+            pass.set_scissor_rect(0, 0, width, height);
+        }
+    }
+
+    pub(crate) fn forward_rect(&self) -> [u32; 4] {
+        [0, 0, self.drawn[0], self.drawn[1]]
+    }
+
+    pub(crate) fn reconstruction_extent(&self) -> Option<[u32; 2]> {
+        let output = if let Some(native) = &self.native {
+            native.output_view()
+        } else {
+            &self.taau.as_ref()?.output
+        };
+        let texture = output.texture();
+        Some([texture.width(), texture.height()])
+    }
+
+    /// Target extent in pixels.
+    pub fn extent(&self) -> [u32; 2] {
+        [self.width, self.height]
+    }
+    pub(crate) fn texture_allocation(&self) -> (u32, u64) {
+        let (count, bytes) = self.textures.allocation();
+        let extra = u64::from(self.day_depth.is_some());
+        let identity = u64::from(self.identity_texture().is_some());
+        let soft_textures =
+            4 * (u32::from(self.soft_sun.is_some()) + u32::from(self.ambient.is_some()));
+        (
+            count
+                + u32::from(self.day_depth.is_some())
+                + u32::from(self.identity_texture().is_some())
+                + soft_textures,
+            bytes
+                + (extra + identity) * u64::from(self.width) * u64::from(self.height) * 4
+                + self.sun_penumbra_history_bytes()
+                + if self.ambient.is_some() {
+                    u64::from(self.width) * u64::from(self.height) * 48
+                } else {
+                    0
+                },
+        )
+    }
+
+    /// Actual depth, scene, motion and output texture dimensions for diagnostics.
+    pub(crate) fn attachment_extents(&self) -> [[u32; 2]; 4] {
+        [
+            &self.plan.ids.depth,
+            &self.plan.ids.scene,
+            &self.plan.ids.motion,
+            &self.plan.ids.output,
+        ]
+        .map(|id| {
+            let texture = self
+                .textures
+                .texture(id)
+                .expect("compiled target owns each attachment");
+            [texture.width(), texture.height()]
+        })
+    }
+    pub(crate) fn output_view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+    pub(crate) fn device_generation(&self) -> u64 {
+        self.generation
+    }
+    pub(crate) fn belongs_to_device(&self, device: &wgpu::Device) -> bool {
+        self.device == *device
+    }
+    /// Allocate one bounded CPU readback slot for this exact generation/grid.
+    pub fn readback(&self, device: &wgpu::Device) -> PixelReadback {
+        PixelReadback::new(
+            device,
+            self.generation,
+            self.plan.capture_layout,
+            "synthetic pixel readback",
+        )
     }
 }

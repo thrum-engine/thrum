@@ -32,8 +32,8 @@ enum SlotState {
 }
 
 pub(crate) struct FrameSlot {
-    pub(super) target: FrameTarget,
-    pub(super) presentation: Option<PresentationBinding>,
+    pub(crate) target: FrameTarget,
+    pub(crate) presentation: Option<PresentationBinding>,
     timing: FrameTimingBatch,
     deferred_timing: Option<DeferredFrameTiming>,
     timing_records: TimingRecords,
@@ -60,18 +60,18 @@ struct DeferredFrameTiming {
     sample: Option<FrameSample>,
 }
 
-pub(super) struct ResolvedReport {
-    pub(super) sample: FrameSample,
-    pub(super) refused_pair: Option<[u64; 3]>,
-    pub(super) refused_pass: Option<Arc<str>>,
+pub(crate) struct ResolvedReport {
+    pub(crate) sample: FrameSample,
+    pub(crate) refused_pair: Option<[u64; 3]>,
+    pub(crate) refused_pass: Option<Arc<str>>,
 }
 
 /// Bounded borrows for a scene or surface encoder. The caller cannot
 /// change slot occupancy or the report still mapping in the spare.
-pub(super) struct Encoding<'a> {
-    pub(super) target: &'a FrameTarget,
+pub(crate) struct Encoding<'a> {
+    pub(crate) target: &'a FrameTarget,
     presentation: Option<&'a PresentationBinding>,
-    pub(super) timings: Option<&'a mut GpuTimings>,
+    pub(crate) timings: Option<&'a mut GpuTimings>,
 }
 
 impl FrameSlot {
@@ -142,7 +142,7 @@ impl FrameSlot {
         }
     }
 
-    pub(super) fn encoding(&mut self, timed: bool) -> Encoding<'_> {
+    pub(crate) fn encoding(&mut self, timed: bool) -> Encoding<'_> {
         Encoding {
             target: &self.target,
             presentation: self.presentation.as_ref(),
@@ -150,19 +150,19 @@ impl FrameSlot {
         }
     }
 
-    pub(super) fn is_free(&self) -> bool {
+    pub(crate) fn is_free(&self) -> bool {
         matches!(self.state, SlotState::Free)
     }
-    pub(super) fn is_rendering(&self) -> bool {
+    pub(crate) fn is_rendering(&self) -> bool {
         matches!(self.state, SlotState::Rendering(_))
     }
 
-    pub(super) fn begin_rendering(&mut self, sample: FrameSample) {
+    pub(crate) fn begin_rendering(&mut self, sample: FrameSample) {
         debug_assert!(self.is_free());
         self.state = SlotState::Rendering(sample);
     }
 
-    pub(super) fn take_completed_render(&mut self) -> Option<FrameSample> {
+    pub(crate) fn take_completed_render(&mut self) -> Option<FrameSample> {
         if self.is_rendering() && self.completion_observed() {
             self.take_rendering()
         } else {
@@ -180,7 +180,7 @@ impl FrameSlot {
         }
     }
 
-    pub(super) fn begin_resolving(&mut self, sample: FrameSample) {
+    pub(crate) fn begin_resolving(&mut self, sample: FrameSample) {
         debug_assert!(self.is_free());
         self.state = SlotState::Resolving(sample);
     }
@@ -195,36 +195,36 @@ impl FrameSlot {
         }
     }
 
-    pub(super) fn arm_completion(&mut self) -> impl FnOnce() + Send + 'static + use<> {
+    pub(crate) fn arm_completion(&mut self) -> impl FnOnce() + Send + 'static + use<> {
         self.render_done.store(false, Ordering::Release);
         let done = Arc::clone(&self.render_done);
         move || done.store(true, Ordering::Release)
     }
 
-    pub(super) fn completion_observed(&self) -> bool {
+    pub(crate) fn completion_observed(&self) -> bool {
         self.render_done.load(Ordering::Acquire)
     }
 
-    pub(super) fn queries_mut(&mut self) -> &mut GpuTimings {
+    pub(crate) fn queries_mut(&mut self) -> &mut GpuTimings {
         &mut self.timing.queries
     }
 
-    pub(super) fn pending_frame(&self) -> Option<TimingFrame> {
+    pub(crate) fn pending_frame(&self) -> Option<TimingFrame> {
         self.timing.queries.pending_frame()
     }
 
-    pub(super) fn has_queries(&self) -> bool {
+    pub(crate) fn has_queries(&self) -> bool {
         self.timing.queries.is_enabled()
     }
 
-    pub(super) fn take_refusal(&mut self) -> (Option<[u64; 3]>, Option<Arc<str>>) {
+    pub(crate) fn take_refusal(&mut self) -> (Option<[u64; 3]>, Option<Arc<str>>) {
         (
             self.timing.refused_pair.take(),
             self.timing.refused_pass.take(),
         )
     }
 
-    pub(super) fn refuse_timing(
+    pub(crate) fn refuse_timing(
         &mut self,
         sample: &mut FrameSample,
         stats: &mut TimingStats,
@@ -237,7 +237,7 @@ impl FrameSlot {
     }
 
     #[cfg(all(target_os = "macos", feature = "test-support"))]
-    pub(super) fn hold_report(
+    pub(crate) fn hold_report(
         &mut self,
         submission: u64,
     ) -> Option<crate::timing::held_mapping::HeldMapping> {
@@ -248,7 +248,7 @@ impl FrameSlot {
 
     /// The caller has already selected the oldest submission across both rings.
     /// Keep a pending report in place until its map resolves or is refused.
-    pub(super) fn collect_report(
+    pub(crate) fn collect_report(
         &mut self,
         device: &wgpu::Device,
         generation: u64,
@@ -320,7 +320,7 @@ impl FrameSlot {
 }
 
 impl FrameSlot {
-    pub(super) fn trace_view(&self) -> SlotView {
+    pub(crate) fn trace_view(&self) -> SlotView {
         let (phase, submission) = match &self.state {
             SlotState::Free => (SlotPhase::Free, None),
             SlotState::Rendering(sample) => (
@@ -344,7 +344,7 @@ impl FrameSlot {
 }
 
 impl FrameSlot {
-    pub(super) fn prepare_submitted_readbacks(
+    pub(crate) fn prepare_submitted_readbacks(
         &mut self,
         prepared: &PreparedRenderer,
         timed: bool,
@@ -369,7 +369,7 @@ impl FrameSlot {
         }
     }
 
-    pub(super) fn pending_timing_batches(&self) -> impl Iterator<Item = (TimingFrame, u32)> {
+    pub(crate) fn pending_timing_batches(&self) -> impl Iterator<Item = (TimingFrame, u32)> {
         std::iter::once(&self.timing)
             .chain(
                 self.deferred_timing
@@ -379,7 +379,7 @@ impl FrameSlot {
             .filter_map(|batch| Some((batch.queries.pending_frame()?, batch.queries.capacity())))
     }
 
-    pub(super) fn oldest_report(&self, numbered: bool) -> Option<(u64, bool)> {
+    pub(crate) fn oldest_report(&self, numbered: bool) -> Option<(u64, bool)> {
         let active = if numbered {
             self.active_sample().map(|sample| sample.submission_order)
         } else {
@@ -400,7 +400,7 @@ impl FrameSlot {
 
     // Render and native completion are already known. Rotate the prepared
     // readback batches so mapping can finish independently of target reuse.
-    pub(super) fn defer_timing(&mut self, sample: FrameSample) {
+    pub(crate) fn defer_timing(&mut self, sample: FrameSample) {
         if let Some(deferred) = &mut self.deferred_timing
             && deferred.sample.is_none()
         {
@@ -437,7 +437,7 @@ impl FrameSlot {
     }
 
     /// A rendered timing batch needs storage that exists but is still taken.
-    pub(super) fn report_storage_exhausted(&self) -> bool {
+    pub(crate) fn report_storage_exhausted(&self) -> bool {
         self.timing.queries.pending_frame().is_some()
             && self.deferred_timing.is_some()
             && !self.report_storage_free()
@@ -445,7 +445,7 @@ impl FrameSlot {
 
     /// Count a completed render's optional report unavailable without resolving
     /// it, so the target can be reused. `None` until its render callback has run.
-    pub(super) fn refuse_report_capacity(
+    pub(crate) fn refuse_report_capacity(
         &mut self,
         sample: &mut FrameSample,
         generation: u64,
@@ -468,40 +468,40 @@ impl FrameSlot {
     }
 
     /// Independent report storage exists and holds no report.
-    pub(super) fn report_storage_free(&self) -> bool {
+    pub(crate) fn report_storage_free(&self) -> bool {
         self.deferred_timing
             .as_ref()
             .is_some_and(|deferred| deferred.sample.is_none())
     }
 
     /// Reports this slot stores apart from its target or holds with it.
-    pub(super) fn stored_reports(&self) -> usize {
+    pub(crate) fn stored_reports(&self) -> usize {
         usize::from(self.deferred_sample().is_some())
             + usize::from(matches!(self.state, SlotState::Resolving(_)))
     }
 
-    pub(super) fn deferred_sample(&self) -> Option<&FrameSample> {
+    pub(crate) fn deferred_sample(&self) -> Option<&FrameSample> {
         self.deferred_timing.as_ref()?.sample.as_ref()
     }
 
-    pub(super) fn active_sample(&self) -> Option<&FrameSample> {
+    pub(crate) fn active_sample(&self) -> Option<&FrameSample> {
         match &self.state {
             SlotState::Rendering(sample) | SlotState::Resolving(sample) => Some(sample),
             SlotState::Free => None,
         }
     }
 
-    pub(super) fn samples(&self) -> impl Iterator<Item = &FrameSample> {
+    pub(crate) fn samples(&self) -> impl Iterator<Item = &FrameSample> {
         self.active_sample()
             .into_iter()
             .chain(self.deferred_sample())
     }
 
-    pub(super) fn is_pending(&self) -> bool {
+    pub(crate) fn is_pending(&self) -> bool {
         self.active_sample().is_some() || self.deferred_sample().is_some()
     }
 
-    pub(super) fn discard_timing(
+    pub(crate) fn discard_timing(
         &mut self,
         generation: u64,
         stats: &mut TimingStats,
@@ -690,25 +690,25 @@ mod probes {
     use super::*;
 
     impl FrameSlot {
-        pub(in crate::runtime) fn completion_gate(&self) -> Arc<AtomicBool> {
+        pub(crate) fn completion_gate(&self) -> Arc<AtomicBool> {
             Arc::clone(&self.render_done)
         }
 
-        pub(in crate::runtime) fn replace_completion_gate(&mut self, gate: Arc<AtomicBool>) {
+        pub(crate) fn replace_completion_gate(&mut self, gate: Arc<AtomicBool>) {
             self.render_done = gate;
         }
 
-        pub(in crate::runtime) fn take_test_submission(&mut self) -> FrameSample {
+        pub(crate) fn take_test_submission(&mut self) -> FrameSample {
             self.take_rendering()
                 .expect("the frame must have submitted")
         }
 
-        pub(in crate::runtime) fn timing_layout(&self) -> Option<SceneTimingLayout> {
+        pub(crate) fn timing_layout(&self) -> Option<SceneTimingLayout> {
             self.timing.layout
         }
 
         #[cfg(target_os = "macos")]
-        pub(in crate::runtime) fn deferred_queries(&mut self) -> &mut GpuTimings {
+        pub(crate) fn deferred_queries(&mut self) -> &mut GpuTimings {
             &mut self
                 .deferred_timing
                 .as_mut()

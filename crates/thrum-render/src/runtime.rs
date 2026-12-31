@@ -34,9 +34,9 @@ use thrum_core::sim::{WorldAdvance, WorldPublication};
 use crate::device::creation;
 mod account;
 mod admission;
-mod admission_trace;
 mod between;
 mod completion;
+use crate::runtime_host::admission_trace;
 pub use admission_trace::{
     AdmissionEvent, CallbackOutcome, ReportStorage, ReportTiming, SlotPhase, SlotView,
 };
@@ -46,8 +46,7 @@ mod extent;
 #[cfg(not(target_arch = "wasm32"))]
 mod extent_transition;
 mod frame_timing;
-pub(crate) mod slot;
-use slot::FrameSlot;
+use crate::runtime_host::slot::{self, FrameSlot};
 mod monitors;
 mod panes;
 mod reports;
@@ -66,7 +65,7 @@ pub use crate::error::frame::{DriveReport, FrameError, SurfaceFault};
 pub use crate::monitor::TemporalMode;
 pub use crate::resources::materials::MaterialRows;
 pub use crate::resources::presentation::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
-mod sample;
+use crate::runtime_host::sample;
 pub use crate::capabilities::sprites::SpriteSceneRequests;
 pub use crate::runtime_host::input::{SceneFrame, SceneSource};
 
@@ -86,7 +85,7 @@ mod submission;
 mod submitted_capture;
 mod surface_switch;
 mod tick;
-pub(crate) mod together;
+use crate::runtime_host::together;
 mod tokens;
 #[cfg(not(target_arch = "wasm32"))]
 mod visual;

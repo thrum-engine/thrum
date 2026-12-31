@@ -3,17 +3,15 @@
 
 use super::{
     renderer::PreparedRenderer,
+    slot::FrameSlot,
     targets::{Destination, bind_presenter, prepare_slots},
+    together::{CompileTogether, compile_together},
 };
 use crate::{
     capabilities::{DeviceContext, RayStructureSelection},
     contribution::{ContributionPasses, FeatureEntry},
     error::frame::FrameError,
     resources::presentation::{SurfacePresenter, SurfaceProfile},
-    runtime::{
-        slot::FrameSlot,
-        together::{CompileTogether, compile_together},
-    },
     sprite::{PreparedSprites, interface::SpriteInputs},
     synthetic::{FrameLighting, RetainedRayMeshes, SyntheticScene, SyntheticView},
 };

@@ -8,12 +8,8 @@ use crate::{
         presentation::{PresenterInputs, SurfacePresenter},
         readback::CaptureSource,
     },
-    runtime::{
-        sample::FrameOutput,
-        slot::FrameSlot,
-        submitted_capture::{Tap, TapOwner, TapSpec, capture_extent},
-    },
-    runtime_host::targets,
+    runtime::submitted_capture::{Tap, TapOwner, TapSpec, capture_extent},
+    runtime_host::{sample::FrameOutput, slot::FrameSlot, targets},
 };
 use std::sync::{
     Arc,

@@ -1,11 +1,6 @@
 //! Public 3D entry points turn an authored scene into a prepared renderer,
 //! its first CPU publication and the frame ring the scheduler owns.
 
-use super::{
-    prepare,
-    scene::{ReplacementInputs, SceneState},
-    targets,
-};
 use crate::{
     capabilities::DeviceContext,
     contribution::ContributionPasses,
@@ -13,6 +8,11 @@ use crate::{
     extract::RenderExtractor,
     resources::presentation::{PresentError, SurfacePresenter},
     runtime::{FrameConfig, FrameError, FrameWorld, RenderWorld, SceneSource, publication_source},
+    runtime_host::{
+        prepare,
+        scene::{ReplacementInputs, SceneState},
+        targets,
+    },
     synthetic::SyntheticScene,
 };
 

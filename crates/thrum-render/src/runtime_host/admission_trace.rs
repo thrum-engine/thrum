@@ -225,7 +225,7 @@ pub enum AdmissionEvent {
 }
 
 /// A bounded trace with an overflow count.
-pub(super) struct AdmissionTrace {
+pub(crate) struct AdmissionTrace {
     epoch: Instant,
     events: Vec<AdmissionEvent>,
     dropped: u64,
@@ -235,7 +235,7 @@ pub(super) struct AdmissionTrace {
 const NOT_RUN: u64 = u64::MAX;
 
 impl AdmissionTrace {
-    pub(super) fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             epoch: Instant::now(),
             events: Vec::with_capacity(capacity),
@@ -244,17 +244,17 @@ impl AdmissionTrace {
         }
     }
 
-    pub(super) fn take(&mut self) -> (Vec<AdmissionEvent>, u64) {
+    pub(crate) fn take(&mut self) -> (Vec<AdmissionEvent>, u64) {
         let capacity = self.events.capacity();
         let events = std::mem::replace(&mut self.events, Vec::with_capacity(capacity));
         (events, std::mem::take(&mut self.dropped))
     }
 
-    pub(super) fn now(&self) -> Duration {
+    pub(crate) fn now(&self) -> Duration {
         Instant::now().saturating_duration_since(self.epoch)
     }
 
-    pub(super) fn push(&mut self, event: AdmissionEvent) {
+    pub(crate) fn push(&mut self, event: AdmissionEvent) {
         if self.events.len() < self.events.capacity() {
             self.events.push(event);
         } else {
@@ -263,7 +263,7 @@ impl AdmissionTrace {
     }
 
     /// Register a submission's queue callback stamp.
-    pub(super) fn callback_stamp(&mut self, generation: u64, submission: u64) -> CallbackStamp {
+    pub(crate) fn callback_stamp(&mut self, generation: u64, submission: u64) -> CallbackStamp {
         let stamp = Arc::new(AtomicU64::new(NOT_RUN));
         // Old generations' callbacks are never collected; keep the list bounded.
         if self.callbacks.len() >= 4 * IN_FLIGHT {
@@ -277,7 +277,7 @@ impl AdmissionTrace {
         }
     }
 
-    pub(super) fn take_callback(&mut self, generation: u64, submission: u64) -> Option<Duration> {
+    pub(crate) fn take_callback(&mut self, generation: u64, submission: u64) -> Option<Duration> {
         let index = self
             .callbacks
             .iter()
@@ -289,13 +289,13 @@ impl AdmissionTrace {
 }
 
 /// Written once by a queue callback with its host-clock offset.
-pub(super) struct CallbackStamp {
+pub(crate) struct CallbackStamp {
     epoch: Instant,
     stamp: Arc<AtomicU64>,
 }
 
 impl CallbackStamp {
-    pub(super) fn ran(&self) {
+    pub(crate) fn ran(&self) {
         let at = Instant::now().saturating_duration_since(self.epoch);
         self.stamp.store(
             u64::try_from(at.as_nanos()).unwrap_or(NOT_RUN - 1),
@@ -305,7 +305,7 @@ impl CallbackStamp {
 }
 
 /// The timing outcome a published sample carries.
-pub(super) fn report_timing(
+pub(crate) fn report_timing(
     sample: &super::sample::FrameSample,
     supported: bool,
     refusal: Option<TimingRefusal>,
@@ -328,7 +328,7 @@ pub(super) fn report_timing(
 
 type Trace = Option<Box<AdmissionTrace>>;
 
-pub(super) fn collected(
+pub(crate) fn collected(
     trace: &mut Trace,
     generation: u64,
     sample: &super::sample::FrameSample,
@@ -350,7 +350,7 @@ pub(super) fn collected(
     });
 }
 
-pub(super) fn refused(
+pub(crate) fn refused(
     trace: &mut Trace,
     generation: u64,
     sample: &super::sample::FrameSample,
@@ -370,7 +370,7 @@ pub(super) fn refused(
 }
 
 /// `[free, outstanding]` before this demand; `released` names a freed current slot.
-pub(super) fn stored(
+pub(crate) fn stored(
     trace: &mut Trace,
     generation: u64,
     submission: u64,
@@ -409,7 +409,7 @@ pub(super) fn stored(
     }
 }
 
-pub(super) fn published(
+pub(crate) fn published(
     trace: &mut Trace,
     generation: u64,
     sample: &super::sample::FrameSample,
@@ -431,7 +431,7 @@ pub(super) fn published(
     }
 }
 
-pub(super) fn governor_observed(
+pub(crate) fn governor_observed(
     trace: &mut Trace,
     generation: u64,
     sample: &super::sample::FrameSample,
@@ -449,7 +449,7 @@ pub(super) fn governor_observed(
     }
 }
 
-pub(super) fn released(trace: &mut Trace, generation: u64, submission: u64, slot: usize) {
+pub(crate) fn released(trace: &mut Trace, generation: u64, submission: u64, slot: usize) {
     if let Some(trace) = trace {
         let at = trace.now();
         trace.push(AdmissionEvent::Released {
@@ -464,14 +464,14 @@ pub(super) fn released(trace: &mut Trace, generation: u64, submission: u64, slot
 /// How completed browser frames release their targets and what optional work
 /// rides with them.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct AdmissionPolicy {
+pub(crate) struct AdmissionPolicy {
     /// A completed render frees its target before its optional report is read;
     /// a report without storage is counted unavailable. The browser default.
-    pub(super) release_targets_before_reports: bool,
+    pub(crate) release_targets_before_reports: bool,
     /// Copy and map camera draw counts with each culled frame.
-    pub(super) draw_counts_requested: bool,
+    pub(crate) draw_counts_requested: bool,
     /// Delayed-delivery control: optional report collection is held.
-    pub(super) report_collection_held: bool,
+    pub(crate) report_collection_held: bool,
 }
 
 impl Default for AdmissionPolicy {

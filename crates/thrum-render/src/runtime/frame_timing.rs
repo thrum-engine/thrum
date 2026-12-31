@@ -211,7 +211,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
             };
             if let Some(governor) = &mut self.governor {
                 let observed = governor.observe(&sample);
-                super::admission_trace::governor_observed(
+                crate::runtime_host::admission_trace::governor_observed(
                     &mut self.admission_trace,
                     self.generation,
                     &sample,
@@ -233,7 +233,7 @@ impl<W: FrameWorld, V: SceneSource<W::Page>> RenderWorld<W, V> {
                     at,
                     generation,
                     submission: sample.submission_order,
-                    timing: super::admission_trace::report_timing(
+                    timing: crate::runtime_host::admission_trace::report_timing(
                         &sample,
                         true,
                         self.timing_stats.refusal_since(&before),

@@ -1,5 +1,5 @@
 use super::PreparedVisual;
-use crate::runtime::slot::FrameSlot;
+use crate::runtime_host::slot::FrameSlot;
 
 impl PreparedVisual {
     pub(crate) fn first_slot(&self) -> &FrameSlot {

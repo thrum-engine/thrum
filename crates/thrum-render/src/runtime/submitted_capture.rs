@@ -1,14 +1,15 @@
 //! Optional bounded readback of ordinary submitted frames.
 
-use super::sample::FrameSample;
 use crate::extract::SourceTick;
 use crate::resources::presentation::SurfacePresenter;
 use crate::resources::readback::{
     CaptureLayout, CaptureLimits, CaptureSource, CopyTiming, DepthPlane, PixelReadback,
 };
 use crate::{
-    command_recording::Instant, error::frame::FrameError,
-    resources::presentation::output::SurfaceOutput, runtime_host::renderer::FrameTarget,
+    command_recording::Instant,
+    error::frame::FrameError,
+    resources::presentation::output::SurfaceOutput,
+    runtime_host::{renderer::FrameTarget, sample::FrameSample},
 };
 use std::collections::VecDeque;
 

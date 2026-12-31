@@ -1,8 +1,7 @@
 //! Completed reports are published in submission order, even when a slot
 //! or device is retired before an earlier timing readback becomes ready.
 
-use super::sample::FrameSample;
-use crate::graph::IN_FLIGHT;
+use crate::{graph::IN_FLIGHT, runtime_host::sample::FrameSample};
 use std::collections::VecDeque;
 
 pub(super) const NUMBERED_REPORT_LIMIT: usize = 3;

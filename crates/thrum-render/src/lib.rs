@@ -60,6 +60,7 @@ pub mod registry_audit;
 pub mod render_config;
 mod resources;
 pub mod runtime;
+mod runtime_entry;
 mod runtime_host;
 mod shader_constants;
 mod shaders;

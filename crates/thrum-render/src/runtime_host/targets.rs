@@ -1,7 +1,10 @@
 //! Detached graph inputs and output bindings. A build may finish after the active
 //! surface changes. The scheduler decides whether to take the completed ring.
 
-use super::renderer::{FrameTarget, PreparedRenderer};
+use super::{
+    renderer::{FrameTarget, PreparedRenderer},
+    slot::FrameSlot,
+};
 use crate::{
     capabilities::DeviceContext,
     error::frame::FrameError,
@@ -11,7 +14,6 @@ use crate::{
         presentation::{SurfacePresenter, SurfaceProfile},
         readback::{CaptureLimits, CaptureSource},
     },
-    runtime::slot::FrameSlot,
     solid::Solid,
     sprite::{PreparedSprites, SpriteTarget},
     synthetic::{

@@ -69,7 +69,9 @@ RENDER = (
     "resources pools products shared_gpu live_pipeline live_shaders history hook",
     "lighting atmosphere light light_group sun_path wetness look",
     "features synthetic solid sprite visibility pick",
-    "runtime_host runtime present frame governor contribution extract apple_tile registry_audit cloud_sea drawn3d rain",
+    "frame governor contribution extract runtime_host apple_tile registry_audit",
+    "runtime present cloud_sea drawn3d rain",
+    "runtime_entry",
 )
 ROOTS = {"crates/thrum-game/src/": GAME, "crates/thrum-render/src/": RENDER}
 SOURCE = re.compile(r"crates/[^/]+/src/")

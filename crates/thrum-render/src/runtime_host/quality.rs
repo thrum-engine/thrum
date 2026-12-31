@@ -1,11 +1,10 @@
 //! Map renderer settings and atmosphere observations to the scheduler's
 //! quality policy. A 2D world has no 3D effect controls or pending charts.
 
-use super::renderer::PreparedRenderer;
+use super::{renderer::PreparedRenderer, sample::GovernorFrame};
 use crate::{
     governor::GivesWay,
     resources::quality::{QualityError, QualityKnob},
-    runtime::GovernorFrame,
     synthetic::PreparedSynthetic,
 };
 

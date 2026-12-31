@@ -34,7 +34,7 @@ impl SurfaceFault {
 impl Encoding<'_> {
     // Validate binding and timing before opening the drawable pass. The portable
     // scene can still be submitted independently when one of those checks fails.
-    pub(in crate::runtime) fn encode_surface_pass(
+    pub(crate) fn encode_surface_pass(
         self,
         prepared: &PreparedRenderer,
         interface: Option<&crate::sprite::interface::PreparedInterface>,

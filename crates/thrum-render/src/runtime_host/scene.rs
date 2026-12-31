@@ -25,13 +25,13 @@ use crate::{
 };
 
 pub(crate) struct ReplacementInputs<'a> {
-    pub(super) capabilities: crate::capabilities::DeviceContext,
-    pub(super) queue: &'a wgpu::Queue,
-    pub(super) extent: [u32; 2],
-    pub(super) exposure: f32,
-    pub(super) destination: super::targets::Destination,
-    pub(super) presenter: Option<&'a crate::resources::presentation::SurfacePresenter>,
-    pub(super) region: crate::device::creation::CreationRegion,
+    pub(crate) capabilities: crate::capabilities::DeviceContext,
+    pub(crate) queue: &'a wgpu::Queue,
+    pub(crate) extent: [u32; 2],
+    pub(crate) exposure: f32,
+    pub(crate) destination: super::targets::Destination,
+    pub(crate) presenter: Option<&'a crate::resources::presentation::SurfacePresenter>,
+    pub(crate) region: crate::device::creation::CreationRegion,
 }
 
 impl<'a> ReplacementInputs<'a> {
