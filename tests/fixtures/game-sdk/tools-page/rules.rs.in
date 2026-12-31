@@ -55,7 +55,7 @@ pub(super) fn arena(scene: &mut Scene) {
     scene.resource(Crowd::default());
     scene.players().spawn(hero).control(steer);
     scene.on_enter(populate);
-    scene.rules((follow, redundant_scan, sample_speed.even_when_paused()));
+    scene.rules((follow, redundant_scan, sample_speed));
 }
 
 fn hero() -> impl Spawn {
