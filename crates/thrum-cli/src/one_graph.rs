@@ -18,9 +18,9 @@ use crate::{
     Result,
     edition::{dependency_tables, lead, package_of, read_manifest},
     engine::{PAGE, Stage},
+    engine_kit::release::say,
     fs::{self, Run as _},
     metadata,
-    engine_kit::release::say,
     rules::Cargo,
     source::{GAME_CRATE, SDK, VERSION},
 };

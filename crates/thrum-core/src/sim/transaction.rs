@@ -6,9 +6,9 @@ use std::any::Any;
 use crate::{Handle, StableId};
 
 use super::{
+    access::{StructuralPermit, WritePermit},
     column_store::EntityBundle,
     column_world::{ColumnWorld, EntityWriter, IdIndex, RegisteredWorldError, WorldUndo},
-    access::{StructuralPermit, WritePermit},
     schedule::SystemId,
     snapshot::StructuralChange,
 };

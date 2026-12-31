@@ -1188,3 +1188,15 @@ mod drawing { use crate::synthetic::Draw; }
             self.assertIn(f"`{rule}`", sections.get(section, ""), rule)
 
 
+
+    def test_tools_and_site_games_packages_forbid_module_cycles(self):
+        self.snippets()
+        for prefix in ("tools/helper", "site/games/demo"):
+            self.write(f"{prefix}/Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n')
+            self.write(f"{prefix}/src/main.rs", "mod alpha; mod beta; fn main() {}")
+            self.write(f"{prefix}/src/alpha.rs", "pub fn a() { crate::beta::b(); }")
+            self.write(f"{prefix}/src/beta.rs", "pub fn b() { crate::alpha::a(); }")
+            errors = self.found("module-cycle", f"{prefix}/src/alpha.rs")
+            self.assertTrue(errors, f"{prefix} cycle was not caught")
+            self.write(f"{prefix}/src/beta.rs", "pub fn b() {}")
+            self.assertEqual(self.found("module-cycle", f"{prefix}/src/alpha.rs"), [])

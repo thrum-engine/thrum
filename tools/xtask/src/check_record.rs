@@ -8,9 +8,10 @@ use std::{
 };
 
 use crate::{
-    NEXTEST_STORE, TaskResult, device_tests, lane,
+    lane,
     load_verdict::{self, Verdict},
     nextest::{self, PoolWidth, SLOW_TEST_SECONDS, TestTime},
+    runner::{self, NEXTEST_STORE, TaskResult},
 };
 
 /// What a check has done so far: each step's wall time, and each test's time.
@@ -167,7 +168,7 @@ impl CheckRecord {
             "unjudged: the Mac was busy when these were stopped a second time: {}",
             unjudged.join(", ")
         )?;
-        Ok(device_tests::EXIT_UNJUDGED)
+        Ok(runner::EXIT_UNJUDGED)
     }
 
     /// The closing summary, printed whether the check passed or failed.

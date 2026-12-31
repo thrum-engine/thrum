@@ -5,7 +5,11 @@ use std::{any::TypeId, ptr::NonNull};
 use crate::sim::rule_storage::{RuleRows, RuleStorage};
 use crate::{
     Handle,
-    sim::{RegisteredWorldError, access::WritePermit, runtime::{ReadPermit, WorldTxn}},
+    sim::{
+        RegisteredWorldError,
+        access::WritePermit,
+        runtime::{ReadPermit, WorldTxn},
+    },
 };
 
 impl WorldTxn<'_> {

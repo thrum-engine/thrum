@@ -462,3 +462,58 @@ class LedgerShape(unittest.TestCase):
         self.assertEqual(ledger.check(root), [])
 
 
+
+
+class StructuralGuardrails(unittest.TestCase):
+    def test_file_line_limit_rejects_files_over_2000_lines_and_skips_vendor(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "crates/demo/src").mkdir(parents=True)
+            (root / "scripts").mkdir(parents=True)
+            (root / "vendor/third").mkdir(parents=True)
+            (root / "crates/demo/src/ok.rs").write_text("fn ok() {}\n" * 2000, encoding="utf-8")
+            (root / "crates/demo/src/too_big.rs").write_text("fn big() {}\n" * 2001, encoding="utf-8")
+            (root / "scripts/big.mjs").write_text("export const x = 1;\n" * 2001, encoding="utf-8")
+            (root / "vendor/third/huge.rs").write_text("fn v() {}\n" * 3000, encoding="utf-8")
+            errors = repo_check.check_file_line_limits(
+                root,
+                [
+                    "crates/demo/src/ok.rs",
+                    "crates/demo/src/too_big.rs",
+                    "scripts/big.mjs",
+                    "vendor/third/huge.rs",
+                ],
+            )
+            self.assertEqual(len(errors), 2, errors)
+            self.assertTrue(any("crates/demo/src/too_big.rs: 2001 total lines exceeds 2000" in e for e in errors))
+            self.assertTrue(any("scripts/big.mjs: 2001 total lines exceeds 2000" in e for e in errors))
+
+    def test_script_cycles_rejects_circular_python_imports(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "scripts").mkdir()
+            a = root / "scripts/alpha.py"
+            b = root / "scripts/beta.py"
+            c = root / "scripts/leaf.py"
+            a.write_text("import beta\n", encoding="utf-8")
+            b.write_text("from alpha import x\n", encoding="utf-8")
+            c.write_text("x = 1\n", encoding="utf-8")
+            errors = repo_check.check_script_cycles(root, [a, b, c])
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("alpha.py, beta.py", errors[0])
+            b.write_text("from leaf import x\n", encoding="utf-8")
+            self.assertEqual(repo_check.check_script_cycles(root, [a, b, c]), [])
+
+    def test_script_boundaries_rejects_scripts_importing_from_site(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "scripts").mkdir()
+            (root / "scripts/bad.mjs").write_text("import { x } from '../site/foo.mjs';\n", encoding="utf-8")
+            (root / "scripts/bad.py").write_text("from site.build import render\n", encoding="utf-8")
+            (root / "scripts/good.mjs").write_text("import { x } from './helper.mjs';\n", encoding="utf-8")
+            errors = repo_check.check_script_boundaries(
+                root, ["scripts/bad.mjs", "scripts/bad.py", "scripts/good.mjs"]
+            )
+            self.assertEqual(len(errors), 2, errors)
+            self.assertTrue(any("scripts/bad.mjs:1:" in e for e in errors))
+            self.assertTrue(any("scripts/bad.py:1:" in e for e in errors))

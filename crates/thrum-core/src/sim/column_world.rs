@@ -10,8 +10,8 @@ mod runs;
 mod slot;
 
 pub use capture::RegisteredWorldError;
-pub(super) use capture::{IdIndex, WorldCapture};
 use capture::{CapturedSlot, tick_index};
+pub(super) use capture::{IdIndex, WorldCapture};
 use changes::{DigestParts, Trail};
 use slot::Slot;
 
@@ -29,9 +29,9 @@ use super::{
     column_store::{EntityBundle, StorageColumn, TypedStore},
     component::{ColumnSource, ComponentKey, ComponentSchemaId, Looked, OrderedColumn},
     dense_directory::{DenseDirectory, RowSwap},
+    dispatch::{ExecutionMode, Executor},
     image::Encoding,
     live_words::LiveWords,
-    dispatch::{ExecutionMode, Executor},
     schedule::ComponentRegistry,
     snapshot::StructuralChange,
     undo::{TypedUndo, UndoColumn},

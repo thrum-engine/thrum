@@ -17,7 +17,12 @@ pub fn game() -> Game {
                 .border(0.0, Color::BLACK)
                 .corner(2.0),
         )
-        .look(Look::standard().exposure(-0.3).bloom(1.4).contact(thrum::Contact::Traced))
+        .look(
+            Look::standard()
+                .exposure(-0.3)
+                .bloom(1.4)
+                .contact(thrum::Contact::Traced),
+        )
         .local_options::<view::Captions>()
         .max_entities(1_000)
         .scene((rules::title, view::title))

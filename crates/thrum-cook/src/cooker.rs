@@ -21,8 +21,10 @@ mod job;
 mod models;
 mod round;
 mod specs;
-pub use specs::{CookerCapabilities, ProductSpec, SourceSpec, capabilities, classify_source, supported_sources};
 use specs::*;
+pub use specs::{
+    CookerCapabilities, ProductSpec, SourceSpec, capabilities, classify_source, supported_sources,
+};
 
 use job::{Job, ModelJob, ModelPart};
 use round::{Product, Products, Round};

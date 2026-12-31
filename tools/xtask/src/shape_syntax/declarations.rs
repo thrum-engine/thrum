@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use syn::{Fields, ImplItem, Item, Type, Visibility, spanned::Spanned};
 
-use super::{name, path, production};
+use super::util::{name, path, production};
 
 pub(super) fn in_file(file: &syn::File) -> Value {
     let mut records = BTreeMap::<String, Vec<usize>>::new();

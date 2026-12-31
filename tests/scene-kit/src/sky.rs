@@ -74,9 +74,9 @@ use std::time::Instant;
 use thrum_asset_gpu::MaterialOutcome;
 pub use thrum_asset_gpu::{AnimationSample, CookedMaterial, MeshPlacement, SkinnedPlacement};
 use thrum_asset_gpu::{CookedAssets, CookedConfig, CookedStats, MaterialHook, MaterialReadError};
+mod host;
 #[cfg(not(target_arch = "wasm32"))]
 mod inputs;
-mod host;
 mod scene_controls;
 pub use scene_controls::SceneControls;
 #[cfg(any(test, target_os = "macos", target_arch = "wasm32"))]
@@ -1577,9 +1577,7 @@ impl FixtureScene {
         }
         world
     }
-
 }
-
 
 /// The scene's one instance row: the ground slab, or an inactive row (generation zero) that
 /// draws nothing, since the renderer needs at least one.

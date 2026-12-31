@@ -5,7 +5,6 @@
 
 #[cfg(feature = "proving")]
 mod admission;
-mod scenes;
 #[cfg(feature = "proving")]
 mod cloud_observation;
 #[cfg(feature = "proving")]
@@ -14,6 +13,7 @@ mod environment;
 mod governor;
 #[cfg(feature = "proving")]
 mod interface_menu;
+mod scenes;
 #[cfg(feature = "proving")]
 pub use governor::{GovernorBrowser, create_governor_game};
 #[cfg(feature = "draw-probe")]

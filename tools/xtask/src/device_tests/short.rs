@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-use super::{Inventory, TestCase};
+use crate::inventory::{Inventory, TestCase};
 
 /// Tracked mapping from shared render/GPU crates and helpers to short device checks.
 pub(crate) const SHORT_CHECKS_PATH: &str = ".config/shared-gpu-checks.tsv";
@@ -131,7 +131,7 @@ impl SharedGpuChecks {
                             "{SHORT_CHECKS_PATH}: {} ({}) is not a workspace device case in {}",
                             rule.case.full_name(),
                             rule.scope,
-                            super::INVENTORY_PATH
+                            crate::inventory::INVENTORY_PATH
                         ));
                     }
                 }
@@ -141,7 +141,7 @@ impl SharedGpuChecks {
                             "{SHORT_CHECKS_PATH}: {} ({}) is not an ignored device case in {}",
                             rule.case.full_name(),
                             rule.scope,
-                            super::INVENTORY_PATH
+                            crate::inventory::INVENTORY_PATH
                         ));
                     }
                 }
@@ -226,7 +226,7 @@ fn target_dir(root: &Path) -> PathBuf {
 
 /// Builds `thrum-cook` during the build phase so fixture cooking is not penalized by compilation.
 pub(crate) fn build_sdk_cooker(profile: &str) -> Result<(), Box<dyn Error>> {
-    let status = crate::cargo_command()
+    let status = crate::runner::cargo_command()
         .args(["build", "--locked", "--offline", "-p", "thrum-cook"])
         .args(["--profile", profile])
         .args(crate::cpu_tests::Features::OfTheWorkspace.args())
@@ -283,7 +283,7 @@ pub(crate) fn prepare_sdk_sprite_fixture(root: &Path) -> Result<PathBuf, Box<dyn
     }
 
     let output_dir = root
-        .join(crate::NEXTEST_STORE)
+        .join(crate::runner::NEXTEST_STORE)
         .join("short-sdk-sprite-output");
     std::fs::create_dir_all(&output_dir)?;
     Ok(output_dir)
@@ -294,7 +294,7 @@ mod tests {
     use std::path::Path;
 
     use super::{SharedGpuChecks, ShortMode};
-    use crate::device_tests::Inventory;
+    use crate::inventory::Inventory;
 
     #[test]
     fn shared_gpu_checks_validate_against_inventory_and_cover_all_eight_crates_plus_helper() {

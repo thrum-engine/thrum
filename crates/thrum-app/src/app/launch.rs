@@ -360,4 +360,3 @@ fn run_with<G: WindowGame + 'static, E: std::error::Error>(
         }
     }
 }
-

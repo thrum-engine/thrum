@@ -5,192 +5,15 @@
 use std::{collections::BTreeSet, error::Error, io::Write, path::Path};
 
 use crate::{
-    NEXTEST_STORE,
-    check::require_nextest,
     cpu_tests::{self, Features},
-    device_tests::{self, EXIT_UNJUDGED, Inventory, TestCase},
-    gpu_slot,
+    device_tests, gpu_slot,
+    inventory::{self, Inventory, TestCase},
     lane::Builds,
     load_verdict,
-    nextest::{self, PoolWidth, TestTime},
-    selection::TestTarget,
-    slow_tests::Judged,
+    main_tier::{FeatureTests, LongTestBinary, MainTierList},
+    nextest::{self, PoolWidth, TestTime, require_nextest},
+    runner::{EXIT_UNJUDGED, Judged, NEXTEST_STORE},
 };
-
-const LIST: &str = ".config/long-tests.txt";
-
-/// One test binary of the list, or one module of it: `<package> <test binary>[::<module>] release|debug`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LongTestBinary {
-    package: String,
-    binary: String,
-    release: bool,
-}
-
-impl LongTestBinary {
-    fn label(&self) -> String {
-        format!("{} {}", self.package, self.binary)
-    }
-
-    /// The test binary, and the module of it this line runs. No module means the whole binary.
-    fn target(&self) -> (&str, Option<&str>) {
-        self.binary
-            .split_once("::")
-            .map_or((&self.binary, None), |(binary, module)| {
-                (binary, Some(module))
-            })
-    }
-
-    /// The cargo-nextest filter of the line's tests.
-    fn filter(&self) -> String {
-        let (binary, module) = self.target();
-        let binary = format!("binary_id(={}::{binary})", self.package);
-        module.map_or(binary.clone(), |module| {
-            format!("({binary} & test(/^{module}::/))")
-        })
-    }
-
-    /// Whether the test `name`, as cargo-nextest names it, is one of the line's.
-    fn holds(&self, name: &str) -> bool {
-        let (binary, module) = self.target();
-        name.strip_prefix(&format!("{}::{binary} ", self.package))
-            .is_some_and(|test| {
-                module.is_none_or(|module| test.starts_with(&format!("{module}::")))
-            })
-    }
-}
-
-/// One feature line of the list: `<package> features=<feature>[,...] [cpu-later] [<test binary>...]`.
-/// With no binary named it covers every test binary of the package; `lib` names the library's tests.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FeatureTests {
-    pub(crate) package: String,
-    pub(crate) features: Vec<String>,
-    binaries: Vec<String>,
-    /// `./dev check` does not build this line, which has no CPU case of its own today.
-    /// `./dev check-all` does, and runs any that appear.
-    pub(crate) cpu_later: bool,
-}
-
-impl FeatureTests {
-    /// Its configuration in the device-test list.
-    pub(crate) fn variant(&self) -> String {
-        format!("feature:{}:{}", self.package, self.features.join(","))
-    }
-
-    pub(crate) fn covers(&self, target: &TestTarget) -> bool {
-        self.binaries.is_empty()
-            || self
-                .binaries
-                .iter()
-                .any(|binary| match target.kind.as_str() {
-                    "lib" => binary == "lib",
-                    "test" => *binary == target.name,
-                    _ => false,
-                })
-    }
-}
-
-pub(crate) struct MainTierList {
-    long: Vec<LongTestBinary>,
-    pub(crate) features: Vec<FeatureTests>,
-}
-
-impl MainTierList {
-    pub(crate) fn read(root: &Path) -> Result<Self, Box<dyn Error>> {
-        Ok(Self::parse(&std::fs::read_to_string(root.join(LIST))?)?)
-    }
-
-    fn parse(text: &str) -> Result<Self, String> {
-        let mut list = Self {
-            long: Vec::new(),
-            features: Vec::new(),
-        };
-        for (index, line) in text.lines().enumerate() {
-            let line = line.split('#').next().unwrap_or_default();
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            match fields.as_slice() {
-                [] => {}
-                [package, features, rest @ ..] if features.starts_with("features=") => {
-                    list.features.push(FeatureTests {
-                        package: (*package).into(),
-                        features: features["features=".len()..]
-                            .split(',')
-                            .map(Into::into)
-                            .collect(),
-                        binaries: rest
-                            .iter()
-                            .filter(|word| **word != "cpu-later")
-                            .map(|&binary| binary.into())
-                            .collect(),
-                        cpu_later: rest.contains(&"cpu-later"),
-                    });
-                }
-                [package, binary, build @ ("release" | "debug")] => {
-                    list.long.push(LongTestBinary {
-                        package: (*package).into(),
-                        binary: (*binary).into(),
-                        release: *build == "release",
-                    });
-                }
-                _ => {
-                    return Err(format!(
-                        "{LIST}:{}: expected `<package> <test binary>[::<module>] release|debug` or \
-                         `<package> features=<feature>[,...] [cpu-later] [<test binary>...]`",
-                        index + 1
-                    ));
-                }
-            }
-        }
-        Ok(list)
-    }
-
-    /// The packages of the list among `changed`, or all of them where it is not known what changed.
-    fn packages(&self, changed: Option<&BTreeSet<String>>) -> BTreeSet<&str> {
-        let long = self.long.iter().map(|entry| &entry.package);
-        let packages = long.chain(self.features.iter().map(|entry| &entry.package));
-        let kept = packages.filter(|name| changed.is_none_or(|changed| changed.contains(*name)));
-        kept.map(String::as_str).collect()
-    }
-
-    /// The lines of these packages, or why there is one with none.
-    fn lines_of(&self, packages: &[String]) -> Result<Vec<String>, String> {
-        let known = self.packages(None);
-        if let Some(name) = packages.iter().find(|name| !known.contains(name.as_str())) {
-            let known: Vec<&str> = known.into_iter().collect();
-            return Err(format!(
-                "{name} has no line in {LIST}; those that have are {}",
-                known.join(", ")
-            ));
-        }
-        let long = self
-            .long
-            .iter()
-            .filter(|entry| packages.contains(&entry.package));
-        let features = self
-            .features
-            .iter()
-            .filter(|entry| packages.contains(&entry.package));
-        Ok(long
-            .map(LongTestBinary::label)
-            .chain(features.map(FeatureTests::variant))
-            .collect())
-    }
-
-    /// Keeps the entries `only` names, as an earlier run names those it did not pass. A name the
-    /// list no longer has keeps every entry, for nothing says where its tests went.
-    fn narrow(&mut self, only: &[String]) {
-        let named = |name: &String| {
-            self.long.iter().any(|entry| entry.label() == *name)
-                || self.features.iter().any(|entry| entry.variant() == *name)
-        };
-        if !only.is_empty() && only.iter().all(named) {
-            self.long.retain(|entry| only.contains(&entry.label()));
-            self.features
-                .retain(|entry| only.contains(&entry.variant()));
-        }
-    }
-}
 
 /// The profile of `.config/nextest.toml` that runs the ignored long tests.
 const LONG_PROFILE: &str = "long-tests";
@@ -295,7 +118,7 @@ impl<'a> Batch<'a> {
         args.extend(Features::WithTheLines.args());
         args.extend(["--tests", "--ignore-default-filter", "--no-tests=fail"].map(Into::into));
         for (_, cases) in &lines {
-            args.extend(device_tests::nextest_filter_args(cases));
+            args.extend(inventory::nextest_filter_args(cases));
         }
         Self {
             profile: FEATURE_PROFILE,
@@ -551,7 +374,10 @@ fn retry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load_verdict::fixture::{Ended, junit};
+    use crate::{
+        load_verdict::fixture::{Ended, junit},
+        selection::graph::TestTarget,
+    };
 
     const TEXT: &str = "# words\nsea it release # why\nmodel it::blend debug\n\n\
                         render features=counters cpu-later\ngame features=draw,render/x lib rays\n";

@@ -3,6 +3,8 @@
 //! Policy and cross-file name resolution live in scripts/rust_imports.py.
 
 mod declarations;
+mod util;
+use util::{condition, name, path, production};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,7 +23,7 @@ use syn::{
 
 /// Read one JSON source string per line. The caller checks the parser identity before using
 /// any results. This also covers a direct Python invocation with a stale xtask binary.
-pub(super) fn run() -> crate::TaskResult {
+pub(super) fn run() -> crate::runner::TaskResult {
     let mut out = io::BufWriter::new(io::stdout().lock());
     writeln!(
         out,
@@ -29,6 +31,7 @@ pub(super) fn run() -> crate::TaskResult {
         Sha256::new()
             .chain_update(include_bytes!("shape_syntax.rs"))
             .chain_update(include_bytes!("shape_syntax/declarations.rs"))
+            .chain_update(include_bytes!("shape_syntax/util.rs"))
             .finalize()
     )?;
     for line in io::stdin().lock().lines() {
@@ -157,50 +160,6 @@ fn literal_paths(meta: &Meta, live: bool, emit: &mut impl FnMut(String, bool)) {
 type Arguments = Punctuated<Meta, Token![,]>;
 
 /// True/false when forced by test=false, unknown for everything platform or feature specific.
-fn condition(meta: &Meta) -> Option<bool> {
-    if meta.path().is_ident("test") {
-        return Some(false);
-    }
-    let Meta::List(list) = meta else { return None };
-    let args = list.parse_args_with(Arguments::parse_terminated).ok()?;
-    if list.path.is_ident("not") {
-        return condition(args.first()?).map(|v| !v);
-    }
-    let all = list.path.is_ident("all");
-    if !all && !list.path.is_ident("any") {
-        return None;
-    }
-    let mut result = Some(all);
-    for term in args {
-        match condition(&term) {
-            Some(value) if value != all => return Some(value),
-            None => result = None,
-            _ => {}
-        }
-    }
-    result
-}
-
-fn absent(attr: &Meta) -> bool {
-    if attr.path().is_ident("test") {
-        return true;
-    }
-    let Meta::List(list) = attr else { return false };
-    if list.path.is_ident("cfg") {
-        return list.parse_args::<Meta>().ok().as_ref().and_then(condition) == Some(false);
-    }
-    if list.path.is_ident("cfg_attr")
-        && let Ok(args) = list.parse_args_with(Arguments::parse_terminated)
-    {
-        return args.first().and_then(condition) == Some(true) && args.iter().skip(1).any(absent);
-    }
-    false
-}
-
-fn production(attrs: &[Attribute]) -> bool {
-    !attrs.iter().any(|a| absent(&a.meta))
-}
-
 // syn deliberately exposes attributes on each syntax variant separately.
 macro_rules! attrs {
     ($node:ident, $kind:ident, $($variant:ident),+) => {
@@ -209,18 +168,6 @@ macro_rules! attrs {
             _ => &[],
         }
     };
-}
-
-fn name(id: &Ident) -> String {
-    id.to_string().trim_start_matches("r#").to_owned()
-}
-
-fn path(p: &syn::Path) -> String {
-    p.segments
-        .iter()
-        .map(|s| name(&s.ident))
-        .collect::<Vec<_>>()
-        .join("::")
 }
 
 /// Rust block imports and item definitions shadow module names and end at

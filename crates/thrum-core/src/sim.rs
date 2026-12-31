@@ -34,10 +34,12 @@ mod world_lane;
 mod world_lifecycle;
 mod world_task;
 
+pub use access::{RuleColumn, RuleRows, RuleStorage, StructuralPermit, WritePermit};
 pub use clocked_world::{ClockedWorld, ClockedWorldError, WorldGame, WorldStep};
 pub use column_world::image::ImageDirectory;
 pub use column_world::{ChunkedVisit, EntityWriter, RegisteredWorldError};
 pub use component::{ComponentKey, ComponentSchemaId};
+pub use dispatch::{Crew, CrewPolicy, CrewSide, ExecutionMode, Executor};
 pub use driven_world::{DrivenAdvance, DrivenWorld, DrivenWorldError, WorldDriver};
 pub use frame_threads::{FrameThread, before_frame_work};
 pub use history::{HistoryError, HistoryGame, RuntimeHistory};
@@ -52,8 +54,6 @@ pub use runtime::{
     SystemPermits, TickError, TickGame, WorldRead, WorldTxn, WriteRead2,
     changes::{ChangePoint, ChangedSlots},
 };
-pub use access::{RuleColumn, RuleRows, RuleStorage, StructuralPermit, WritePermit};
-pub use dispatch::{Crew, CrewPolicy, CrewSide, ExecutionMode, Executor};
 pub use schedule::{
     Access, AccessKey, AccessMode, ComponentRegistry, RegistrationError, Schedule, ScheduleError,
     Stage, SystemId, SystemSpec,

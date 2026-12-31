@@ -1,15 +1,15 @@
 //! Generic fixed-tick authority boundary. Games own component types, candidate
 //! work and rules; the engine owns registered storage and complete publication.
 
-pub(super) mod changes;
 mod bind;
+pub(super) mod changes;
 mod dirty;
 mod view;
-pub use view::{
-    ColumnRead, LiveSlot, Read2, ReadPermit, RuleBarrier, RuntimeError, SystemPermits,
-    WorldRead, WorldTxn, WriteRead2,
-};
 use view::QueryExclusions;
+pub use view::{
+    ColumnRead, LiveSlot, Read2, ReadPermit, RuleBarrier, RuntimeError, SystemPermits, WorldRead,
+    WorldTxn, WriteRead2,
+};
 mod image;
 use dirty::DirectDirty;
 
@@ -26,19 +26,15 @@ use std::{
     },
 };
 
-
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(1);
 
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
     access::{StructuralPermit, WritePermit},
-    dispatch::{CrewPolicy, ExecutionMode, Executor},
-    column_world::{
-        ColumnWorld, EntityWriter, RegisteredWorldError, WorldCapture,
-        WorldUndo,
-    },
+    column_world::{ColumnWorld, EntityWriter, RegisteredWorldError, WorldCapture, WorldUndo},
     component::{ComponentKey, ComponentSchemaId},
+    dispatch::{CrewPolicy, ExecutionMode, Executor},
     publication::{PublicationCapture, PublicationPage},
     schedule::{AccessMode, ComponentRegistry, Schedule, SystemId, SystemSpec},
     snapshot::{StructuralChange, TimelineId},
@@ -1759,4 +1755,3 @@ impl<G: TickGame> GameRuntime<G> {
         self.restore(capture)
     }
 }
-

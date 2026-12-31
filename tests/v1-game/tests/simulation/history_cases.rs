@@ -635,4 +635,3 @@ fn held_control_reasserts_after_a_game_velocity_command() {
         Velocity::default()
     );
 }
-

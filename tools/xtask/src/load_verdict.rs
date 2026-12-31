@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{device_tests::EXIT_UNJUDGED, load::Load, nextest};
+use crate::{load::Load, nextest, runner::EXIT_UNJUDGED};
 
 /// How often the retry samples the Mac's runnable threads.
 const SAMPLE_PERIOD: Duration = Duration::from_millis(250);

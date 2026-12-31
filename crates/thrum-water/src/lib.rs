@@ -1159,6 +1159,5 @@ impl Water {
     }
 }
 
-
 #[cfg(test)]
 mod caustics_sun_tests;

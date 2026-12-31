@@ -6,39 +6,11 @@ use std::{error::Error, io::Write, path::Path, time::Instant};
 use serde_json::{Value, json};
 
 use crate::{
-    check,
-    device_tests::{self, EXIT_UNJUDGED},
-    load, long_tests, pictures, python_executable, selection,
+    check, device_tests, load, long_tests, pictures,
+    runner::python_executable,
+    runner::{EXIT_UNJUDGED, Judged},
+    selection,
 };
-
-/// What a run of tests came to: its exit code and, where it can say, everything that did not pass,
-/// entries it never reached included, in the words that run them again.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Judged {
-    pub(crate) code: u8,
-    pub(crate) not_passed: Vec<String>,
-}
-
-impl Judged {
-    pub(crate) fn passed() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn unjudged(code: u8) -> Self {
-        Self {
-            code,
-            not_passed: Vec::new(),
-        }
-    }
-
-    fn result(&self) -> &'static str {
-        match self.code {
-            0 => "passed",
-            EXIT_UNJUDGED => "unjudged",
-            _ => "FAILED",
-        }
-    }
-}
 
 const TIERS: &[(&str, &str)] = &[
     (
@@ -82,7 +54,7 @@ const UNFINISHED: &str = "unfinished";
 
 fn run_tier(root: &Path, tier: &str, only: &[String]) -> Result<Judged, Box<dyn Error>> {
     let command = |program: &str, args: &[&str]| -> Result<Judged, Box<dyn Error>> {
-        let status = crate::command(program)
+        let status = crate::runner::command(program)
             .args(args)
             .current_dir(root)
             .status()?;
@@ -97,7 +69,7 @@ fn run_tier(root: &Path, tier: &str, only: &[String]) -> Result<Judged, Box<dyn 
         "check-all" => check::run(root, true, None).map(Judged::unjudged),
         "gpu-tests" => {
             // A case that has left the list may have moved, and nothing says where: all run.
-            let listed = device_tests::Inventory::read(root)?.every_case(None);
+            let listed = crate::inventory::Inventory::read(root)?.every_case(None);
             let gone = |name: &String| !listed.iter().any(|case| case.full_name() == *name);
             let args: Vec<String> = if only.is_empty() || only.iter().any(gone) {
                 vec!["--workspace".to_owned()]

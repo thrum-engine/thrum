@@ -57,9 +57,9 @@ mod view;
 mod written;
 
 use args::{Action, ExportTarget};
-use cli_parser::parse;
 #[doc(hidden)]
 pub use catalog::asset_catalog;
+use cli_parser::parse;
 use command_entry::{CliContext, CliRun};
 use command_table::{CommandTable, CommandTableError};
 #[doc(hidden)]

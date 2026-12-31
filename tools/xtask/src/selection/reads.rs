@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Graph, SHARED_INPUTS, matches, normalise, package_inputs, under};
+use super::graph::{Graph, SHARED_INPUTS, matches, normalise, package_inputs, under};
 
 /// Workspace-root directory prefixes recognised when a file derives the workspace root.
 const ROOT_PREFIXES: &[&str] = &[
@@ -671,7 +671,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{Coverage, check_workspace, check_workspace_with_edges};
-    use crate::selection::{Graph, Package};
+    use crate::selection::graph::{Graph, Package};
 
     fn describe_coverage(coverage: &Coverage) -> String {
         match coverage {

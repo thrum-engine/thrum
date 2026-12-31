@@ -671,7 +671,12 @@ test_role="fixtures"
         self.assertEqual(self.sites("bench-runner"), [("crates/engine/Cargo.toml", 7)])
         for runner in ("dev", "tools/xtask/src/main.rs", ".github/workflows/ci.yml", "docs/TIMING.md"):
             with self.subTest(runner=runner):
-                self.write(runner, "cargo bench -p engine --bench valley_culling\n")
+                body = (
+                    'const _: &str = "cargo bench -p engine --bench valley_culling";\n'
+                    if runner.endswith(".rs")
+                    else "cargo bench -p engine --bench valley_culling\n"
+                )
+                self.write(runner, body)
                 self.assertEqual(self.sites("bench-runner"), [])
                 del self.inputs[runner]
         self.write("docs/plans/OTHER/DESIGN.md", "cargo bench -p engine --bench valley_culling\n")

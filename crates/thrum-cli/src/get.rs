@@ -15,10 +15,9 @@ use crate::{
     editor,
     engine::Cargo,
     engine::{self, PAGE, Stage, parts},
-    fs::Run as _,
-    metadata,
     engine_kit::release::Release,
-    source,
+    fs::Run as _,
+    metadata, source,
     targets::{self, IPHONE, SIMULATOR},
     versions,
 };

@@ -60,8 +60,7 @@ fn member_opaque_and_late_reads_never_alias_a_sibling() {
             } else {
                 member.opaque_reads.push(read);
             }
-            let combined =
-                FeatureTable::combined_graph([member_graph(), member, member_graph()]);
+            let combined = FeatureTable::combined_graph([member_graph(), member, member_graph()]);
             assert_eq!(
                 combined.validate().is_ok(),
                 id == 0,
@@ -288,9 +287,7 @@ fn a_tick_pass_can_only_reference_its_own_members_resources() {
 #[test]
 fn a_nested_list_offsets_passes_and_resources() {
     use crate::{
-        contribution::{
-            EffectAccess, EffectCadence, EffectGraph, EffectPass, SunPathResources,
-        },
+        contribution::{EffectAccess, EffectCadence, EffectGraph, EffectPass, SunPathResources},
         graph::{AccessKind, ResourceDescriptor, ResourceScope, TextureKind},
     };
     let imported = ResourceScope::Imported { initialized: true };
@@ -438,10 +435,7 @@ impl FeatureEntry for Probe {
             "captured"
         });
     }
-    fn submit_products(
-        &mut self,
-        history_advanced: bool,
-    ) -> Option<crate::device::ProductSerial> {
+    fn submit_products(&mut self, history_advanced: bool) -> Option<crate::device::ProductSerial> {
         self.submitted(history_advanced);
         self.1.take()
     }
@@ -585,8 +579,7 @@ fn every_hook_reaches_a_member_behind_the_list() {
         })
         .expect("rebuild");
 
-        let mut encoder =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         reaches(&seen, "encode_upload", || {
             list.encode_upload(&mut encoder, &frame);
         });

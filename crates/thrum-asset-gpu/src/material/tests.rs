@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{
-    Candidate, Job, MaterialDiagnostic, MaterialHook, MaterialOutcome, MaterialReload,
-    PipelineSet, Queue, Resolving, State, VariantCheck, VariantPath, combine, combine_foliage,
+    Candidate, Job, MaterialDiagnostic, MaterialHook, MaterialOutcome, MaterialReload, PipelineSet,
+    Queue, Resolving, State, VariantCheck, VariantPath, combine, combine_foliage,
     foliage_modes_label, locate, summary, supported_foliage_entry, validate_foliage_sources,
 };
 
@@ -106,8 +106,7 @@ fn a_burst_during_a_compile_supersedes_waiting_requests_before_they_compile() {
 }
 
 #[test]
-fn a_replaced_device_draws_the_last_accepted_hook_after_the_restore_waits_for_the_old_compile()
-{
+fn a_replaced_device_draws_the_last_accepted_hook_after_the_restore_waits_for_the_old_compile() {
     // Serial 3 is accepted and drawing; serial 4 is compiling for the old device.
     let material = reload(State {
         surface: Some((1, 1)),
@@ -425,11 +424,12 @@ fn valid_candidate(serial: u64, target: (u64, u64), name: &str) -> Candidate {
 fn foliage_material_combine_wraps_hook_point_with_wind_and_forward_entries() {
     let point = POINT;
     let scene = format!("fn read() -> MaterialRecord {{ return {point}; }}");
-    let combined =
-        combine_foliage(&scene, "fn cooked_surface() {}").expect("foliage hook point");
-    assert!(combined.text.contains(
-        "return plant_coloured(cooked_hooked_material(materials[0], input), input);"
-    ));
+    let combined = combine_foliage(&scene, "fn cooked_surface() {}").expect("foliage hook point");
+    assert!(
+        combined
+            .text
+            .contains("return plant_coloured(cooked_hooked_material(materials[0], input), input);")
+    );
     assert!(combined.text.contains("fn plant_vertex("));
     assert!(combined.text.contains("fn cooked_hooked_material("));
     assert_eq!(

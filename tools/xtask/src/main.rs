@@ -6,7 +6,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    sync::OnceLock,
 };
 
 mod check;
@@ -20,285 +19,25 @@ mod device_tests;
 mod doc_tests;
 mod gpu_slot;
 mod help;
+mod inventory;
 mod lane;
 mod load;
 mod load_verdict;
 mod long_tests;
+mod main_tier;
 mod nextest;
 mod pictures;
 mod quick;
+mod runner;
 mod script_suites;
 mod selection;
 mod shader_cache;
 mod shape_syntax;
 mod slow_tests;
+mod targets;
 
-pub(crate) type TaskResult = Result<(), Box<dyn Error>>;
-
-/// Where cargo-nextest writes its reports, as `.config/nextest.toml` names it.
-pub(crate) const NEXTEST_STORE: &str = "target/nextest";
-
-/// Whether the Cargo of this command builds incrementally, as `./dev cargo` does. Unset, Cargo's own
-/// settings say. The compiler can crash on incremental state after a checkout changes revision, so what
-/// judges a commit does without.
-static INCREMENTAL: OnceLock<bool> = OnceLock::new();
-
-/// Builds incrementally from here on, or not, and answers which. The first call of a run holds.
-pub(crate) fn build_incrementally(yes: bool) -> bool {
-    *INCREMENTAL.get_or_init(|| yes)
-}
-
-/// Keep xtask's own manifest and package identity out of nested Cargo.
-/// The ring build script tracks these inputs. A leaked path invalidates a
-/// transferred cache, and a leaked name or version rebuilds the network
-/// stack and its consumers when switching between Cargo and `./dev`.
-pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
-    match INCREMENTAL.get() {
-        // `CARGO_INCREMENTAL=1` would make sccache refuse to run.
-        Some(true) => command
-            .env_remove("CARGO_INCREMENTAL")
-            .env("CARGO_BUILD_INCREMENTAL", "true"),
-        Some(false) => command.env("CARGO_INCREMENTAL", "0"),
-        None => &mut command,
-    };
-    command
-        .env_remove("CARGO_MANIFEST_DIR")
-        .env_remove("CARGO_MANIFEST_PATH")
-        .env_remove("CARGO_PKG_NAME")
-        .env_remove("CARGO_PKG_VERSION")
-        .env_remove("CARGO_PKG_VERSION_MAJOR")
-        .env_remove("CARGO_PKG_VERSION_MINOR")
-        .env_remove("CARGO_PKG_VERSION_PATCH")
-        .env_remove("CARGO_PKG_VERSION_PRE");
-    lane::apply(&mut command);
-    command
-}
-
-/// Cargo, through [`command`].
-pub(crate) fn cargo_command() -> Command {
-    command(env!("CARGO"))
-}
-
-pub(crate) fn run(program: &str, args: &[&str]) -> TaskResult {
-    finish(command(program).args(args), program, args)
-}
-
-/// `program` with no leave to open a GPU.
-pub(crate) fn cpu_only(program: &str, args: &[&str]) -> Command {
-    let mut command = command(program);
-    command
-        .args(args)
-        .env_remove("THRUM_REQUIRE_GPU")
-        .env("THRUM_FORBID_GPU", "1");
-    command
-}
-
-/// Runs `command`, whose program and arguments a failure names.
-pub(crate) fn finish(command: &mut Command, program: &str, args: &[&str]) -> TaskResult {
-    let status = lane::status(command)?;
-    if !status.success() {
-        return Err(format!("{program} {} failed ({status})", args.join(" ")).into());
-    }
-    Ok(())
-}
-
-pub(crate) fn run_cpu_only(program: &str, args: &[&str]) -> TaskResult {
-    finish(&mut cpu_only(program, args), program, args)
-}
-
-pub(crate) fn cargo(args: &[&str]) -> TaskResult {
-    run(env!("CARGO"), args)
-}
-
-pub(crate) fn python_executable() -> String {
-    env::var("THRUM_PYTHON").unwrap_or_else(|_| "python3".into())
-}
-
-pub(crate) fn python(args: &[&str]) -> TaskResult {
-    run(&python_executable(), args)
-}
-
-pub(crate) fn python_cpu_only(args: &[&str]) -> TaskResult {
-    run_cpu_only(&python_executable(), args)
-}
-
-struct WebLint {
-    packages: &'static [&'static str],
-    targets: &'static str,
-    features: Option<&'static str>,
-    /// Whether the packages' own default features are on.
-    default_features: bool,
-}
-
-// Separate invocations keep Cargo from unifying features across these configurations.
-const WEB_LINT: &[WebLint] = &[
-    WebLint {
-        packages: &["thrum-game"],
-        targets: "--lib",
-        features: None,
-        default_features: true,
-    },
-    WebLint {
-        packages: &["thrum-game"],
-        targets: "--lib",
-        features: Some("multiplayer,dev"),
-        default_features: true,
-    },
-    // A checked page may need either, both or neither. Compile each set on its own.
-    WebLint {
-        packages: &["thrum-game"],
-        targets: "--lib",
-        features: Some("multiplayer,weather"),
-        default_features: true,
-    },
-    WebLint {
-        packages: &["thrum-game"],
-        targets: "--lib",
-        features: Some("multiplayer,water"),
-        default_features: true,
-    },
-    // The page of a game with a sky, which plays alone.
-    WebLint {
-        packages: &["thrum-game"],
-        targets: "--lib",
-        features: Some("dev,weather,water"),
-        default_features: true,
-    },
-    WebLint {
-        packages: &["thrum-audio"],
-        targets: "--lib",
-        features: Some("mix-module"),
-        default_features: true,
-    },
-    WebLint {
-        packages: &["thrum-transport", "link-proof"],
-        targets: "--lib",
-        features: Some("thrum-transport/browser"),
-        default_features: true,
-    },
-    WebLint {
-        packages: &["v1-game", "thrum-app"],
-        targets: "--lib",
-        features: None,
-        default_features: true,
-    },
-    // The coast includes generated declarations for both the rivers and the settled beach.
-    WebLint {
-        packages: &["water-scene"],
-        targets: "--lib",
-        features: None,
-        default_features: true,
-    },
-    // The development page also supports material hook reload.
-    WebLint {
-        packages: &["v1-game", "thrum-app"],
-        targets: "--lib",
-        features: Some("dev-material"),
-        default_features: true,
-    },
-    WebLint {
-        packages: &[
-            "thrum-starter",
-            "thrum-stones",
-            "thrum-lighthouse",
-            "thrum-scene-kit",
-        ],
-        targets: "--all-targets",
-        features: None,
-        default_features: true,
-    },
-    // The page that ships, as `sh tests/v1-game/web/build.sh` builds it, without what proves the engine.
-    WebLint {
-        packages: &["v1-game"],
-        targets: "--lib",
-        features: None,
-        default_features: false,
-    },
-    // A page of a game that has neither an interface nor sound.
-    WebLint {
-        packages: &["thrum-game"],
-        targets: "--lib",
-        features: Some("play"),
-        default_features: false,
-    },
-];
-
-#[cfg(target_os = "macos")]
-pub(crate) fn check_windows() -> TaskResult {
-    cross_target::check_windows()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn check_windows() -> TaskResult {
-    Err("the Windows type-check runs on macOS; this host compiles the workspace off Apple".into())
-}
-
-/// The engine as a game on the iPhone simulator has it, while it is made and for its players.
-/// `./dev check` compiles neither, so a fault in either showed only when somebody made a release.
-pub(crate) fn check_phone() -> TaskResult {
-    for features in [
-        "multiplayer,play,ui,sound,weather,water,dev",
-        "multiplayer,play,ui,sound,weather,water",
-    ] {
-        cargo(&[
-            "check",
-            "--locked",
-            "--offline",
-            "--package",
-            "thrum-game",
-            "--no-default-features",
-            "--features",
-            features,
-            "--target",
-            "aarch64-apple-ios-sim",
-        ])?;
-    }
-    Ok(())
-}
-
-pub(crate) fn check_web() -> TaskResult {
-    for lint in WEB_LINT {
-        let mut args = vec![
-            "clippy",
-            "--locked",
-            "--offline",
-            lint.targets,
-            "--target",
-            "wasm32-unknown-unknown",
-        ];
-        for package in lint.packages {
-            args.extend(["--package", package]);
-        }
-        if let Some(features) = lint.features {
-            args.extend(["--features", features]);
-        }
-        if !lint.default_features {
-            args.push("--no-default-features");
-        }
-        args.extend(["--", "-D", "warnings"]);
-        cargo(&args)?;
-    }
-    // An exported 2D game leaves out what draws 3D scenes (crates/thrum-render/src/solid.rs).
-    cargo(&[
-        "clippy",
-        "--lib",
-        "--no-default-features",
-        "--locked",
-        "--offline",
-        "--config",
-        r#"target.wasm32-unknown-unknown.rustflags=["--cfg", "thrum_flat"]"#,
-        "--target",
-        "wasm32-unknown-unknown",
-        "--package",
-        "thrum-game",
-        "--features",
-        "multiplayer,interface,sound",
-        "--",
-        "-D",
-        "warnings",
-    ])
-}
+use runner::{TaskResult, build_incrementally, cargo, python};
+use targets::{check_phone, check_web, check_windows};
 
 fn scene_package(folder: &str) -> Result<(String, String), Box<dyn Error>> {
     let output = Command::new(env::var("THRUM_PYTHON").unwrap_or_else(|_| "python3".into()))
@@ -622,9 +361,11 @@ mod tests {
             ("water-scene", None),
         ] {
             assert!(
-                super::WEB_LINT.iter().any(|lint| lint.packages == [package]
-                    && lint.targets == "--lib"
-                    && lint.features == features),
+                crate::targets::WEB_LINT
+                    .iter()
+                    .any(|lint| lint.packages == [package]
+                        && lint.targets == "--lib"
+                        && lint.features == features),
                 "missing Wasm library lint for {package} with features {features:?}"
             );
         }
@@ -632,7 +373,7 @@ mod tests {
 
     #[test]
     fn cargo_commands_strip_the_parent_package_identity() {
-        let command = super::cargo_command();
+        let command = crate::runner::cargo_command();
         for name in [
             "CARGO_MANIFEST_DIR",
             "CARGO_MANIFEST_PATH",

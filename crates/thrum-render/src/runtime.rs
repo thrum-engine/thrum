@@ -60,14 +60,14 @@ mod leave_out;
 mod pick;
 mod quality;
 mod reprepare;
+pub use crate::capabilities::sprites::SpriteSceneRequests;
 pub use crate::device::PipelineInput;
 pub use crate::error::frame::{DriveReport, FrameError, SurfaceFault};
 pub use crate::monitor::TemporalMode;
 pub use crate::resources::materials::MaterialRows;
 pub use crate::resources::presentation::output::{FrameConfig, SceneKind, SurfaceOutput, ViewPane};
-use crate::runtime_host::sample;
-pub use crate::capabilities::sprites::SpriteSceneRequests;
 pub use crate::runtime_host::input::{SceneFrame, SceneSource};
+use crate::runtime_host::sample;
 
 pub use crate::runtime_host::picture::PicturePart;
 pub use sample::{FrameExtent, FrameOutput, FrameSample, GovernorFrame, SubmittedFrameClock};

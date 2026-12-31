@@ -8,18 +8,27 @@ use thrum::prelude::*;
 
 /// A night that has just begun.
 fn night_one() -> Result<TestGame> {
-    let mut game = night::game().test_in(Night { number: 1, before: Seconds::ZERO })?;
+    let mut game = night::game().test_in(Night {
+        number: 1,
+        before: Seconds::ZERO,
+    })?;
     game.step()?;
     Ok(game)
 }
 
 fn hero(game: &TestGame) -> Result<Vec3> {
-    Ok(game.get::<Transform3d>(game.character(Player::FIRST)?)?.position)
+    Ok(game
+        .get::<Transform3d>(game.character(Player::FIRST)?)?
+        .position)
 }
 
 fn thing(game: &TestGame) -> Result<(Entity, Vec3, Mood)> {
     let thing = game.single::<With<Thing>>()?;
-    Ok((thing, game.get::<Transform3d>(thing)?.position, game.get::<Thing>(thing)?.mood))
+    Ok((
+        thing,
+        game.get::<Transform3d>(thing)?.position,
+        game.get::<Thing>(thing)?.mood,
+    ))
 }
 
 /// Turns the player toward a place, `down` degrees under the level.
@@ -71,13 +80,19 @@ fn three_keys_open_the_front_door() -> Result {
     go(&mut game, 0.0, -1.1)?;
     use_at(&mut game, 0.0, 0.0, 0)?;
     assert_eq!(game.phase::<Hours>()?, Hours::Walking);
-    assert!(game.events::<Happened>().contains(&Happened::Locked(FRONT_DOOR)));
+    assert!(
+        game.events::<Happened>()
+            .contains(&Happened::Locked(FRONT_DOOR))
+    );
 
     go(&mut game, 0.0, -6.0)?;
     use_at(&mut game, 1.3, -6.0, 0)?;
     go(&mut game, 2.5, -6.0)?;
     use_at(&mut game, 4.0, -6.35, 20)?;
-    assert!(game.resource::<Found>()?.brass, "the brass key lies in the kitchen");
+    assert!(
+        game.resource::<Found>()?.brass,
+        "the brass key lies in the kitchen"
+    );
 
     go(&mut game, 2.5, -8.3)?;
     go(&mut game, 5.5, -8.9)?;
@@ -85,7 +100,10 @@ fn three_keys_open_the_front_door() -> Result {
     go(&mut game, 5.4, -17.0)?;
     go(&mut game, 6.0, -18.6)?;
     use_at(&mut game, 6.5, -19.2, 45)?;
-    assert!(game.resource::<Found>()?.bone, "the bone key lies in the nursery");
+    assert!(
+        game.resource::<Found>()?.bone,
+        "the bone key lies in the nursery"
+    );
 
     go(&mut game, 5.4, -17.0)?;
     go(&mut game, 2.2, -16.0)?;
@@ -97,7 +115,11 @@ fn three_keys_open_the_front_door() -> Result {
     go(&mut game, -2.4, -24.4)?;
     go(&mut game, -4.3, -24.7)?;
     use_at(&mut game, -4.3, -25.5, 40)?;
-    assert_eq!(game.resource::<Found>()?.count(), 3, "the iron key lies in the dining room");
+    assert_eq!(
+        game.resource::<Found>()?.count(),
+        3,
+        "the iron key lies in the dining room"
+    );
 
     go(&mut game, -2.4, -24.4)?;
     go(&mut game, -2.4, -21.0)?;
@@ -119,7 +141,9 @@ fn it_sees_you_and_comes_and_the_next_night_begins() -> Result {
     // It stands for a moment, so that you can run.
     game.step_for(seconds(0.6))?;
     assert_eq!(thing(&game)?.2, Mood::Rising);
-    game.step_until(seconds(8), |game| Ok(game.phase::<Hours>()? == Hours::Caught))?;
+    game.step_until(seconds(8), |game| {
+        Ok(game.phase::<Hours>()? == Hours::Caught)
+    })?;
     game.step_until(seconds(4), |game| Ok(game.scene::<Night>()?.number == 2))?;
     assert_eq!(game.resource::<Found>()?.count(), 0);
     Ok(())
@@ -144,11 +168,15 @@ fn a_shut_door_hides_you_and_it_stops_to_open_it() -> Result {
     game.run(|mut noises: ResMut<Noises3d>| noises.make(vec3(-3, 0, -11), 20))?;
     let shut = |game: &TestGame| -> Result<bool> {
         let doors = game.find::<With<Door>>();
-        Ok(doors.iter().all(|&door| game.get::<Door>(door).is_ok_and(|door| !door.wanted)))
+        Ok(doors
+            .iter()
+            .all(|&door| game.get::<Door>(door).is_ok_and(|door| !door.wanted)))
     };
     assert!(shut(&game)?);
     game.step_until(seconds(20), |game| Ok(!shut(game)?))?;
-    game.step_until(seconds(8), |game| Ok(game.phase::<Hours>()? == Hours::Caught))?;
+    game.step_until(seconds(8), |game| {
+        Ok(game.phase::<Hours>()? == Hours::Caught)
+    })?;
     Ok(())
 }
 
@@ -176,11 +204,19 @@ fn a_pad_plays_it_too() -> Result {
 
 #[test]
 fn no_word_is_cut_on_any_screen() -> Result {
-    let screens = [([960, 540], 1.0), ([1920, 1080], 1.0), ([2532, 1170], 3.0), ([1170, 2532], 3.0)];
+    let screens = [
+        ([960, 540], 1.0),
+        ([1920, 1080], 1.0),
+        ([2532, 1170], 3.0),
+        ([1170, 2532], 3.0),
+    ];
     let mut title = night::game().test()?;
     title.step()?;
     let mut night = night_one()?;
-    let mut morning = night::game().test_in(Morning { nights: 3, time: seconds(612) })?;
+    let mut morning = night::game().test_in(Morning {
+        nights: 3,
+        time: seconds(612),
+    })?;
     morning.step()?;
     for game in [&mut title, &mut night, &mut morning] {
         game.screen().advance(seconds(0.02))?;
@@ -208,7 +244,11 @@ fn with_two_keys_gone_it_walks_from_room_to_room() -> Result {
             break;
         }
         let at = thing(&game)?.1;
-        still = if at.distance(before) < 0.1 { still + 1 } else { 0 };
+        still = if at.distance(before) < 0.1 {
+            still + 1
+        } else {
+            0
+        };
         before = at;
         assert!(still < 6, "it stands still at {at:?}");
         seen.insert(match () {

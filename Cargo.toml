@@ -274,27 +274,27 @@ many_single_char_names = "allow"
 too_many_lines = "warn"
 too_many_arguments = "allow"
 # Suppression discipline.
-allow_attributes = "warn"
-allow_attributes_without_reason = "warn"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 # Unfinished or debugging code.
-dbg_macro = "warn"
-todo = "warn"
-unimplemented = "warn"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 print_stdout = "warn"
 print_stderr = "warn"
 # Runtime failure discipline: return `Result` or state the invariant with `expect`.
 unwrap_used = "warn"
-mem_forget = "warn"
+mem_forget = "deny"
 lossy_float_literal = "warn"
 # Ownership clarity: reference-count bumps must read as cheap `Arc::clone(&x)`.
 clone_on_ref_ptr = "warn"
-rc_buffer = "warn"
-rc_mutex = "warn"
+rc_buffer = "deny"
+rc_mutex = "deny"
 # Unsafe is denied by default; any approved exception documents every block.
-undocumented_unsafe_blocks = "warn"
-multiple_unsafe_ops_per_block = "warn"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
 # One module layout: `foo.rs` plus `foo/`, never `foo/mod.rs`.
-mod_module_files = "warn"
+mod_module_files = "deny"
 
 [patch.crates-io]
 wgpu = { path = "vendor/wgpu-30.0.1" }

@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{device_tests::EXIT_UNJUDGED, shader_cache};
+use crate::{runner::EXIT_UNJUDGED, shader_cache};
 
 /// `take` (the default) waits for the GPU lock; `none` runs without it.
 const SLOT_ENV: &str = "THRUM_GPU_SLOT";

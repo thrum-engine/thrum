@@ -470,4 +470,3 @@ impl<G: WindowGame + 'static> ApplicationHandler<UserEvent> for App<G> {
         }
     }
 }
-

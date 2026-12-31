@@ -1,7 +1,10 @@
 //! Resolve command names and validate their arguments against the installed table.
 
 use crate::{
-    args::{Action, Cook, ExportCommand, ExportTarget, GameCommand, Mode, argument, take_format, wants_json},
+    args::{
+        Action, Cook, ExportCommand, ExportTarget, GameCommand, Mode, argument, take_format,
+        wants_json,
+    },
     command_entry::{BuiltinCli, CliRun},
     command_table::CommandTable,
 };

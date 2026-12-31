@@ -963,4 +963,3 @@ impl FeatureEntry for CookedAssets {
         published
     }
 }
-

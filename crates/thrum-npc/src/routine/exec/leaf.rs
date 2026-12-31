@@ -9,7 +9,7 @@ use super::super::context::{
     effective_held_body, ending_context, make_view, resolve_told_target,
 };
 use super::super::crossing::{CrossingTick, close_crossing_if_active, step_crossing_or_gate};
-use super::super::cursor::{ActiveRoutine, AfterExit, Cursor, CrossingKind, ExitState, FrameState};
+use super::super::cursor::{ActiveRoutine, AfterExit, CrossingKind, Cursor, ExitState, FrameState};
 use super::super::lookup::{resolve_step, resolve_step_at, resolve_step_by_slots};
 use super::super::outbox::{ActOutbox, NoiseRequest, RoutineEnded};
 use super::super::record::{ActiveStepRecord, EndedRecord, ExitRecord, RunningRecord};
@@ -21,8 +21,9 @@ use super::super::types::{
 };
 use super::super::wants::{ActivityId, CharacterWants, WantSet};
 use crate::math::n;
-use crate::{About, DayClock, Entity, Holds, Memory, SpotRef, SteeringWant, Wake, Want, decide_mover};
-
+use crate::{
+    About, DayClock, Entity, Holds, Memory, SpotRef, SteeringWant, Wake, Want, decide_mover,
+};
 
 pub(super) fn exit_wants(activity: ActivityId) -> WantSet {
     WantSet {
@@ -52,7 +53,6 @@ pub(super) fn begin_exit<State, Val>(
     wants.step = exit_wants(exit.activity);
     cursor.step_holding_choice = false;
 }
-
 
 pub(super) fn run_leaf_step<Ctx, Char, State, Val, Evt>(
     routines: &RoutineSet<Ctx, Char, State, Val, Evt>,

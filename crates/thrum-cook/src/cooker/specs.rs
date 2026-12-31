@@ -204,4 +204,3 @@ pub fn classify_source(path: &Path) -> Option<SourceSpec> {
         .into_iter()
         .find(|spec| spec.kind == kind)
 }
-

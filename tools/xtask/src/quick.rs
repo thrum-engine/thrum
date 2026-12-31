@@ -17,7 +17,8 @@ use crate::{
     cpu_tests::{self, Depth},
     doc_tests,
     nextest::PoolWidth,
-    python_cpu_only, script_suites,
+    runner::python_cpu_only,
+    script_suites,
     selection::{self, Change, Graph, MAIN_BRANCH, suites},
 };
 
@@ -63,7 +64,7 @@ impl Scope {
                 graph.owner(path).is_some()
                     || Path::new(path).extension().is_none_or(|ext| ext != "md")
             })
-            .filter_map(|path| cpu_tests::packages(graph, std::slice::from_ref(path)))
+            .filter_map(|path| selection::packages(graph, std::slice::from_ref(path)))
             .flatten()
             .collect();
         Self {
@@ -126,7 +127,7 @@ pub(crate) fn run(root: &Path, since: Option<&str>) -> Result<u8, Box<dyn Error>
     let mut scope = Scope::new(root, &graph, &paths);
     scope
         .packages
-        .extend(crate::device_tests::unlisted(root, &base));
+        .extend(crate::inventory::unlisted(root, &base));
     scope.examples = examples(root, &graph, &base)?;
     writeln!(
         std::io::stdout().lock(),
@@ -181,7 +182,7 @@ fn beside<'scope>(
     threads: &'scope thread::Scope<'scope, '_>,
     record: &CheckRecord,
     name: &'static str,
-    work: impl FnOnce() -> crate::TaskResult + Send + 'scope,
+    work: impl FnOnce() -> crate::runner::TaskResult + Send + 'scope,
 ) -> thread::ScopedJoinHandle<'scope, (CheckRecord, Result<(), String>)> {
     let mut record = record.beside();
     threads.spawn(move || {
@@ -192,7 +193,12 @@ fn beside<'scope>(
 }
 
 /// Runs the tests of the scope's packages, and beside them the doc tests that the change can break.
-fn tests(record: &mut CheckRecord, root: &Path, graph: &Graph, scope: &Scope) -> crate::TaskResult {
+fn tests(
+    record: &mut CheckRecord,
+    root: &Path,
+    graph: &Graph,
+    scope: &Scope,
+) -> crate::runner::TaskResult {
     let (mut ran, examples) = thread::scope(|threads| {
         let examples = (!scope.examples.is_empty()).then(|| {
             beside(threads, record, "doc tests", || {
@@ -219,7 +225,7 @@ fn steps(
     scope: &Scope,
     paths: &[String],
     existing: &[&str],
-) -> crate::TaskResult {
+) -> crate::runner::TaskResult {
     let rust: Vec<&str> = existing
         .iter()
         .copied()
@@ -233,7 +239,7 @@ fn steps(
         record.step("format", |_| {
             let mut args = vec!["--edition", EDITION];
             args.extend(&rust);
-            crate::run("rustfmt", &args)
+            crate::runner::run("rustfmt", &args)
         })?;
     }
     record.step("guards and isolated tests on changed files", |_| {
@@ -242,7 +248,7 @@ fn steps(
         python_cpu_only(&args)
     })?;
     if !scope.packages.is_empty() {
-        check::require_nextest()?;
+        crate::nextest::require_nextest()?;
         record.step("Clippy", |_| check::clippy_selected(&scope.packages))?;
         tests(record, root, graph, scope)?;
     }

@@ -11,7 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{TaskResult, command, python_executable, selection::suites::Selection};
+use crate::{
+    runner::TaskResult, runner::command, runner::python_executable, selection::suites::Selection,
+};
 
 /// The SDK book's suite. The check runs it as the step that also compiles the book's examples.
 const SDK_GUIDES: &str = "test_sdk_guides.py";

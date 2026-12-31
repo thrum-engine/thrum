@@ -6,8 +6,9 @@ use std::{
     path::Path,
 };
 
-use super::{Change, Graph, PackageSpec, matches, suites::Dependencies, under};
-use crate::check_schedule::Step;
+use super::graph::{Change, Graph, PackageSpec, matches, under};
+use super::suites::Dependencies;
+use crate::runner::Step;
 
 /// A part of a step that the selection can leave out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

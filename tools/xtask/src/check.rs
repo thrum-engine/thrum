@@ -3,59 +3,20 @@
 use std::{collections::BTreeSet, error::Error, io::Write, path::Path, time::Instant};
 
 use crate::{
-    TaskResult, cargo, cargo_command, check_phone,
     check_record::CheckRecord,
-    check_schedule::{self, NOT_RUN, Step},
-    check_web, check_windows,
+    check_schedule::{self, NOT_RUN},
     cpu_tests::{self, Depth, Features},
-    doc_tests,
-    long_tests::{self, MainTierList},
-    nextest::PoolWidth,
-    python_cpu_only, script_suites,
+    doc_tests, long_tests,
+    main_tier::MainTierList,
+    nextest::{PoolWidth, require_nextest},
+    runner::{Step, TaskResult, cargo, python_cpu_only},
+    script_suites,
     selection::{
         self, CheckSelection, Graph,
         steps::{self, Part},
     },
+    targets::{check_phone, check_web, check_windows},
 };
-
-/// The oldest cargo-nextest the test commands accept; `.config/nextest.toml` names the same.
-const NEXTEST_MIN: (u64, u64, u64) = (0, 9, 150);
-
-/// Fails before any step when cargo-nextest is missing or older than [`NEXTEST_MIN`].
-pub(crate) fn require_nextest() -> TaskResult {
-    let (major, minor, patch) = NEXTEST_MIN;
-    let install = format!(
-        "the tests need cargo-nextest {major}.{minor}.{patch} or newer; \
-         install it with `cargo install --locked cargo-nextest`"
-    );
-    let found = cargo_command()
-        .args(["nextest", "--version"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| nextest_version(&String::from_utf8_lossy(&output.stdout)));
-    match found {
-        Some(version) if version >= NEXTEST_MIN => Ok(()),
-        Some((a, b, c)) => Err(format!("{install} (found {a}.{b}.{c})").into()),
-        None => Err(format!("{install} (it is not installed)").into()),
-    }
-}
-
-/// The version in `cargo-nextest 0.9.150 (d225b1daf 2026-10-26)`.
-fn nextest_version(text: &str) -> Option<(u64, u64, u64)> {
-    let version = text
-        .lines()
-        .next()?
-        .strip_prefix("cargo-nextest ")?
-        .split_whitespace()
-        .next()?;
-    let mut parts = version.split('-').next()?.split('.').map(str::parse::<u64>);
-    Some((
-        parts.next()?.ok()?,
-        parts.next()?.ok()?,
-        parts.next()?.ok()?,
-    ))
-}
 
 /// `./dev check` for this checkout's change, or with `all`, as `./dev check-all`, every CPU test,
 /// script suite and guard control. `replay` runs only the workspace tests its filter matches.
@@ -221,7 +182,10 @@ fn guard(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NEXTEST_STORE;
+    use crate::{
+        nextest::{NEXTEST_MIN, nextest_version},
+        runner::NEXTEST_STORE,
+    };
 
     #[test]
     fn the_runner_configuration_names_the_store_and_version_the_check_uses() {

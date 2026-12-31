@@ -62,7 +62,6 @@ impl SurfaceWaves {
     clippy::too_many_lines,
     reason = "draw variants share shader assembly and layout"
 )]
-
 #[derive(Clone, Copy)]
 pub(super) enum ShaderOptics {
     Disabled,
@@ -403,7 +402,10 @@ pub(super) const BEACH_FILM: &str = concat!(
     "fn film_light(pixel:vec4f, depth:f32, ground:vec3f, bed_normal:vec3f) -> Output { return shore_light(ground,bed_normal,pixel.xy*view_aux.viewport_inv_viewport.zw); }\n",
 );
 
-pub(super) fn compose_shore_support(source: &str, wet: &thrum_render::wetness::PreparedWetness) -> String {
+pub(super) fn compose_shore_support(
+    source: &str,
+    wet: &thrum_render::wetness::PreparedWetness,
+) -> String {
     source.to_owned()
         + BEACH_FILM
         + include_str!("../foam/damp_shore.wgsl")
@@ -425,11 +427,7 @@ pub(super) fn compose_rain_film(
         source.push_str("fn shore_light(ground:vec3f, normal:vec3f, uv:vec2f) -> Output { discard; return Output(vec4(0.0), vec2(0.0), 0.0); }\n");
     }
     source.push_str(include_str!("../foam/standing.wgsl"));
-    source.push_str(&wet_ground::film_field(
-        wet,
-        WET_GROUND_BINDING,
-        rain,
-    ));
+    source.push_str(&wet_ground::film_field(wet, WET_GROUND_BINDING, rain));
     writeln!(
         source,
         "const FILM_REFLECTION_REACH: f32 = {};",

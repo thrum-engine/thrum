@@ -27,8 +27,8 @@ pub(super) mod support;
 pub(super) use carried::Carried;
 mod mirror_bindings;
 mod shaders;
-use shaders::*;
 use mirror_bindings::Bindings;
+use shaders::*;
 
 use super::{
     Profile,
@@ -53,7 +53,6 @@ use thrum_render::{
     contribution::{AfterOpaquePass, EffectGraph, SceneSurface},
     runtime::PipelineDevice,
 };
-
 
 pub(super) struct WaterWorldState {
     view_epoch: std::sync::Arc<()>,
@@ -1808,4 +1807,3 @@ fn surface_pipelines(
         caustics,
     })
 }
-

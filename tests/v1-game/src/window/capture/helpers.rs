@@ -42,7 +42,13 @@ pub(super) fn capture_game(
     capture_output: RuntimeCaptureOutput,
     menu_state: Option<&str>,
     start: super::super::CaptureStart,
-) -> Result<(HostedGame<WindowGame>, Option<super::super::ContentPreviewCapture>), String> {
+) -> Result<
+    (
+        HostedGame<WindowGame>,
+        Option<super::super::ContentPreviewCapture>,
+    ),
+    String,
+> {
     let mut cooked = super::super::CaptureCooked::new(output, capture_output, start);
     let preview = (scenario == "content-edits").then(super::super::ContentPreviewCapture::default);
     cooked.preview.clone_from(&preview);
@@ -404,7 +410,10 @@ pub(super) fn held_sample(scenario: &str) -> bool {
     matches!(scenario, "clouds-still" | "checkpoint")
 }
 
-pub(super) fn scenario_bounds(scenario: &str, recovery: super::super::NativeRecovery) -> (f64, f64, f64) {
+pub(super) fn scenario_bounds(
+    scenario: &str,
+    recovery: super::super::NativeRecovery,
+) -> (f64, f64, f64) {
     if recovery != super::super::NativeRecovery::Disabled {
         return (24.0, 20.0, 3.0);
     }

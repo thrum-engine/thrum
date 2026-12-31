@@ -245,8 +245,7 @@ fn only_a_current_meadow_needs_the_standing_models_again() -> crate::Result {
 }
 
 #[test]
-fn changing_just_the_moving_rows_gives_the_same_picture_as_visiting_every_model()
--> crate::Result {
+fn changing_just_the_moving_rows_gives_the_same_picture_as_visiting_every_model() -> crate::Result {
     use crate::prelude::*;
 
     #[derive(Component)]

@@ -26,8 +26,8 @@ use crate::{
 };
 
 pub(crate) mod asset;
-pub(crate) mod file;
 mod edits;
+pub(crate) mod file;
 mod flooded;
 mod grass;
 mod image;

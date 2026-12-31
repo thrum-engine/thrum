@@ -2,7 +2,46 @@
 
 use std::{error::Error, io, path::Path, process::Command, time::Duration};
 
-use crate::{NEXTEST_STORE, TaskResult};
+use crate::runner::{NEXTEST_STORE, TaskResult, cargo_command};
+
+/// The oldest cargo-nextest the test commands accept; `.config/nextest.toml` names the same.
+pub(crate) const NEXTEST_MIN: (u64, u64, u64) = (0, 9, 150);
+
+/// Fails before any step when cargo-nextest is missing or older than [`NEXTEST_MIN`].
+pub(crate) fn require_nextest() -> TaskResult {
+    let (major, minor, patch) = NEXTEST_MIN;
+    let install = format!(
+        "the tests need cargo-nextest {major}.{minor}.{patch} or newer; \
+         install it with `cargo install --locked cargo-nextest`"
+    );
+    let found = cargo_command()
+        .args(["nextest", "--version"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| nextest_version(&String::from_utf8_lossy(&output.stdout)));
+    match found {
+        Some(version) if version >= NEXTEST_MIN => Ok(()),
+        Some((a, b, c)) => Err(format!("{install} (found {a}.{b}.{c})").into()),
+        None => Err(format!("{install} (it is not installed)").into()),
+    }
+}
+
+/// The version in `cargo-nextest 0.9.150 (d225b1daf 2026-10-26)`.
+pub(crate) fn nextest_version(text: &str) -> Option<(u64, u64, u64)> {
+    let version = text
+        .lines()
+        .next()?
+        .strip_prefix("cargo-nextest ")?
+        .split_whitespace()
+        .next()?;
+    let mut parts = version.split('-').next()?.split('.').map(str::parse::<u64>);
+    Some((
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    ))
+}
 
 /// Rayon's default pool width for a test process. `./dev check` and `./dev quick` run every test
 /// one thread wide, so a loaded Mac does not stall a pool's joins on workers it has not scheduled;
@@ -152,7 +191,7 @@ pub(crate) type NextestResult = Result<(TaskResult, String), Box<dyn Error>>;
 pub(crate) fn build(args: &[&str]) -> TaskResult {
     let mut full = vec!["nextest", "run", "--locked", "--offline", "--no-run"];
     full.extend_from_slice(args);
-    let status = crate::lane::status(crate::cargo_command().args(&full))?;
+    let status = crate::lane::status(cargo_command().args(&full))?;
     if status.success() {
         Ok(())
     } else {
@@ -161,7 +200,7 @@ pub(crate) fn build(args: &[&str]) -> TaskResult {
 }
 
 pub(crate) fn command(profile: &str, args: &[&str], width: PoolWidth) -> Command {
-    let mut command = crate::cargo_command();
+    let mut command = cargo_command();
     command
         .args(["nextest", "run", "--locked", "--offline"])
         .args(["--profile", profile, "--retries", "0", "--no-fail-fast"])

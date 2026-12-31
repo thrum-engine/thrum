@@ -1,6 +1,4 @@
-use super::{
-    Access, AccessKind, FrameGraph, Pass, PassScope, ResourceDescriptor, ResourceScope,
-};
+use super::{Access, AccessKind, FrameGraph, Pass, PassScope, ResourceDescriptor, ResourceScope};
 use crate::timing::TimingCategory;
 use std::collections::BTreeSet;
 

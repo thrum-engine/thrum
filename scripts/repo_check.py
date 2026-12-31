@@ -555,8 +555,14 @@ TEST_MOD = re.compile(r"(pub(\([^)]*\))?\s+)?mod\s+\w+\s*[;{]")
 BARE_IGNORE = re.compile(r"#\[ignore\]")
 # Size backstops count code lines: no blanks, comments or inline test modules. A note is a
 # prompt to check cohesion, not an instruction to split; the limit stops unbounded growth.
-# Small limits fragment coherent code, so these stay deliberately generous.
-FILE_LINES = {"production": (1_000, 2_500), "test": (2_000, 4_000)}
+# Total file length is also capped at 2,000 lines across tracked source, test and script files.
+FILE_LINES = {"production": (1_000, 2_000), "test": (1_500, 2_000)}
+MAX_TOTAL_LINES = 2_000
+LINE_LIMIT_SUFFIXES = (".rs", ".py", ".mjs", ".js", ".wgsl", ".ts", ".swift")
+SCRIPT_SITE_IMPORT = re.compile(
+    r"""(?m)^\s*(?:from\s+site(?:\.\w+)*\s+import|import\s+site(?:\.\w+)*\b|import\b[^;\n]*['"]\.\./site/|"""
+    r"""export\b[^;\n]*['"]\.\./site/|import\(\s*['"]\.\./site/)"""
+)
 
 
 def is_test_file(relative):
@@ -1258,6 +1264,96 @@ def check_script_imports(root, files):
     return errors
 
 
+def check_file_line_limits(root, paths):
+    """Keep every tracked source, test and script file at or below MAX_TOTAL_LINES."""
+    errors = []
+    for relative in paths:
+        if relative.startswith("vendor/") or "/vendor/" in relative:
+            continue
+        if not relative.endswith(LINE_LIMIT_SUFFIXES):
+            continue
+        target = root / relative
+        if not target.is_file():
+            continue
+        total = len(target.read_text(encoding="utf-8", errors="replace").splitlines())
+        if total > MAX_TOTAL_LINES:
+            errors.append(
+                f"{relative}: {total} total lines exceeds {MAX_TOTAL_LINES}; split by responsibility"
+            )
+    return errors
+
+
+def check_script_cycles(root, files):
+    """Forbid circular imports among Python modules in scripts/."""
+    scripts = [script for script in files if script.parent == root / "scripts" and script.suffix == ".py"]
+    modules = {script.stem: script for script in scripts}
+    edges = {name: set() for name in modules}
+    for name, script in sorted(modules.items()):
+        try:
+            tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    target = alias.name.split(".")[0]
+                    if target in modules and target != name:
+                        edges[name].add(target)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                target = node.module.split(".")[0]
+                if target in modules and target != name:
+                    edges[name].add(target)
+    index, low, stack, on_stack, counter, cycles = {}, {}, [], set(), [0], []
+
+    def strongconnect(node):
+        index[node] = low[node] = counter[0]
+        counter[0] += 1
+        stack.append(node)
+        on_stack.add(node)
+        for target in sorted(edges[node]):
+            if target not in index:
+                strongconnect(target)
+                low[node] = min(low[node], low[target])
+            elif target in on_stack:
+                low[node] = min(low[node], index[target])
+        if low[node] == index[node]:
+            component = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            if len(component) > 1:
+                cycles.append(sorted(component))
+
+    for name in sorted(modules):
+        if name not in index:
+            strongconnect(name)
+    return [
+        f"scripts/: circular Python import among {', '.join(f'{m}.py' for m in cycle)}; extract shared helpers"
+        for cycle in sorted(cycles)
+    ]
+
+
+def check_script_boundaries(root, paths):
+    """Keep scripts/ independent of site/ so site -> scripts stays acyclic."""
+    errors = []
+    for relative in paths:
+        if not relative.startswith("scripts/") or not relative.endswith((".py", ".mjs", ".js")):
+            continue
+        target = root / relative
+        if not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8", errors="replace")
+        for match in SCRIPT_SITE_IMPORT.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            errors.append(
+                f"{relative}:{line}: scripts/ must not import from site/; move shared code into scripts/"
+            )
+    return errors
+
+
 def markdown_files(root):
     result = []
     for directory, names, files in os.walk(root):
@@ -1366,7 +1462,12 @@ def only(paths):
     errors += check_platform_sources(ROOT)
     errors += rust_compiler.disagreements(ROOT, files)
     if any(path.startswith("scripts/") and path.endswith(".py") for path in paths):
-        errors += check_script_imports(ROOT, tracked_scripts(known))
+        scripts = tracked_scripts(known)
+        errors += check_script_imports(ROOT, scripts)
+        errors += check_script_cycles(ROOT, scripts)
+    if any(path.startswith("scripts/") for path in paths):
+        errors += check_script_boundaries(ROOT, files)
+    errors += check_file_line_limits(ROOT, files)
     errors += ported.check(ROOT, known)
     rust = [ROOT / path for path in files if path.endswith(".rs") and path.startswith(RUST_ROOTS)]
     errors += check_rust_layout(ROOT, rust, sources.test_only)[0]
@@ -1438,7 +1539,11 @@ def main():
     errors += check_platform_sources(ROOT)
     facts = FileChecks(sources)
     errors += rust_compiler.disagreements(ROOT, known, read=facts.read)
-    errors += check_script_imports(ROOT, tracked_scripts(known))
+    scripts = tracked_scripts(known)
+    errors += check_script_imports(ROOT, scripts)
+    errors += check_script_cycles(ROOT, scripts)
+    errors += check_script_boundaries(ROOT, known)
+    errors += check_file_line_limits(ROOT, known)
     errors += check_engine_names(ROOT, read=facts.read)
     rust = rust_files(ROOT)
     layout_errors, notes = check_rust_layout(ROOT, rust, sources.test_only, read=facts.read)

@@ -9,8 +9,12 @@ use std::{
 
 use super::{BOOK_INPUTS, Part, Selection, book_changed, windows_type_check_runs};
 use crate::{
-    check_schedule::Step,
-    selection::{Change, CheckSelection, Graph, SHARED_INPUTS, package_inputs, suites},
+    runner::Step,
+    selection::{
+        CheckSelection,
+        graph::{Change, Graph, SHARED_INPUTS, package_inputs},
+        suites,
+    },
 };
 
 fn root() -> PathBuf {

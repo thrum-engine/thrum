@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use super::{Graph, PackageSpec, git, matches, nul_paths};
+use super::graph::{Graph, PackageSpec, git, matches, nul_paths};
 
 /// Each of these suites uses the same Rust parser in addition to its own data.
 macro_rules! syntax_inputs {
@@ -352,7 +352,10 @@ impl Inputs {
                 else {
                     return true;
                 };
-                if paths.iter().any(|path| super::under(path, &package.folder)) {
+                if paths
+                    .iter()
+                    .any(|path| super::graph::under(path, &package.folder))
+                {
                     return true;
                 }
             }
@@ -563,7 +566,7 @@ fn read_dependencies(
     // are syntax. Separately scan literal filenames in source, including comments.
     let input = serde_json::to_vec(&(candidates, roots))?;
     let reader = include_str!("suites/script_inputs.py");
-    let mut child = Command::new(crate::python_executable())
+    let mut child = Command::new(crate::runner::python_executable())
         .args(["-c", reader])
         .arg(format!("{:x}", Sha256::digest(reader)))
         .current_dir(dir)

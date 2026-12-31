@@ -14,9 +14,9 @@ use std::{
 };
 
 use crate::{
-    TaskResult,
     cpu_tests::{Features, package_selection},
-    selection::Graph,
+    runner::TaskResult,
+    selection::graph::Graph,
 };
 
 /// Set on the Cargo that runs the doc tests, to the rustdoc that this program then stands in for.
@@ -48,12 +48,12 @@ pub(crate) fn run(graph: &Graph, names: Option<&BTreeSet<String>>) -> TaskResult
         .into();
     args.extend(package_selection(&with_docs, Features::WithTheLines)?);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut cargo = crate::cpu_only(env!("CARGO"), &args);
+    let mut cargo = crate::runner::cpu_only(env!("CARGO"), &args);
     cargo.env("RUSTDOC", env::current_exe()?).env(
         STANDS_FOR,
         env::var_os("RUSTDOC").unwrap_or_else(|| "rustdoc".into()),
     );
-    crate::finish(&mut cargo, "cargo", &args)
+    crate::runner::finish(&mut cargo, "cargo", &args)
 }
 
 /// Rustdoc's own work, when Cargo started this program in its place.

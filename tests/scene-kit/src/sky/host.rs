@@ -639,4 +639,3 @@ impl Game for FixtureScene {
 
     fn observe(&mut self, (): ()) {}
 }
-

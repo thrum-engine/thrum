@@ -126,8 +126,7 @@ fn legacy_grid_refusal_keeps_the_font_private_and_publishes_new_siblings() {
         };
         std::fs::write(&description, edit).expect("refused edit");
         if rename {
-            crate::demo::write_checker_png(&icon, 4, [40, 200, 20])
-                .expect("edit proposed input");
+            crate::demo::write_checker_png(&icon, 4, [40, 200, 20]).expect("edit proposed input");
         }
         if legacy_refused_first {
             // The old cooker writes the edited hashes after refusing the font, without

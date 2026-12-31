@@ -16,12 +16,13 @@ use std::{
 };
 
 use crate::{
-    TaskResult, cargo_command,
     check_record::CheckRecord,
-    device_tests::{Inventory, TestCase},
+    inventory::{Inventory, TestCase},
     lane,
-    long_tests::MainTierList,
-    selection::{DECLARED_EDGES, Graph, Package, Rule, SHARED_INPUTS, TestTarget, matches, rule},
+    main_tier::MainTierList,
+    runner::TaskResult,
+    runner::cargo_command,
+    selection::graph::{Graph, Package, TestTarget},
 };
 
 /// Tells a test which build it is in, for the line it prints when it must be listed.
@@ -48,50 +49,6 @@ pub(crate) enum Depth {
 
 /// The packages that own the changed paths, with the declared readers of those paths. `None` means
 /// the path rules cannot tell, and the whole workspace is tested.
-pub(crate) fn packages(graph: &Graph, paths: &[String]) -> Option<BTreeSet<String>> {
-    let mut names = BTreeSet::new();
-    for path in paths {
-        match rule(graph, path) {
-            Rule::Package(name) => {
-                // Both the scene and water layouts compose providers from other crates.
-                // A provider can exceed a limit even if its own layout still fits.
-                if matches!(
-                    name.as_str(),
-                    "thrum-render"
-                        | "thrum-water"
-                        | "thrum-clouds"
-                        | "thrum-asset-gpu"
-                        | "thrum-land-gpu"
-                        | "thrum-nav-overlay"
-                        | "thrum-sea"
-                        | "thrum-ui"
-                        | "thrum-app"
-                        | "thrum-shader-check"
-                ) || path.starts_with("crates/thrum-game/src/game/play/hosted")
-                    || Path::new(path).extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("wgsl") || ext.eq_ignore_ascii_case("metal")
-                    })
-                {
-                    names.extend(["thrum-render".to_owned(), "thrum-water".to_owned()]);
-                }
-                names.insert(name);
-            }
-            Rule::NoTest(_) => {}
-            Rule::Whole(_) if SHARED_INPUTS.iter().any(|(input, _)| matches(path, input)) => {
-                // A shared input is linted and compiled everywhere; its tests are the runner's own.
-                names.insert("xtask".to_owned());
-            }
-            Rule::Whole(_) => return None,
-        }
-        for edge in DECLARED_EDGES {
-            if matches(path, edge.path) {
-                names.insert(edge.package.to_owned());
-            }
-        }
-    }
-    Some(names)
-}
-
 /// Each workspace package's features as the workspace build turns them on, from Cargo's own tree.
 /// Building one package with the same features reuses the workspace's output.
 fn workspace_features() -> Result<BTreeMap<String, BTreeSet<String>>, Box<dyn Error>> {
@@ -272,9 +229,7 @@ fn filter(
 ) -> Result<String, Box<dyn Error>> {
     let mut left_out: Vec<String> = Vec::new();
     let device = inventory.every_case(names);
-    left_out.extend(crate::device_tests::nextest_filters(
-        device.iter().chain(also),
-    ));
+    left_out.extend(crate::inventory::nextest_filters(device.iter().chain(also)));
     if !has_programs {
         let config = std::fs::read_to_string(".config/nextest.toml")?;
         left_out.extend(
@@ -506,6 +461,10 @@ pub(crate) fn run_feature_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::selection::{
+        graph::{Graph, Package},
+        packages,
+    };
 
     #[test]
     fn a_change_tests_its_own_packages_and_declared_readers() {

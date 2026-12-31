@@ -1567,7 +1567,6 @@ impl Body {
             _ => 0.0,
         }
     }
-
 }
 
 /// A body fed by a source of published ticks, posed at any tick and fraction. It advances one

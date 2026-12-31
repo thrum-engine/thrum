@@ -71,8 +71,7 @@ fn tables_flatten_and_replacing_water_invalidates_only_its_camera_histories() {
 fn same_numbered_slot_in_another_table_cannot_claim_old_history() {
     let mut saved = TableViews::default();
     let old = Arc::new(AtomicU32::new(71));
-    let mut first =
-        FeatureTable::new(vec![Box::new(Pane(FeatureSlot::Water, Arc::clone(&old)))]);
+    let mut first = FeatureTable::new(vec![Box::new(Pane(FeatureSlot::Water, Arc::clone(&old)))]);
     first.exchange_view(&mut saved);
     drop(first);
 

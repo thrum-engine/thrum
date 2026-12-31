@@ -6,7 +6,11 @@ impl Body {
     /// The feet and the ground fit at `at`'s tick: fit the body to the ground and turn it to
     /// what it watches, then hold a foot that lands, keep one that stays down, and release one
     /// that lifts or whose leg would overreach.
-    pub(super) fn plant(&mut self, locomotion: &Locomotion, at: &mut Snapshot) -> ([Foot; MAX_FEET], Fit) {
+    pub(super) fn plant(
+        &mut self,
+        locomotion: &Locomotion,
+        at: &mut Snapshot,
+    ) -> ([Foot; MAX_FEET], Fit) {
         let set = locomotion.set();
         let mut pose = std::mem::take(&mut self.scratch[0]);
         let FootSamples {
@@ -952,4 +956,3 @@ fn turn_about_up(parents: &[Option<usize>], pose: &mut Pose, j: usize, angle: f3
     pose.rotations[j] =
         (above.inverse() * Quat::from_rotation_y(angle) * above * pose.rotations[j]).normalize();
 }
-

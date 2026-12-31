@@ -6,12 +6,12 @@ use std::mem::size_of;
 use crate::{Handle, StableId, WorldEpoch};
 
 use super::{
+    access::RuleColumn,
     column_world::{ColumnWorld, WorldUndo},
     component::ComponentKey,
     dense_directory::DenseDirectory,
-    live_words::LiveWords,
-    access::RuleColumn,
     dispatch::Executor,
+    live_words::LiveWords,
     schedule::ComponentRegistry,
     snapshot::{SnapshotId, StructuralChange, TimelineId},
     snapshot_ring::{DirtyPage, WordIndex, word_slots},

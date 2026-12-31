@@ -2,7 +2,6 @@
 
 use std::{any::TypeId, marker::PhantomData, ptr::NonNull};
 
-
 /// Erased pointer to one fixed-capacity column. Access is checked by type and
 /// requires the caller to uphold the transaction's scoped loan contract.
 #[derive(Clone, Copy)]

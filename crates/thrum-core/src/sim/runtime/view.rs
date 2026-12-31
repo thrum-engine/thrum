@@ -8,9 +8,7 @@ use super::dirty::DirectDirty;
 use crate::sim::{
     access::WritePermit,
     column_store::TypedStore,
-    column_world::{
-        ChunkedVisit, ColumnWorld, PreparedRead2, RegisteredWorldError, WorldUndo,
-    },
+    column_world::{ChunkedVisit, ColumnWorld, PreparedRead2, RegisteredWorldError, WorldUndo},
     component::ComponentKey,
     dispatch::Executor,
     schedule::{AccessMode, Schedule, ScheduleError, SystemId},
@@ -567,6 +565,3 @@ impl QueryExclusions {
         }
     }
 }
-
-
-

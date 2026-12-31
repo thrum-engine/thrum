@@ -74,7 +74,8 @@ RENDER = (
     "runtime_entry",
 )
 ROOTS = {"crates/thrum-game/src/": GAME, "crates/thrum-render/src/": RENDER}
-SOURCE = re.compile(r"crates/[^/]+/src/")
+SOURCE = re.compile(r"(?:crates|tools)/[^/]+/src/|site/games/[^/]+/src/")
+SOURCE_ROOTS = ("crates/", "tools/", "site/games/")
 RUNTIME = re.compile(r"crates/thrum-(?:game|core|render|app|animation|asset(?:-gpu)?|audio(?:-format)?|nav(?:-overlay)?|"
                      r"npc|land(?:-gpu)?|sim[23]d|dynamics3d|water(?:-model)?|clouds|cloud-model|controls|deformables|"
                      r"hearing|link|network|rain-model|river-model|scenery|sea(?:-model)?|transport|ui)/src/")
@@ -1033,11 +1034,11 @@ def grouped(paths, only):
     extra = ()
     if only is None:
         extra = nested()
-        selected = ("crates/",)
+        selected = SOURCE_ROOTS
     else:
         affected = set(ROOTS)
         for path in only:
-            if not path.startswith("crates/") or not path.endswith((".rs", "/Cargo.toml")):
+            if not path.startswith(SOURCE_ROOTS) or not path.endswith((".rs", "/Cargo.toml")):
                 continue
             if match := SOURCE.match(path):
                 affected.add(match[0])

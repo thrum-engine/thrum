@@ -10,13 +10,13 @@ mod display_link;
 pub use display_link::thermal_state;
 mod edit_flow;
 mod events;
-pub(crate) mod launch;
 mod file_saves;
 mod frame_class;
 #[cfg(feature = "interface")]
 mod interface;
 #[cfg(feature = "interface")]
 mod interface_script;
+pub(crate) mod launch;
 mod messages;
 mod occlusion;
 #[cfg(feature = "interface")]

@@ -18,7 +18,7 @@ use std::{
     process::Command,
 };
 
-use crate::TaskResult;
+use crate::runner::TaskResult;
 
 /// The target `./dev check` type-checks on macOS. Windows has neither Apple's nor Unix's
 /// libraries, so one check catches both kinds of platform leak in un-gated code.
@@ -244,7 +244,7 @@ pub(crate) fn check_windows() -> TaskResult {
     let path = env::var_os("PATH").unwrap_or_default();
     let path = env::join_paths(std::iter::once(dir).chain(env::split_paths(&path)))?;
     let status = crate::lane::status(
-        crate::cargo_command()
+        crate::runner::cargo_command()
             .args([
                 "check",
                 "--locked",

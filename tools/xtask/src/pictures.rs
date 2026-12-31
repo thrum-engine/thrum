@@ -17,7 +17,7 @@ use std::{
 use compare::{Difference, Image, Limits, STEP, side_by_side};
 use serde_json::{Value, json};
 
-use crate::{gpu_slot, load, slow_tests::Judged};
+use crate::{gpu_slot, load, runner::Judged};
 
 mod compare;
 #[cfg(test)]
@@ -248,7 +248,7 @@ pub(crate) fn run(root: &Path, only: &[String]) -> Result<Judged, Box<dyn Error>
 }
 
 fn build(root: &Path, for_chrome: bool) -> Result<(), Box<dyn Error>> {
-    let mut native = crate::cargo_command();
+    let mut native = crate::runner::cargo_command();
     native
         .current_dir(root)
         .args(["build", "--quiet", "--release", "--locked", "--offline"]);
@@ -259,7 +259,7 @@ fn build(root: &Path, for_chrome: bool) -> Result<(), Box<dyn Error>> {
     for (game, _, _) in GAMES {
         native.args(["--example", game]);
     }
-    let mut web = crate::command("sh");
+    let mut web = crate::runner::command("sh");
     web.current_dir(root)
         .args(["tests/v1-game/web/build.sh", "--proving"]);
     for mut step in [Some(native), for_chrome.then_some(web)]
@@ -282,7 +282,7 @@ fn cook(root: &Path, folder: &Path) -> Result<[PathBuf; 2], Box<dyn Error>> {
     let mut stores = Vec::new();
     for (name, source) in sources {
         let store = folder.join("stores").join(name);
-        let cooked = crate::command(root.join("target/release/thrum-cook"))
+        let cooked = crate::runner::command(root.join("target/release/thrum-cook"))
             .current_dir(root)
             .arg("cook")
             .arg(source)
@@ -299,7 +299,7 @@ fn cook(root: &Path, folder: &Path) -> Result<[PathBuf; 2], Box<dyn Error>> {
 
 /// A program of the engine on `by`'s recipe, with none of the caller's own settings.
 fn program(root: &Path, path: impl AsRef<Path>, by: By) -> Command {
-    let mut command = crate::command(root.join(path));
+    let mut command = crate::runner::command(root.join(path));
     command.current_dir(root);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("THRUM_") {
@@ -327,7 +327,7 @@ fn takes(
     let drawn = folder.join("drawn");
     let wanted = |name: &str| only.is_empty() || only.iter().any(|one| one == name);
     let mut takes = Vec::new();
-    let mut chrome = crate::command("node");
+    let mut chrome = crate::runner::command("node");
     chrome
         .current_dir(root)
         .args(["scripts/pictures_chrome.mjs", "target/v1-game-web-proving"])
@@ -467,11 +467,11 @@ fn beside_its_assets(
     let kept = home.join("sdk").join(package);
     fs::create_dir_all(&kept)?;
     let cooker = root.join("target/release/thrum-cook");
-    let listed = crate::command(&cooker)
+    let listed = crate::runner::command(&cooker)
         .current_dir(root)
         .args(["sdk-catalog", assets])
         .output()?;
-    let cooked = crate::command(&cooker)
+    let cooked = crate::runner::command(&cooker)
         .current_dir(root)
         .args(["cook", assets])
         .arg(kept.join("store"))
@@ -615,7 +615,7 @@ fn wait_for(command: &mut Command, log: &Path, longest: Duration) -> Result<(), 
         }
         if started.elapsed() > longest {
             // Asked first, because the script that drives Chrome has Chromes of its own to stop.
-            crate::command("kill")
+            crate::runner::command("kill")
                 .arg(child.id().to_string())
                 .status()?;
             let asked = Instant::now();

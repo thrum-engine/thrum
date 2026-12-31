@@ -29,6 +29,7 @@ from test_repo_check_ledger import (  # noqa: F401 -- keep full suite under unit
     PublishedManifests,
     RetainedTraces,
     RuleProfile,
+    StructuralGuardrails,
 )
 
 
@@ -455,6 +456,7 @@ async def read(value):
 
     def test_file_size_counts_code_only_and_separates_note_from_limit(self):
         note_at, limit = repo_check.FILE_LINES["production"]
+        test_note_at, test_limit = repo_check.FILE_LINES["test"]
         body = "fn f() {}\n"
         padding = "\n// comment\n" * limit
         inline_tests = "#[cfg(test)]\nmod tests {\n" + body * limit + "}\n"
@@ -465,9 +467,10 @@ async def read(value):
             (src / "small.rs").write_text(body * note_at + padding + inline_tests)
             (src / "noted.rs").write_text(body * (note_at + 1))
             (src / "large.rs").write_text(body * (limit + 1))
-            (src / "tests.rs").write_text(body * (limit + 1))
+            (src / "tests.rs").write_text(body * (test_note_at + 1))
+            (src / "tests_large.rs").write_text(body * (test_limit + 1))
             errors, notes = repo_check.check_rust_layout(root, repo_check.rust_files(root))
-            self.assertEqual([e.split(":")[0] for e in errors], ["crates/core/src/large.rs"])
+            self.assertEqual([e.split(":")[0] for e in errors], ["crates/core/src/large.rs", "crates/core/src/tests_large.rs"])
             self.assertEqual([n.split(":")[0] for n in notes], ["crates/core/src/noted.rs", "crates/core/src/tests.rs"])
 
     def test_explicit_and_duplicate_heading_anchors(self):

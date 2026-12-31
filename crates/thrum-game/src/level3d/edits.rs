@@ -347,4 +347,3 @@ impl Level3dEditLoan {
         Ok(())
     }
 }
-

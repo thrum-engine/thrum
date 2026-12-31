@@ -7,52 +7,11 @@ use std::{
 };
 
 use crate::{
-    TaskResult,
     check_record::CheckRecord,
     cpu_tests,
     lane::{self, JobSlots},
+    runner::{Step, TaskResult},
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Step {
-    Profile2d,
-    SdkSurface,
-    SdkGuides,
-    RepoGuards,
-    UndeclaredReads,
-    ScriptSuites,
-    Format,
-    ClippyWorkspace,
-    ClippyWasm,
-    CheckWindows,
-    CheckPhone,
-    ClippyFeatureTests,
-    BuildFeatureTests,
-    WorkspaceTests,
-    DocTests,
-}
-
-impl Step {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Profile2d => "2D profile guard",
-            Self::SdkSurface => "game SDK surface guard",
-            Self::SdkGuides => "SDK guide examples",
-            Self::RepoGuards => "repository guards",
-            Self::UndeclaredReads => "undeclared-read guard",
-            Self::ScriptSuites => "script suites",
-            Self::Format => "rustfmt",
-            Self::ClippyWorkspace => "Clippy, workspace",
-            Self::ClippyWasm => "Clippy, wasm",
-            Self::CheckWindows => "type-check, windows",
-            Self::CheckPhone => "type-check, iPhone simulator",
-            Self::ClippyFeatureTests => "Clippy, tests behind a feature",
-            Self::BuildFeatureTests => "building the tests behind a feature",
-            Self::WorkspaceTests => "tests, side by side",
-            Self::DocTests => "doc tests",
-        }
-    }
-}
 
 /// Steps that run one after another. The lanes run side by side.
 struct Lane {

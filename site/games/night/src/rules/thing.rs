@@ -1,7 +1,7 @@
 //! What walks the corridor.
 
 use super::house::{DOOR, GROUND, PACE, ROOMS, ROUND};
-use super::{Door, Found, Happened, Hours, PEOPLE, Sleeper};
+use super::world::{Door, Found, Happened, Hours, PEOPLE, Sleeper};
 use thrum::prelude::*;
 
 pub const BEASTS: Layer = Layer::new("beasts");
@@ -70,7 +70,6 @@ prefabs! {
     const RIGHT_ARM: Prefab = "thing-right-arm";
 }
 
-
 pub fn prefabs(mut game: Game) -> Game {
     let cloth = Material::matte(Color::hex(0x0d0c10)).roughness(0.95);
     let rag = Material::matte(Color::hex(0x161418)).roughness(0.9);
@@ -89,13 +88,23 @@ pub fn prefabs(mut game: Game) -> Game {
         Collider3d::capsule(0.33, TALL).standing().on(BEASTS),
         Model::cone(0.2, 1.8).standing().material(cloth),
         Walker3d::new().walks(1.25).runs(3.4).on(GROUND),
-        Senses3d::of(PEOPLE).sight(15, Angle::degrees(100)).remembers(seconds(8)),
-        Sound::looping(crate::art::sounds::BREATH).radius(9.0).volume(0.8),
+        Senses3d::of(PEOPLE)
+            .sight(15, Angle::degrees(100))
+            .remembers(seconds(8)),
+        Sound::looping(crate::art::sounds::BREATH)
+            .radius(9.0)
+            .volume(0.8),
         thing,
     ))
     // Shoulders that stoop, and a neck that reaches forward.
-    .child((Transform3d::at(0, 1.6, -0.02), Model::sphere(0.2).size(0.5, 0.3, 0.3).material(cloth)))
-    .child((Transform3d::at(0, 1.72, 0.03), Model::sphere(0.2).size(0.34, 0.26, 0.34).material(cloth)))
+    .child((
+        Transform3d::at(0, 1.6, -0.02),
+        Model::sphere(0.2).size(0.5, 0.3, 0.3).material(cloth),
+    ))
+    .child((
+        Transform3d::at(0, 1.72, 0.03),
+        Model::sphere(0.2).size(0.34, 0.26, 0.34).material(cloth),
+    ))
     .child((
         Transform3d::at(0, 1.66, -0.06).rotated(Rot3::about(Vec3::X, Angle::degrees(-58))),
         Model::capsule(0.045, 0.36).standing().material(skin),
@@ -104,33 +113,48 @@ pub fn prefabs(mut game: Game) -> Game {
     for i in 0..17 {
         let around = Angle::turns(Num::from(i) / 17).direction_xz();
         let long = num(1.12) + num(0.09) * ((i * 5) % 6);
-        let flare = Rot3::about(vec3(-around.z, 0, around.x), Angle::degrees(6 + (i * 3) % 4));
+        let flare = Rot3::about(
+            vec3(-around.z, 0, around.x),
+            Angle::degrees(6 + (i * 3) % 4),
+        );
         let top = vec3(around.x * num(0.2), 1.62, around.z * num(0.12));
         let strip = Model::capsule(num(0.034) + num(0.008) * (i % 3), long).standing();
         let colour = if i % 3 == 0 { rag } else { cloth };
-        def = def.child((Transform3d::from(top).rotated(flare * hang), strip.material(colour)));
+        def = def.child((
+            Transform3d::from(top).rotated(flare * hang),
+            strip.material(colour),
+        ));
     }
     for side in [1, -1] {
         let shoulder = Transform3d::at(num(-0.24) * side, 1.6, -0.03).rotated(hang);
-        let arm = PrefabDef::new((shoulder, Model::capsule(0.03, 1.02).standing().material(rag), Arm(Num::from(side))));
+        let arm = PrefabDef::new((
+            shoulder,
+            Model::capsule(0.03, 1.02).standing().material(rag),
+            Arm(Num::from(side)),
+        ));
         // Fingers as long as a hand should be.
         let arm = (-1..=2).fold(arm, |arm, i| {
             let spread = Rot3::about(Vec3::Z, Angle::degrees(i * 7 - 3));
             let finger = Model::capsule(0.0085, 0.24).standing().material(skin);
-            arm.child((Transform3d::at(num(0.014) * i - num(0.007), 0.98, 0).rotated(spread), finger))
+            arm.child((
+                Transform3d::at(num(0.014) * i - num(0.007), 0.98, 0).rotated(spread),
+                finger,
+            ))
         });
         game = game.prefab(if side == 1 { LEFT_ARM } else { RIGHT_ARM }, arm);
     }
-    def = def.child(LEFT_ARM.at_point(vec3(-0.24, 1.6, -0.03))).child(RIGHT_ARM.at_point(vec3(0.24, 1.6, -0.03)));
+    def = def
+        .child(LEFT_ARM.at_point(vec3(-0.24, 1.6, -0.03)))
+        .child(RIGHT_ARM.at_point(vec3(0.24, 1.6, -0.03)));
     let lamp = (
         Transform3d::at(0.24, 0.86, -0.46),
-        Model::sphere(0.05).size(0.075, 0.12, 0.075).material(Material::glowing(COLD)),
+        Model::sphere(0.05)
+            .size(0.075, 0.12, 0.075)
+            .material(Material::glowing(COLD)),
         Light3d::glow(9).lumens(170),
         Lamp,
     );
-    def = def
-        .child(lamp)
-        .child(HEAD.at_point(vec3(0, 1.88, -0.33)));
+    def = def.child(lamp).child(HEAD.at_point(vec3(0, 1.88, -0.33)));
     game.prefab(HEAD, head(skin, cloth)).prefab(THING, def)
 }
 
@@ -149,7 +173,9 @@ fn head(skin: Material, cloth: Material) -> PrefabDef {
         (vec3(0, 0.03, 0.065), [0.29, 0.45, 0.27], cloth),
     ] {
         let [wide, high, deep] = size;
-        let bit = Model::sphere(0.03).size(wide, high, deep).material(material);
+        let bit = Model::sphere(0.03)
+            .size(wide, high, deep)
+            .material(material);
         head = head.child((Transform3d::from(at), bit));
     }
     for x in [0.045, -0.045] {
@@ -188,8 +214,13 @@ pub fn mind(
     let keys = found.count();
     for (thing, walker, senses, at) in &mut things {
         // It is drawn to the light: with the lantern shut it sees only what is near.
-        *senses = senses.sight(if lit { num(11.0) + keys } else { num(3.5) }, Angle::degrees(100));
-        *walker = walker.walks(num(1.2) + num(0.15) * keys).runs(num(3.15) + num(0.15) * keys);
+        *senses = senses.sight(
+            if lit { num(11.0) + keys } else { num(3.5) },
+            Angle::degrees(100),
+        );
+        *walker = walker
+            .walks(num(1.2) + num(0.15) * keys)
+            .runs(num(3.15) + num(0.15) * keys);
         if thing.door.is_some() {
             continue;
         }
@@ -197,7 +228,10 @@ pub fn mind(
         if let Some(you) = senses.sees() {
             if !matches!(was, Mood::Rising | Mood::Hunting) && you.since > seconds(0.3) {
                 thing.mood = Mood::Rising;
-                thing.rising.start(tick, seconds(if was == Mood::Searching { 0.35 } else { 0.9 }));
+                thing.rising.start(
+                    tick,
+                    seconds(if was == Mood::Searching { 0.35 } else { 0.9 }),
+                );
                 happened.send(Happened::Noticed(at.position));
             }
             if thing.mood == Mood::Rising && thing.rising.running(tick) {
@@ -232,7 +266,11 @@ pub fn open_doors(
     tick: Tick,
 ) {
     for (thing, walker, at) in &mut things {
-        if let Some(door) = thing.door.and_then(|door| doors.get_mut(door)).map(|(_, door)| door) {
+        if let Some(door) = thing
+            .door
+            .and_then(|door| doors.get_mut(door))
+            .map(|(_, door)| door)
+        {
             walker.stop();
             let hard = matches!(thing.mood, Mood::Hunting | Mood::Searching);
             if hard && !thing.pounded && thing.gives.left(tick) < seconds(0.7) {
@@ -260,7 +298,9 @@ pub fn open_doors(
                 let hard = matches!(thing.mood, Mood::Hunting | Mood::Searching);
                 thing.door = Some(entity);
                 thing.pounded = false;
-                thing.gives.start(tick, seconds(if hard { 1.5 } else { 0.5 }));
+                thing
+                    .gives
+                    .start(tick, seconds(if hard { 1.5 } else { 0.5 }));
                 if hard {
                     noises.send(Happened::DoorPounded(door.middle()));
                 }
@@ -270,7 +310,11 @@ pub fn open_doors(
 }
 
 /// Its steps, which are heard before it is seen.
-pub fn tread(mut things: Query<(&mut Thing, &Walker3d, &Transform3d)>, mut treads: Emit<Tread>, tick: Tick) {
+pub fn tread(
+    mut things: Query<(&mut Thing, &Walker3d, &Transform3d)>,
+    mut treads: Emit<Tread>,
+    tick: Tick,
+) {
     for (thing, walker, at) in &mut things {
         let velocity = walker.velocity();
         thing.stride += vec3(velocity.x, 0, velocity.z).length() * tick.dt();
@@ -278,7 +322,10 @@ pub fn tread(mut things: Query<(&mut Thing, &Walker3d, &Transform3d)>, mut tread
         if thing.stride > if running { num(1.25) } else { num(0.85) } {
             thing.stride = Num::ZERO;
             thing.left = !thing.left;
-            treads.send(Tread { at: at.position, running });
+            treads.send(Tread {
+                at: at.position,
+                running,
+            });
         }
     }
 }
@@ -292,9 +339,18 @@ pub fn catch(
 ) {
     for (at, thing) in &things {
         for (me, you) in &sleepers {
-            let near = at.position.distance(you.position) < if thing.mood == Mood::Hunting { num(1.05) } else { num(0.8) };
+            let near = at.position.distance(you.position)
+                < if thing.mood == Mood::Hunting {
+                    num(1.05)
+                } else {
+                    num(0.8)
+                };
             let chest = Vec3::UP * num(1.2);
-            let between = space.ray(at.position + chest, you.position + chest).except(me).on((GROUND, DOOR)).first_hit();
+            let between = space
+                .ray(at.position + chest, you.position + chest)
+                .except(me)
+                .on((GROUND, DOOR))
+                .first_hit();
             if near && between.is_none() {
                 happened.send(Happened::Caught);
                 hours.go_to(Hours::Caught);

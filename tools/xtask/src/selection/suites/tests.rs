@@ -1,5 +1,5 @@
 use super::*;
-use crate::selection::Package;
+use crate::selection::graph::Package;
 
 impl Selection {
     pub(crate) fn includes(&self, name: &str) -> bool {

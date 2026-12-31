@@ -177,8 +177,7 @@ fn prepass_counts(host: &Host) -> Vec<u32> {
                 slot.target.require_3d().expect("3D target"),
             )
             .expect("occlusion slot");
-            let bytes =
-                thrum_test_support::readback::buffer(&host.device, &host.queue, args, ..20);
+            let bytes = thrum_test_support::readback::buffer(&host.device, &host.queue, args, ..20);
             u32::from_le_bytes(bytes[4..8].try_into().expect("instance count"))
         })
         .collect()
@@ -357,8 +356,7 @@ fn occlusion_keeps_a_blended_contribution_on_top() {
         let (capabilities, queue) = gpu(&test_gpu, 7).await;
         let mut hosts = Vec::new();
         for mode in [CullMode::Direct, CullMode::Occlusion] {
-            hosts
-                .push(culled_host(&capabilities, &queue, Policy::default(), mode, false).await);
+            hosts.push(culled_host(&capabilities, &queue, Policy::default(), mode, false).await);
         }
         let plain = capture(&mut hosts[0]);
         for host in &mut hosts {
