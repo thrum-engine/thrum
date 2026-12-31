@@ -1,10 +1,7 @@
 //! Build the executable and collect the inputs Cargo reports for it. Restarting a
 //! game and replacing its live code use the same compilation and verification.
 
-use super::{
-    changes,
-    web::{dev_entry, loops},
-};
+use super::{changes, dev_entry, loops};
 use crate::{
     Result,
     args::{GameCommand, Mode},
@@ -191,7 +188,7 @@ pub(super) fn game_binary(
         build.args(["--", "-C", WEB_STACK, crate::engine::PAGE_FLAG]);
         if dev {
             // A page puts its stack back after a rule that failed, and counts the rounds of the game's
-            // loops (`web/loops.rs`).
+            // loops (`launch/loops.rs`).
             build.args(["-C", "link-arg=--export=__stack_pointer"]);
             build.args([
                 "-C",

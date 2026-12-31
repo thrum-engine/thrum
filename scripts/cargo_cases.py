@@ -93,7 +93,7 @@ WATER = "crates/thrum-water/src/"
 CHECKER = "crates/thrum-shader-check/src/"
 SHADER_INPUTS = (CHECKER + "check.rs", CHECKER + "source.rs", CHECKER + "preamble.rs")
 WEIGHT_INPUTS = SHADER_INPUTS + (CHECKER + "weight.rs", "crates/thrum-test-support/examples/weigh_shader.rs",
-                                 "site/shader_weights.mjs", "site/first_visit.mjs")
+                                 "scripts/shader_weights.mjs", "site/first_visit.mjs")
 FORWARD_INPUTS = tuple(RENDER + source for source in (
     "graph.rs", "graph/", "resources/native.rs", "features/metalfx.rs", "features/observation.rs",
     "render_config.rs", "synthetic/scene_graph.rs", "synthetic/scene_graph/", "synthetic/forward_observation.rs",

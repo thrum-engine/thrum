@@ -130,7 +130,7 @@ fn the_site_weight_reader_runs_the_first_picture_cutoff_without_a_browser() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let graph = Graph { packages: vec![] };
     for (path, expected) in [
-        ("site/shader_weights.mjs", true),
+        ("scripts/shader_weights.mjs", true),
         ("site/first_visit.mjs", true),
         ("site/about.mjs", false),
     ] {

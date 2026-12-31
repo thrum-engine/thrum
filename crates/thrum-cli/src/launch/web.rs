@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::{
     build::{self, Built, SoundModule},
     edits::Edits,
+    loops,
 };
 use crate::own::Session;
 use crate::{
@@ -30,9 +31,7 @@ use crate::{
 };
 
 pub(super) mod candidate;
-pub(super) mod dev_entry;
 mod inputs;
-pub(super) mod loops;
 
 const PAGE: &str = include_str!("../../support/play.html");
 const ENTRY_LIMIT: usize = 512 * 1024;

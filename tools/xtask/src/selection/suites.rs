@@ -78,7 +78,7 @@ const DECLARED_INPUTS: &[(&str, Inputs)] = &[
     (
         "test_shader_weights.mjs",
         Inputs {
-            paths: &["site/shader_weights.mjs", "site/first_visit.mjs"],
+            paths: &["scripts/shader_weights.mjs", "site/first_visit.mjs"],
             packages: &[],
         },
     ),

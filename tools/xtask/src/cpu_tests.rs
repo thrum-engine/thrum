@@ -17,7 +17,7 @@ use std::{
 
 use crate::{
     TaskResult, cargo_command,
-    check::CheckRecord,
+    check_record::CheckRecord,
     device_tests::{Inventory, TestCase},
     lane,
     long_tests::MainTierList,

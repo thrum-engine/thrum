@@ -18,7 +18,7 @@
 //   --weigh PATH  check WGSL entries requested up to the first picture. Build PATH with
 //                ./dev cargo build -p thrum-test-support --no-default-features --example weigh_shader
 //                Record cold timings on a separate visit without this flag.
-import { FIRST_PICTURE_LIMIT, weighPage } from './shader_weights.mjs';
+import { FIRST_PICTURE_LIMIT, weighPage } from '../scripts/shader_weights.mjs';
 import fs from 'node:fs/promises'; import os from 'node:os'; import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process'; import { parseArgs } from 'node:util';
 import { delay, openChrome, openTab } from '../scripts/release_page_browser.mjs';

@@ -1,9 +1,11 @@
 pub(crate) mod build;
 pub(crate) mod changes;
 mod child;
+pub(super) mod dev_entry;
 mod edits;
 pub(crate) mod ios;
 mod live;
+pub(super) mod loops;
 mod mac_reload;
 mod program;
 mod simulator;

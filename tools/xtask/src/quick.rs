@@ -12,7 +12,8 @@ use std::{
 };
 
 use crate::{
-    check::{self, CheckRecord},
+    check,
+    check_record::CheckRecord,
     cpu_tests::{self, Depth},
     doc_tests,
     nextest::PoolWidth,

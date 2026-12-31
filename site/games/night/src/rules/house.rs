@@ -1,6 +1,6 @@
 //! The house: walls, floors, furniture, doors and keys, built when the night begins.
 
-use super::{Door, KeyKind, Usable, thing};
+use super::{Door, KeyKind, Usable};
 use thrum::prelude::*;
 
 pub const GROUND: Layer = Layer::new("ground");
@@ -751,8 +751,7 @@ pub fn prefabs(game: Game) -> Game {
     }
     let game = game.prefab(DOOR_LEAF, door);
 
-    let game = KeyKind::ALL.into_iter().fold(game, |game, kind| game.prefab(kind.prefab(), key(kind)));
-    thing::prefabs(game)
+    KeyKind::ALL.into_iter().fold(game, |game, kind| game.prefab(kind.prefab(), key(kind)))
 }
 
 /// A key lies on its side: a bow of small beads, a shaft and two teeth.

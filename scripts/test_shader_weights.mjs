@@ -1,6 +1,6 @@
 // Exercise first-picture selection without Chrome or a graphics adapter.
 import assert from 'node:assert/strict';
-import { FIRST_PICTURE_LIMIT, entries, firstPicture } from '../site/shader_weights.mjs';
+import { FIRST_PICTURE_LIMIT, entries, firstPicture } from './shader_weights.mjs';
 
 const stage = entries('vertex: 123 operations\n  100  5 x light, 20 each\npixel: 40000 operations\n');
 const requested = [

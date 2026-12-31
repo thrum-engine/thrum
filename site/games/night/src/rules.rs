@@ -561,5 +561,5 @@ fn swing_doors(mut doors: Query<(&mut Door, &mut Transform3d, &mut Collider3d)>,
 }
 
 pub fn prefabs(game: Game) -> Game {
-    house::prefabs(game.prefab(LANTERN, lantern()).prefab(HAND, hand()))
+    thing::prefabs(house::prefabs(game.prefab(LANTERN, lantern()).prefab(HAND, hand())))
 }

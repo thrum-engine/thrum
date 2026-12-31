@@ -10,6 +10,7 @@ use std::{
 };
 
 mod check;
+mod check_record;
 mod check_schedule;
 mod cpu_tests;
 // platform-only tests: the stand-in C/C++ toolchain is the Mac's, for cross-checks run from macOS

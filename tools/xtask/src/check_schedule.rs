@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     TaskResult,
-    check::CheckRecord,
+    check_record::CheckRecord,
     cpu_tests,
     lane::{self, JobSlots},
 };
