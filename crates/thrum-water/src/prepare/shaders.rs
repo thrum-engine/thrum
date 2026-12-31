@@ -27,12 +27,12 @@ pub(super) const SURFACE_FRAME: &str = include_str!("../surface_frame.wgsl");
 
 pub(super) const RIVER_LENS_CELLS: i32 = 10;
 pub(super) const UNUSED_UNDERSIDE: &str = "
-    pub(super) const RIVER_LENS = false;
-    pub(super) fn river_submerged(_pixel: vec2<i32>) -> bool {return false;}
-    pub(super) fn water_underside(input: VertexOut, n: vec3<f32>, v: vec3<f32>, variance: f32, foam: f32,
+    const RIVER_LENS = false;
+    fn river_submerged(_pixel: vec2<i32>) -> bool {return false;}
+    fn water_underside(input: VertexOut, n: vec3<f32>, v: vec3<f32>, variance: f32, foam: f32,
     sky: vec3<f32>, surface_sun: vec3<f32>) -> vec4<f32> { return vec4(0.0); }
-    pub(super) fn previous_lens_clip(world: vec3<f32>) -> vec3<f32> { return vec3(0.0); }
-    pub(super) fn switched_lens_medium(pixel: vec2<u32>, before: vec3<f32>) -> bool { return false; }
+    fn previous_lens_clip(world: vec3<f32>) -> vec3<f32> { return vec3(0.0); }
+    fn switched_lens_medium(pixel: vec2<u32>, before: vec3<f32>) -> bool { return false; }
 ";
 
 #[derive(Clone, Copy)]
@@ -45,10 +45,10 @@ pub(super) enum SurfaceWaves {
 impl SurfaceWaves {
     pub(super) fn shader_settings(self, flow: bool) -> String {
         let Self::RainAndWind = self else {
-            return "\npub(super) const WIND_BASE_MIP = 0;\n".into();
+            return "\nconst WIND_BASE_MIP = 0;\n".into();
         };
         format!(
-            "\npub(super) const WIND_BASE_MIP = {};\npub(super) const RAIN_FIRST_LAYER = {}u;\npub(super) const RAIN_SHARED_LAYERS = {}u;\n{}{}",
+            "\nconst WIND_BASE_MIP = {};\nconst RAIN_FIRST_LAYER = {}u;\nconst RAIN_SHARED_LAYERS = {}u;\n{}{}",
             thrum_sea::rain::WIND_BASE_MIP,
             thrum_sea::rain::FIRST_LAYER,
             thrum_sea::rain::SHARED_LAYERS + if flow { 10 } else { 0 },

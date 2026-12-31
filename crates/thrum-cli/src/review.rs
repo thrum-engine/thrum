@@ -2,6 +2,7 @@
 
 pub(crate) mod capture;
 pub(crate) mod chrome;
+pub(crate) mod commands;
 pub(crate) mod page;
 pub(crate) mod replay;
 mod requests;

@@ -43,7 +43,6 @@ mod reach;
 mod refusal;
 mod response;
 mod review;
-mod review_commands;
 mod rules;
 mod scene;
 mod source;

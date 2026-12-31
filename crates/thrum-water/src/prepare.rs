@@ -28,10 +28,12 @@ pub(super) use carried::Carried;
 mod mirror_bindings;
 mod shaders;
 use mirror_bindings::Bindings;
+#[cfg(not(target_arch = "wasm32"))]
+use shaders::sampled_textures;
 use shaders::{
     BEACH_FILM, RIVER_LENS_CELLS, ShaderOptics, SurfaceWaves, UNUSED_UNDERSIDE, WET_GROUND_BINDING,
-    compose_rain_film, compose_shore_support, has_tidal_join, overlay_source, sampled_textures,
-    shader_source, surface_mesh,
+    compose_rain_film, compose_shore_support, has_tidal_join, overlay_source, shader_source,
+    surface_mesh,
 };
 
 use super::{
