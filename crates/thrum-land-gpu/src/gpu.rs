@@ -1059,6 +1059,20 @@ impl Store {
         pages: &[(u32, i32)],
         pass: &mut wgpu::ComputePass<'_>,
     ) {
+        if pages.is_empty() {
+            return;
+        }
+        let slice = |buffer, offset, size| {
+            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset,
+                size: std::num::NonZeroU64::new(size),
+            })
+        };
+        // Batch all page paint dispatches before mip halving so the paint pipeline
+        // and shared soils bind group are bound once per batch instead of per page.
+        pass.set_pipeline(&kit.painter);
+        pass.set_bind_group(1, &soils.group, &[]);
         let mut source = 0;
         for (place, &(layer, density)) in (0_u64..).zip(pages) {
             // One texel a cell fills the third mip, and leaves the finer two for later.
@@ -1066,13 +1080,6 @@ impl Store {
             let side = Paint::side(density).cast_unsigned();
             let bytes = u64::from(side) * u64::from(side) * TEXEL;
             let view = pair_view(&self.painted, 2 * layer, first);
-            let slice = |buffer, offset, size| {
-                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer,
-                    offset,
-                    size: std::num::NonZeroU64::new(size),
-                })
-            };
             let group = kit.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("ground paint"),
                 layout: &kit.bindings.paint,
@@ -1085,15 +1092,16 @@ impl Store {
                     bound(2, wgpu::BindingResource::TextureView(&view)),
                 ],
             });
-            pass.set_pipeline(&kit.painter);
             pass.set_bind_group(0, &group, &[]);
-            pass.set_bind_group(1, &soils.group, &[]);
             pass.dispatch_workgroups(side.div_ceil(8), side.div_ceil(8), 1);
+            source += bytes.next_multiple_of(ALIGN);
+        }
+        for &(layer, density) in pages {
+            let first = (SHARP / density).ilog2();
             for mip in first + 1..PAINT_MIPS {
                 kit.making
                     .halve(pass, &self.painted, [2 * layer, mip], PAINT_SIDE);
             }
-            source += bytes.next_multiple_of(ALIGN);
         }
     }
 

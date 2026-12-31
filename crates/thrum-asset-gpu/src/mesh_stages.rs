@@ -120,6 +120,11 @@ pub(crate) fn exclusion(
     {
         return Some("mesh workgroups per object workgroup");
     }
+    if limits.max_task_invocations_per_workgroup < 32
+        || limits.max_mesh_invocations_per_workgroup < 32
+    {
+        return Some("mesh stage workgroup size");
+    }
     if limits.max_task_payload_size < RUN * 4 {
         return Some("max_task_payload_size");
     }

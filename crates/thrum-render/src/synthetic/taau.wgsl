@@ -445,14 +445,17 @@ fn guide_coverage(p: vec2<i32>, extent: vec2<u32>, phase: vec2<f32>,
     output_pixel: vec2<f32>, render_per_output: vec2<f32>, output_extent: vec2<u32>, nearest_motion: vec2<f32>,
     prior: vec4<f32>, anchor: f32, invalid: f32,
     local_colour: array<vec3<f32>,9>, local_depth: mat3x3<f32>) -> CoverageMatch {
-    var layers: array<vec4<f32>,2>;
+    var layer0 = vec4(0.0);
+    var layer1 = vec4(0.0);
     var broad_mass = vec2(0.0);
     var unmodelled = vec4(0.0);
-    var wide_colour: array<vec3<f32>,2>;
+    var wide0 = vec3(0.0);
+    var wide1 = vec3(0.0);
     var min_y = vec2(1e30);
     var max_y = vec2(-1e30);
     var errors = vec2(1e30);
-    var support: array<vec2<i32>,2>;
+    var support0 = vec2(0);
+    var support1 = vec2(0);
     var depths = vec2(0.0);
     let sought = vec2(tag_depth(prior.r),tag_depth(prior.g));
     let exact_tolerance = max(vec2(0.01),0.025*sought);
@@ -509,14 +512,15 @@ fn guide_coverage(p: vec2<i32>, extent: vec2<u32>, phase: vec2<f32>,
             if raw_depth == 0.0 { continue; }
             let z = abs((params.previous_view*world_at(at,raw_depth)).z);
             let relative = abs(z-sought)/tolerance;
-            let layer = select(1u,0u,relative.x < relative.y);
+            let first_layer = relative.x < relative.y;
+            let rel = select(relative.y, relative.x, first_layer);
             let delta = vec2<f32>(r)-phase;
             let broad = coverage_filter(delta.x,true)*coverage_filter(delta.y,true);
             if broad <= 0.0 { continue; }
             var rgb_sample: vec3<f32>;
             if near { rgb_sample = local_colour[(r.y+1)*3+r.x+1]; }
             else { rgb_sample = textureLoad(colour,at,0).rgb; }
-            if relative[layer] > 1.0 {
+            if rel > 1.0 {
                 // Coverage history describes only the modelled pair.
                 // Other currently visible opaque taps retain their own
                 // area and current colour, without becoming either layer.
@@ -525,24 +529,37 @@ fn guide_coverage(p: vec2<i32>, extent: vec2<u32>, phase: vec2<f32>,
             }
             let narrow = max(0.0,history_filter(delta.x))*max(0.0,history_filter(delta.y));
             let w = .82*narrow+.18*broad*(1.0/(3.25*3.25));
-            layers[layer] += w*vec4(rgb_sample,1.0);
-            broad_mass[layer] += broad;
-            wide_colour[layer] += broad*rgb_sample;
             let yy = ycocg(rgb_sample).x;
-            min_y[layer] = min(min_y[layer],yy);
-            max_y[layer] = max(max_y[layer],yy);
-            if relative[layer] < errors[layer] {
-                errors[layer] = relative[layer];
-                support[layer] = at;
-                depths[layer] = z;
+            if first_layer {
+                layer0 += w*vec4(rgb_sample,1.0);
+                broad_mass.x += broad;
+                wide0 += broad*rgb_sample;
+                min_y.x = min(min_y.x,yy);
+                max_y.x = max(max_y.x,yy);
+                if rel < errors.x {
+                    errors.x = rel;
+                    support0 = at;
+                    depths.x = z;
+                }
+            } else {
+                layer1 += w*vec4(rgb_sample,1.0);
+                broad_mass.y += broad;
+                wide1 += broad*rgb_sample;
+                min_y.y = min(min_y.y,yy);
+                max_y.y = max(max_y.y,yy);
+                if rel < errors.y {
+                    errors.y = rel;
+                    support1 = at;
+                    depths.y = z;
+                }
             }
         }
     }
-    if layers[0].a <= 0.0 || layers[1].a <= 0.0 {
+    if layer0.a <= 0.0 || layer1.a <= 0.0 {
         return CoverageMatch(vec3(0.0),vec4(0.0));
     }
-    let vf = textureLoad(motion,support[0],0).xy/render_per_output;
-    let vb = textureLoad(motion,support[1],0).xy/render_per_output;
+    let vf = textureLoad(motion,support0,0).xy/render_per_output;
+    let vb = textureLoad(motion,support1,0).xy/render_per_output;
     let held = params.state.y != 0.0;
     // A held camera does not mean zero motion. Reproject very small
     // accepted displacements, but give independently moving edges the
@@ -550,9 +567,9 @@ fn guide_coverage(p: vec2<i32>, extent: vec2<u32>, phase: vec2<f32>,
     let outside = select(any(max(abs(vf),abs(vb)) > vec2(0.0625)),
         max(length(vf),length(vb)) > 1.0/128.0,held);
     if outside { return CoverageMatch(vec3(0.0),vec4(0.0)); }
-    let reaction = max(invalid,max(textureLoad(reactive,support[0],0).r,textureLoad(reactive,support[1],0).r));
+    let reaction = max(invalid,max(textureLoad(reactive,support0,0).r,textureLoad(reactive,support1,0).r));
     if reaction >= 1.0 { return CoverageMatch(vec3(0.0),vec4(0.0)); }
-    let current = layers[0].a/(layers[0].a+layers[1].a);
+    let current = layer0.a/(layer0.a+layer1.a);
     let shift = mix(vb,vf,current);
     var old = vec4(fine_fraction(prior.a),1.0,unpack_ratio(prior.b));
     if any(shift != vec2(0.0)) {
@@ -564,8 +581,8 @@ fn guide_coverage(p: vec2<i32>, extent: vec2<u32>, phase: vec2<f32>,
     // Stable coverage alone cannot steady shading when the narrow tap
     // alternates between bright and dark facets. Gather current colour
     // within each validated depth band before clipping the old luminance.
-    let fg = mix(layers[0].rgb/layers[0].a,wide_colour[0]/broad_mass.x,0.72);
-    let bg = mix(layers[1].rgb/layers[1].a,wide_colour[1]/broad_mass.y,0.55);
+    let fg = mix(layer0.rgb/layer0.a,wide0/broad_mass.x,0.72);
+    let bg = mix(layer1.rgb/layer1.a,wide1/broad_mass.y,0.55);
     let current_y = vec2(ycocg(fg).x,ycocg(bg).x);
     let bounded_y = clamp(anchor*old.zw/max(old.y,1e-20),min_y,max_y);
     // Contrast inside a layer is also current evidence. Without it, a
@@ -580,12 +597,12 @@ fn guide_coverage(p: vec2<i32>, extent: vec2<u32>, phase: vec2<f32>,
     let matched = broad_mass.x+broad_mass.y;
     let total_area = matched+unmodelled.a;
     let guided_colour = (matched*pair_colour+unmodelled.rgb)/total_area;
-    let spatial_colour = (wide_colour[0]+wide_colour[1]+unmodelled.rgb)/total_area;
+    let spatial_colour = (wide0+wide1+unmodelled.rgb)/total_area;
     // Narrow area alone can promote a low-contrast return into a flash.
     // Allow it to sharpen a peak only when the two *wide* current colour
     // estimates establish strong contrast. A centred bright dot still
     // has that evidence even when its wide area is small.
-    let wide_y = vec2(ycocg(wide_colour[0]).x,ycocg(wide_colour[1]).x)/broad_mass;
+    let wide_y = vec2(ycocg(wide0).x,ycocg(wide1).x)/broad_mass;
     let separation = abs(wide_y.x-wide_y.y)/max(wide_y.x+wide_y.y,1e-20);
     let distinct = smoothstep(0.55,0.8,separation);
     let near_area = max(broad_mass.x,distinct*current*matched)/total_area;
@@ -594,8 +611,8 @@ fn guide_coverage(p: vec2<i32>, extent: vec2<u32>, phase: vec2<f32>,
     let colour_value = mix(spatial_colour,guided_colour,select(1.0,lift_weight,lifts_spatial));
     var current_depths = depths;
     if !held {
-        current_depths = abs(vec2((params.view*world_at(support[0],textureLoad(depth,support[0],0))).z,
-            (params.view*world_at(support[1],textureLoad(depth,support[1],0))).z));
+        current_depths = abs(vec2((params.view*world_at(support0,textureLoad(depth,support0,0))).z,
+            (params.view*world_at(support1,textureLoad(depth,support1,0))).z));
     }
     return CoverageMatch(colour_value,vec4(depth_tag(current_depths.x),depth_tag(current_depths.y),
         pack_ratio((current_y+correction)/anchor),pack_fine(fraction,age)));

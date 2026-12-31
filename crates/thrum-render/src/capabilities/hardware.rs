@@ -60,13 +60,13 @@ impl HardwareFeature {
                 base.max_mesh_workgroups_per_dimension =
                     base.max_mesh_workgroups_per_dimension.max(64);
                 base.max_task_invocations_per_workgroup =
-                    base.max_task_invocations_per_workgroup.max(1);
+                    base.max_task_invocations_per_workgroup.max(32);
                 base.max_task_invocations_per_dimension =
-                    base.max_task_invocations_per_dimension.max(1);
+                    base.max_task_invocations_per_dimension.max(32);
                 base.max_mesh_invocations_per_workgroup =
-                    base.max_mesh_invocations_per_workgroup.max(1);
+                    base.max_mesh_invocations_per_workgroup.max(32);
                 base.max_mesh_invocations_per_dimension =
-                    base.max_mesh_invocations_per_dimension.max(1);
+                    base.max_mesh_invocations_per_dimension.max(32);
                 base.max_task_payload_size = base.max_task_payload_size.max(256);
                 base.max_mesh_output_vertices = base.max_mesh_output_vertices.max(64);
                 base.max_mesh_output_primitives = base.max_mesh_output_primitives.max(124);
