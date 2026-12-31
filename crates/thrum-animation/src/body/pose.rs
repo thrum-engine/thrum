@@ -1,6 +1,12 @@
 //! Foot planting, ground fitting and full-body pose evaluation for [`Body`].
 
-use super::*;
+use super::{
+    ASIDE_SHARE, Body, DEEPEST, DIP_HALF_LIFE, Damped, Decay, Fit, Foot, FootSamples, GroundHit,
+    HARDEST_LANDING, Locomotion, MAX_FEET, Mat4, Pose, PoseReport, Published, Quat, REACH_SECONDS,
+    RELEASE_SECONDS, Release, SAME_LANDING, STEP_HEIGHT, STEP_SECONDS, Shared, Snapshot, Support,
+    TUCK_HALF_LIFE, TUCK_POINT, TUCK_SHARE, Transition, Turned, Vec3, Went, ground, leg, look,
+    reaches, smooth, sole, wrap,
+};
 
 impl Body {
     /// The feet and the ground fit at `at`'s tick: fit the body to the ground and turn it to

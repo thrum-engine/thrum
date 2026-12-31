@@ -48,7 +48,7 @@ pub(crate) fn check_plunge_edges(device: &wgpu::Device, queue: &wgpu::Queue) {
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let source = Cache::ring_source(true, false) + super::SURFACE_FRAME + PROBE;
+    let source = Cache::ring_source(true, false) + super::shaders::SURFACE_FRAME + PROBE;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("plunge frames"),
         source: wgpu::ShaderSource::Wgsl(source.into()),

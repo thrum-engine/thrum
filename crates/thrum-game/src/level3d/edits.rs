@@ -1,6 +1,10 @@
 //! Mutable 3D level edits and edit-loan application.
 
-use super::*;
+use super::{
+    Arc, Cache, Error, Feel, Held, Level3dEditLoan, LevelMut3d, LevelPiece, Made, Mark, Model,
+    Origin, Piece, Placed, Recipe, Refuse, Result, SHARED_HEIGHTS, Solid, SolidLayer, Terrain,
+    Transform3d, Vec3, Work, finite, full, noted, refused, refused_with,
+};
 
 impl LevelMut3d<'_> {
     pub(super) fn current(&self) -> &Recipe {

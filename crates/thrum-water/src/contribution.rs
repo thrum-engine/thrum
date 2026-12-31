@@ -1,6 +1,13 @@
 //! `thrum_render::contribution` trait implementations for [`Water`].
 
-use super::*;
+use super::{
+    ContributionFrame, ContributionPasses, EffectGraph, FeatureEntry, FieldOverlay, FoamSource,
+    Ordering, OverlaySelection, QualityError, QualityInvalidation, QualityKnob, QualitySettings,
+    RiverInspection, SceneSurface, ViewHistory, Water, WaterCameraReport, WaterDrawKey,
+    WaterPassKey, WaterViewState, caustics, column, crest, display_seconds, falls, flow, foam,
+    interaction, map_gpu, optics, overlay, prepare, quality, query, rain, records, reference_row,
+    surf, underwater, wave_quality,
+};
 
 impl thrum_render::contribution::RenderFeature for Water {
     type ViewState = WaterViewState;

@@ -1,6 +1,7 @@
 """Guard, pointer, display-sleeper, wake-gate and system-report tests for background_launch."""
 
 from background_launch_test_support import *  # noqa: F403 -- shared test harness
+from background_launch_test_support import _HELPER
 
 class SleepAssertionTests(unittest.TestCase):
     """WP9: the helper holds the display-sleep assertion only if the recorded measurement needs it."""

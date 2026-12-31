@@ -10,8 +10,6 @@ use std::{
 /// it exists in, separated by tabs. Every other test is a CPU test.
 pub(crate) const INVENTORY_PATH: &str = ".config/device-tests.tsv";
 
-/// Exit code of a run that judged nothing (EX_TEMPFAIL), such as one with no GPU to use.
-
 /// One exact Nextest case identity (`<binary_id> <case_name>`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TestCase {

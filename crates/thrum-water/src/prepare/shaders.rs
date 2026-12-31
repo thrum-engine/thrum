@@ -58,10 +58,6 @@ impl SurfaceWaves {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "draw variants share shader assembly and layout"
-)]
 #[derive(Clone, Copy)]
 pub(super) enum ShaderOptics {
     Disabled,

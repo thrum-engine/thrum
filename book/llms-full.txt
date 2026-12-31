@@ -28065,62 +28065,6 @@ fn build(mut level: LevelMut3d) {
 }
 ```
 
-### `LevelMut3d::set_height`
-
-```rust
-pub fn set_height(&mut self, lake: LevelPiece, y: impl Into<Num>)
-```
-
-Move a lake's still surface at the end of this rule. Use the piece returned by
-[pour](Self::pour). Each of up to 64 lakes has its own height. A surface at or
-below the bottom dries the lake. A missing lake, a river or a height at or
-above the brim refuses the edit. The survey and terrain stay in place.
-
-```rust
-use thrum::prelude::*;
-fn lower(mut level: LevelMut3d, lake: LevelPiece) {
-    level.set_height(lake, -1.5);
-}
-```
-
-### `LevelMut3d::pour`
-
-```rust
-pub fn pour(&mut self, water: Water) -> LevelPiece
-```
-
-Pour a lake or a river. The level needs a terrain for it to lie on, so
-[`load`](Self::load) that first. The ground is cut to hold the water, and closes when the
-piece is removed.
-
-```rust
-use thrum::prelude::*;
-const GROUND: Layer = Layer::new("ground");
-fn build(mut level: LevelMut3d) {
-    level.load(&Terrain::flat(128), GROUND);
-    level.pour(Water::lake((0, 0)).dug(20, 3));
-}
-```
-
-### `LevelMut3d::plant`
-
-```rust
-pub fn plant(&mut self, plants: Plants) -> LevelPiece
-```
-
-Scatter plants over the terrain, all as one piece. They keep off every other solid piece that
-stands by now, so plant after the cabin. Nothing added or removed later moves one, but water
-poured over them takes them away. A level needs a [`Terrain`](crate::Terrain) for them to stand on.
-
-```rust
-use thrum::prelude::*;
-const GROUND: Layer = Layer::new("ground");
-fn grow(mut level: LevelMut3d) {
-    let pine = Model::cone(1.6, 7).standing().material(Color::hex(0x2f5d3a));
-    level.plant(Plants::of(pine).apart(7).solid(0.3, GROUND));
-}
-```
-
 ### `LevelMut3d::add`
 
 ```rust
@@ -28225,6 +28169,62 @@ its level file brought.
 ```rust
 use thrum::prelude::*;
 fn empty(mut level: LevelMut3d) { level.clear(); }
+```
+
+### `LevelMut3d::set_height`
+
+```rust
+pub fn set_height(&mut self, lake: LevelPiece, y: impl Into<Num>)
+```
+
+Move a lake's still surface at the end of this rule. Use the piece returned by
+[pour](Self::pour). Each of up to 64 lakes has its own height. A surface at or
+below the bottom dries the lake. A missing lake, a river or a height at or
+above the brim refuses the edit. The survey and terrain stay in place.
+
+```rust
+use thrum::prelude::*;
+fn lower(mut level: LevelMut3d, lake: LevelPiece) {
+    level.set_height(lake, -1.5);
+}
+```
+
+### `LevelMut3d::pour`
+
+```rust
+pub fn pour(&mut self, water: Water) -> LevelPiece
+```
+
+Pour a lake or a river. The level needs a terrain for it to lie on, so
+[`load`](Self::load) that first. The ground is cut to hold the water, and closes when the
+piece is removed.
+
+```rust
+use thrum::prelude::*;
+const GROUND: Layer = Layer::new("ground");
+fn build(mut level: LevelMut3d) {
+    level.load(&Terrain::flat(128), GROUND);
+    level.pour(Water::lake((0, 0)).dug(20, 3));
+}
+```
+
+### `LevelMut3d::plant`
+
+```rust
+pub fn plant(&mut self, plants: Plants) -> LevelPiece
+```
+
+Scatter plants over the terrain, all as one piece. They keep off every other solid piece that
+stands by now, so plant after the cabin. Nothing added or removed later moves one, but water
+poured over them takes them away. A level needs a [`Terrain`](crate::Terrain) for them to stand on.
+
+```rust
+use thrum::prelude::*;
+const GROUND: Layer = Layer::new("ground");
+fn grow(mut level: LevelMut3d) {
+    let pine = Model::cone(1.6, 7).standing().material(Color::hex(0x2f5d3a));
+    level.plant(Plants::of(pine).apart(7).solid(0.3, GROUND));
+}
 ```
 
 ## `thrum::LevelPiece`

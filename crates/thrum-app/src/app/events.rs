@@ -1,6 +1,10 @@
 //! `winit` `ApplicationHandler` implementation for [`App`].
 
-use super::*;
+use super::{
+    ActiveEventLoop, App, ApplicationHandler, ControlFlow, CursorGrabMode, DeviceEvent, DeviceId,
+    Duration, ElementState, FileWatch, MouseButton, Ordering, PointerEvent, UserEvent, WindowEvent,
+    WindowGame, WindowId, file_watch, profile_recording, raw_mouse, window_mode,
+};
 
 impl<G: WindowGame + 'static> ApplicationHandler<UserEvent> for App<G> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {

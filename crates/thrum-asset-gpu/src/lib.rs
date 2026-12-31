@@ -26,8 +26,6 @@
 
 // Whether a list of pipelines may be sent to another thread is asked through every type of a device.
 #![recursion_limit = "256"]
-#[cfg(not(target_arch = "wasm32"))]
-use thrum_render::contribution::FeatureEffects as _;
 mod config;
 mod contribution;
 mod device;

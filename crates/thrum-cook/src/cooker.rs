@@ -21,7 +21,10 @@ mod job;
 mod models;
 mod round;
 mod specs;
-use specs::*;
+use specs::{
+    ANIMATION_EXTENSION, LOCOMOTION_EXTENSION, MESH_EXTENSIONS, RAGDOLL_EXTENSION,
+    SOUND_EXTENSIONS, TEXTURE_EXTENSIONS, VOLUME_EXTENSIONS,
+};
 pub use specs::{
     CookerCapabilities, ProductSpec, SourceSpec, capabilities, classify_source, supported_sources,
 };

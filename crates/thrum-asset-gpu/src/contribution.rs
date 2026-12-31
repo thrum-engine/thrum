@@ -1,6 +1,15 @@
 //! `thrum_render::contribution` trait implementations for [`CookedAssets`].
 
-use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use thrum_render::contribution::FeatureEffects as _;
+
+use super::{
+    Arc, COPIES, CasterChanges, ContributionFrame, ContributionPasses, CookedAssets, CookedView,
+    Duration, FeatureEntry, Instant, Live, ModelInstances, Pending, PickPass, QualityError,
+    QualityInvalidation, QualityKnob, SceneSurface, SecondaryShadowCascade, ShadowBounds, Solid,
+    SwapRecord, Tentative, Thing, draw, font_candidate, font_stamp, instances, load, offer_leases,
+    publish_ground, share_device, skin,
+};
 
 impl thrum_render::contribution::RenderFeature for CookedAssets {
     type ViewState = CookedView;

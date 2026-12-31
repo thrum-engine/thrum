@@ -1,6 +1,11 @@
 //! Public macOS window shell entrypoints.
 
-use super::*;
+use super::{
+    ActivationPolicy, App, Config, Duration, EventLoop, EventLoopBuilderExtMacOS, ExtentWindow,
+    RunMode, TimingPolicy, TransitionArm, UserEvent, WindowDisplayOptions, WindowExtentCapture,
+    WindowGame, WindowQualification, WindowTransitionProof, background, frame_limit, prints_report,
+    qualification, rate_check,
+};
 
 /// Run `game` in one window until it closes, then print the frames report.
 /// Setting `config.frames_variable` ends the run after that many frames present.

@@ -1,6 +1,9 @@
 //! Bound scene drawing and ray-instance helpers for [`Bound`].
 
-use super::*;
+use super::{
+    Bound, BoundMesh, ContributionFrame, IndirectMesh, Instant, ModelPass, RigidMainView,
+    main_view, members,
+};
 
 impl Bound {
     /// Lend the set's new finishes only after the switch actually submitted.
