@@ -380,9 +380,7 @@ fn nearest_blocker(index: u32, receiver: CascadeReceiver, size: f32, radius: f32
 // The nearest of what the four pixels found, or `NO_BLOCKER` for all.
 fn nearest_in_quad(gap: f32) -> f32 {
     // As the slope of a distance of 1e30 is nothing but that, compare how close they are.
-    var close = select(1.0 / max(gap, 1e-6), 0.0, gap >= NO_BLOCKER);
-    close = max(close, close + (1.0 - 2.0 * quad_place.x) * dpdxFine(close));
-    close = max(close, close + (1.0 - 2.0 * quad_place.y) * dpdyFine(close));
+    let close = quad_max(select(1.0 / max(gap, 1e-6), 0.0, gap >= NO_BLOCKER));
     return select(1.0 / max(close, 1e-20), NO_BLOCKER, close <= 0.0);
 }
 

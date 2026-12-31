@@ -809,12 +809,16 @@ mod tests {
         }
         for (at, scene) in scenes.into_iter().enumerate() {
             // What hangs in the air is lit in its vertices, where no pixel has a neighbour to share with.
+            let body = super::late(scene);
+            assert!(
+                !body.contains("dpdxFine") && !body.contains("dpdyFine"),
+                "late pass {at} must not call quad derivatives without the uniformity directive"
+            );
             let late = format!(
-                "{}
+                "{body}
                 @vertex fn hangs(@builtin(vertex_index) at: u32) -> @builtin(position) vec4<f32> {{
                     return vec4(late_ambient(vec3(f32(at)), vec3(0.0, 1.0, 0.0), 1.0), 1.0);
-                }}",
-                super::late(scene)
+                }}"
             );
             let module = naga::front::wgsl::parse_str(&late)
                 .unwrap_or_else(|error| panic!("{at}: {}", error.emit_to_string(&late)));

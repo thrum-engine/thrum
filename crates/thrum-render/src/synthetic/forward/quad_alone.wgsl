@@ -19,6 +19,10 @@ fn quad_first(whole: vec3<f32>) -> vec3<f32> {
     return whole;
 }
 
+fn quad_max(value: f32) -> f32 {
+    return value;
+}
+
 fn quad_any(says: bool) -> bool {
     return says;
 }

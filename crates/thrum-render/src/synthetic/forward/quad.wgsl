@@ -31,6 +31,11 @@ fn quad_first(whole: vec3<f32>) -> vec3<f32> {
     return row - quad_place.y * dpdyFine(row);
 }
 
+fn quad_max(value: f32) -> f32 {
+    let row = max(value, value + (1.0 - 2.0 * quad_place.x) * dpdxFine(value));
+    return max(row, row + (1.0 - 2.0 * quad_place.y) * dpdyFine(row));
+}
+
 // Whether any pixel of the quad says so.
 fn quad_any(says: bool) -> bool {
     return quad_sum(vec4<f32>(select(0.0, 1.0, says))).x > 0.5;
