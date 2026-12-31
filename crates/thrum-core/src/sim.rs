@@ -3,18 +3,24 @@
 
 #![cfg_attr(not(test), forbid(clippy::float_arithmetic))]
 
+mod access;
 mod clocked_world;
 mod column_store;
 mod column_world;
 mod component;
+mod crew;
 mod dense_directory;
+mod dispatch;
 mod driven_world;
+mod executor;
 mod frame_threads;
 mod history;
 mod image;
 mod input;
 mod live_words;
+mod permit;
 mod publication;
+mod rule_storage;
 mod runtime;
 mod schedule;
 mod snapshot;
@@ -44,10 +50,10 @@ pub use runtime::{
     ColumnRead, GameRuntime, LiveSlot, PublicationMode, Read2, ReadPermit, RegisteredSystem,
     RuleBarrier, RuntimeBlueprint, RuntimeCapture, RuntimeEndpoint, RuntimeError, RuntimeUndo,
     SystemPermits, TickError, TickGame, WorldRead, WorldTxn, WriteRead2,
-    access::{RuleColumn, RuleRows, RuleStorage, StructuralPermit, WritePermit},
     changes::{ChangePoint, ChangedSlots},
-    dispatch::{Crew, CrewPolicy, CrewSide, ExecutionMode, Executor},
 };
+pub use access::{RuleColumn, RuleRows, RuleStorage, StructuralPermit, WritePermit};
+pub use dispatch::{Crew, CrewPolicy, CrewSide, ExecutionMode, Executor};
 pub use schedule::{
     Access, AccessKey, AccessMode, ComponentRegistry, RegistrationError, Schedule, ScheduleError,
     Stage, SystemId, SystemSpec,

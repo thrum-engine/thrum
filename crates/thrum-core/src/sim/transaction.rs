@@ -8,7 +8,7 @@ use crate::{Handle, StableId};
 use super::{
     column_store::EntityBundle,
     column_world::{ColumnWorld, EntityWriter, IdIndex, RegisteredWorldError, WorldUndo},
-    runtime::access::{StructuralPermit, WritePermit},
+    access::{StructuralPermit, WritePermit},
     schedule::SystemId,
     snapshot::StructuralChange,
 };

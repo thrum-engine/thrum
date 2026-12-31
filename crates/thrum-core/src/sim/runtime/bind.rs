@@ -2,10 +2,10 @@
 
 use std::{any::TypeId, ptr::NonNull};
 
-use super::{RuleRows, RuleStorage};
+use crate::sim::rule_storage::{RuleRows, RuleStorage};
 use crate::{
     Handle,
-    sim::{ReadPermit, RegisteredWorldError, WorldTxn, WritePermit},
+    sim::{RegisteredWorldError, access::WritePermit, runtime::{ReadPermit, WorldTxn}},
 };
 
 impl WorldTxn<'_> {

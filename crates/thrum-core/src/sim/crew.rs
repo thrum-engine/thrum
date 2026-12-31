@@ -6,7 +6,7 @@
 //! chance. So a share writes only what is its own, and whoever asked puts the results together in an
 //! order that the world gives. [`Executor::shuffled`] is there for a test of that.
 //!
-//! [`Executor::shuffled`]: super::Executor::shuffled
+//! [`Executor::shuffled`]: super::executor::Executor::shuffled
 
 use std::{cell::Cell, marker::PhantomData, ptr::NonNull, slice};
 
@@ -26,7 +26,7 @@ pub(in crate::sim) fn gather<R>(first: usize, helpers: usize, work: impl FnOnce(
 #[cfg(test)]
 pub(in crate::sim) mod tests;
 
-/// Whoever is at hand for the work of a tick, from [`Executor::with_crew`](super::Executor::with_crew).
+/// Whoever is at hand for the work of a tick, from [`Executor::with_crew`](super::executor::Executor::with_crew).
 /// It belongs to the thread that asked for it.
 pub struct Crew(Hands);
 

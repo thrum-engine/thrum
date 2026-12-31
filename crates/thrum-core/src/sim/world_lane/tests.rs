@@ -123,7 +123,7 @@ static HOOKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new())
 
 #[test]
 fn the_threads_a_picture_waits_for_run_the_hook_as_they_start_work() {
-    let _reservation = crate::sim::runtime::crew::tests::reserve();
+    let _reservation = crate::sim::crew::tests::reserve();
     crate::sim::before_frame_work(|| {
         let worker = thread::current().id();
         Box::new(move || {

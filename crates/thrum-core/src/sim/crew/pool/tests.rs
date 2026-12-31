@@ -1,5 +1,5 @@
 use super::{Loan, Work};
-use crate::sim::{CrewPolicy, CrewSide, Executor, runtime::crew::tests::reserve};
+use crate::sim::{CrewPolicy, CrewSide, Executor, crew::tests::reserve};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{

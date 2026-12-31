@@ -2,16 +2,15 @@
 
 use std::{any::TypeId, marker::PhantomData, ptr::NonNull};
 
-mod bind;
 
 /// Erased pointer to one fixed-capacity column. Access is checked by type and
 /// requires the caller to uphold the transaction's scoped loan contract.
 #[derive(Clone, Copy)]
 pub struct RuleStorage {
-    values: NonNull<()>,
-    presence: Option<NonNull<u64>>,
-    len: usize,
-    type_id: TypeId,
+    pub(in crate::sim) values: NonNull<()>,
+    pub(in crate::sim) presence: Option<NonNull<u64>>,
+    pub(in crate::sim) len: usize,
+    pub(in crate::sim) type_id: TypeId,
 }
 
 // SAFETY: The token is inert unless accessed through the unsafe loan methods.
@@ -31,8 +30,8 @@ pub struct RuleColumn<T> {
 /// The fixed mapping from logical slots to physical rows during a rule.
 #[derive(Clone, Copy)]
 pub struct RuleRows {
-    rows_by_slot: Option<NonNull<usize>>,
-    len: usize,
+    pub(in crate::sim) rows_by_slot: Option<NonNull<usize>>,
+    pub(in crate::sim) len: usize,
 }
 
 // SAFETY: The token is inert without its unsafe lookup. During a valid loan

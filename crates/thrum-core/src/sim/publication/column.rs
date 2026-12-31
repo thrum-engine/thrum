@@ -7,12 +7,12 @@ use crate::sim::{
     column_store::TypedStore,
     component::{ColumnSource, ComponentKey},
     dense_directory::DenseDirectory,
-    runtime::dispatch::Executor,
+    dispatch::Executor,
     snapshot_ring::WordIndex,
     undo::{TypedUndo, UndoColumn},
 };
 #[cfg(not(target_arch = "wasm32"))]
-use crate::sim::{runtime::dispatch::ExecutionMode, snapshot_ring::word_slots};
+use crate::sim::{dispatch::ExecutionMode, snapshot_ring::word_slots};
 
 #[derive(Clone)]
 pub(super) struct ChangedColumn {

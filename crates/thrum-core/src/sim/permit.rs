@@ -6,7 +6,7 @@ use crate::sim::schedule::SystemId;
 
 /// Compile-checked permission to edit one registered component.
 pub struct WritePermit<T: Send + Sync + 'static> {
-    pub(super) marker: PhantomData<T>,
+    pub(in crate::sim) marker: PhantomData<T>,
     pub(in crate::sim) nonce: u64,
     pub(in crate::sim) system: SystemId,
     pub(in crate::sim) component: usize,
@@ -14,7 +14,7 @@ pub struct WritePermit<T: Send + Sync + 'static> {
 
 /// Compile-checked permission to spawn or despawn under one external resource.
 pub struct StructuralPermit {
-    pub(super) resource: u64,
+    pub(in crate::sim) resource: u64,
     pub(in crate::sim) nonce: u64,
     pub(in crate::sim) system: SystemId,
 }

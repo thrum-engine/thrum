@@ -644,7 +644,7 @@ fn parallel_warm_capture_matches_serial_for_endpoint_and_temporal_columns_withou
     // Three 4,096-row chunks, the last partial; no activity partition, so
     // page, source and world share the identity layout.
     const CAPACITY: usize = 9_000;
-    let _reservation = crate::sim::runtime::crew::tests::reserve();
+    let _reservation = crate::sim::crew::tests::reserve();
     let (mut world, mut serial) = fixture(CAPACITY);
     let (_, mut parallel) = fixture(CAPACITY);
     for id in 2..CAPACITY as u128 {
