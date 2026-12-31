@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 import run_v1_showcase as showcase
-from showcase_cost import (
+from showcase_cost_common import (
     AIR_HEIGHTS, BUILDS, HORIZON, PAIR_ARMS, check_arm, distribution,
     normal_refreshes, read, read_flushed_rows, require, take, token,
 )

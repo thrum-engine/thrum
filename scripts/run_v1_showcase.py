@@ -817,8 +817,10 @@ def should_forward(argv):
 
 def exit_frames(args):
     if args.check_cost:
-        import showcase_cost
-        showcase_cost.check(args.check_cost, args.target)
+        subprocess.run(
+            [sys.executable, str(Path(__file__).with_name('showcase_cost.py')), '--check-cost', args.check_cost, '--target', args.target],
+            check=True,
+        )
         return
     forward_to_game_gate(sys.argv[1:])
 

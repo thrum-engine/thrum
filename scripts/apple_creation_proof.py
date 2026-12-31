@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from apple_presentation import ROOT, RECIPE, read_rows, run, scale_environment
+from apple_presentation_common import ROOT, RECIPE, read_rows, run, scale_environment
 from run_v1_showcase import MOVING_ROUTE
 from t2_load import LoadRecord
 from rust_compiler import CHANNEL

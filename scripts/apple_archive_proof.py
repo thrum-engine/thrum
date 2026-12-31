@@ -9,7 +9,7 @@ import tempfile
 
 from apple_creation_proof import READY, cache_inventory, probe_build, witness
 from apple_metallib_proof import cook_recipe, describe, manifest
-from apple_presentation import ROOT, run
+from apple_presentation_common import ROOT, run
 
 RECIPE = "apple-tile"
 OMIT = "synthetic history publisher"

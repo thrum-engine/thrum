@@ -14,23 +14,7 @@ import struct
 import subprocess
 import zlib
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def png(path, rgba, width=1920, height=1080):
-    def chunk(kind, data):
-        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-    raw = b''.join(b'\0' + rgba[y * width * 4:(y + 1) * width * 4] for y in range(height))
-    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
-
-
-VIEWS = [('noon-0', 'valley', 0, 12), ('noon-18', 'valley', 18, 12),
-         ('noon-36', 'valley', 36, 12), ('low-sun', 'valley', 0, 6.5),
-         ('diagnostic', 'diagnostic', 0, 12)]
+from cooked_draw_fixture import ROOT, VIEWS, digest, png
 
 
 def difference(a, b, output):

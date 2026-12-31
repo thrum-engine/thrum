@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 from apple_governor_proof import awake_display
-from apple_presentation import RECIPE, ROOT, read_rows, scale_environment
+from apple_presentation_common import RECIPE, ROOT, read_rows, scale_environment
 
 BACKING = [3456, 2234]
 SCALED = [2592, 1676]

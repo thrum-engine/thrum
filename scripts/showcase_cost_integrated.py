@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 
 import run_v1_showcase as showcase
-from showcase_cost import BUILDS, PAIR_ARMS, UNMEASURED_VALLEY, check_arm, distribution, read, require
+from showcase_cost_common import BUILDS, PAIR_ARMS, UNMEASURED_VALLEY, check_arm, distribution, read, require
 from showcase_cost_capture import ROOT, ROWS, paired_host_samples, verify_observer_host, verify_paired_host
 from showcase_cost_headroom import present_call_account, refresh_sources, verify_refresh_sources
 from showcase_cost_repair import BUDGET_MS, FIXED_ARMS, arm_key, verify_order, workload_distance

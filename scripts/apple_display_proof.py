@@ -8,7 +8,7 @@ import struct
 import subprocess
 import sys
 
-from apple_presentation import cook_store, RECIPE, ROOT, mac_binary, read_rows, run
+from apple_presentation_common import cook_store, RECIPE, ROOT, mac_binary, read_rows, run
 
 
 def window_arm(root, binary, env, name, force, *, frames=40, tap=False):

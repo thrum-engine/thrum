@@ -11,7 +11,7 @@ from statistics import median
 from time import sleep
 
 import background_launch
-from apple_presentation import cook_store, ROOT, mac_binary, read_rows, run
+from apple_presentation_common import cook_store, ROOT, mac_binary, read_rows, run
 from run_v1_showcase import MOVING_ROUTE, store_root
 
 LOAD = (230, 320)

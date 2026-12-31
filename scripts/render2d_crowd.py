@@ -15,7 +15,7 @@ import uuid
 import device_lock
 from capture_spool import decoded_frames
 from capture_v1_runtime import preview
-from render2d import EXTENTS, PASSES, ROOT, digest, git, load
+from render2d_common import EXTENTS, PASSES, ROOT, digest, git, load
 from t2_writer_probe import package
 from rust_compiler import CHANNEL
 

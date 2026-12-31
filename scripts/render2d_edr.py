@@ -9,7 +9,7 @@ import sys
 
 import background_launch
 from apple_display_proof import all_format, window_arm
-from apple_presentation import mac_binary, read_rows
+from apple_presentation_common import mac_binary, read_rows
 from capture_spool import decoded_frames
 
 SDR_FORMATS = {"Bgra8Unorm", "Bgra8UnormSrgb", "Rgba8Unorm", "Rgba8UnormSrgb"}

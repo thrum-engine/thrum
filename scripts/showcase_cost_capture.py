@@ -190,11 +190,6 @@ def prepare():
     return stores
 
 
-def chrome_route_presents(runtime):
-    callbacks = runtime['opportunities']
-    return [row for prior, row in zip(callbacks, callbacks[1:]) if row['presented'] > prior['presented']]
-
-
 def check_route_coverage(recipe, presents, first, last):
     gap_ms, gap_ticks = ROUTE_GAP_LIMITS[recipe]
     spans = [(left, right) for left, right in zip(presents, presents[1:])
@@ -305,7 +300,7 @@ def run_arm(session, name, recipe, scene, arm, stores, *, held=False, binary=Non
 
 def check_fixed_receipt(output, recipe, first, last):
     # These readers join detailed records to presented submissions on the route.
-    from showcase_cost import chrome_inputs, mac_inputs
+    from showcase_cost_common import chrome_inputs, mac_inputs
 
     meta, workload, samples, *_ = (chrome_inputs(output, first, last) if recipe == 'chrome'
                                   else mac_inputs(output, recipe, first, last))

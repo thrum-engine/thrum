@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from apple_creation_proof import READY, cache_inventory, probe_build, witness
-from apple_presentation import ROOT, run
+from apple_presentation_common import ROOT, run
 
 PIPELINE = re.compile(r"THRUM_METALLIB_PIPELINE (\w+) (ThreadId\(\d+\)) ([^ ]+) ?(.*)")
 PASSTHROUGH = re.compile(r"THRUM_METALLIB_PASSTHROUGH (ThreadId\(\d+\)) ([0-9a-f]{64}) ?(.*)")

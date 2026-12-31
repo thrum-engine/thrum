@@ -8,7 +8,7 @@ import subprocess
 
 import background_launch
 from apple_paired_proof import window_arm
-from apple_presentation import ROOT, scale_environment
+from apple_presentation_common import ROOT, scale_environment
 from capture_v1_runtime import preview
 
 CUE_LIMITS = (12, 72, 2560)

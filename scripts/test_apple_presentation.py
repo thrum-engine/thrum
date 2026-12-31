@@ -217,13 +217,14 @@ class CookerTests(unittest.TestCase):
     def test_scale_environment_cooks_with_its_own_builds_cooker(self):
         import os
         import apple_presentation
+        import apple_presentation_common
         import run_v1_showcase
 
         route = json.loads(run_v1_showcase.MOVING_ROUTE.read_text())
         commands = []
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "creation-proof-target"
-            with patch.object(apple_presentation, "run", lambda *command, **_: commands.append(command)), \
+            with patch.object(apple_presentation_common, "run", lambda *command, **_: commands.append(command)), \
                     patch.object(run_v1_showcase, "store_root", lambda store: route["cooked_root"]), \
                     patch.dict(os.environ, {apple_presentation.COOKED: ""}):
                 binary, _, _ = apple_presentation.scale_environment(

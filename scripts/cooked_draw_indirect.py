@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 
 from cooked_draw_fixture import sources, cook
-from cooked_draw_parity import ROOT, VIEWS, digest, png
+from cooked_draw_fixture import ROOT, VIEWS, digest, png
 
 
 def prepare(out, base, env, target):

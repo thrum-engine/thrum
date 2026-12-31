@@ -12,7 +12,7 @@ from statistics import median
 import subprocess
 
 from apple_governor_proof import InvalidDisplayEnvironment, awake_display
-from apple_presentation import RECIPE, ROOT, SCALE_STEPS, annotate_display_ticks, read_rows, scale_environment, scale_reference
+from apple_presentation_common import RECIPE, ROOT, SCALE_STEPS, annotate_display_ticks, read_rows, scale_environment, scale_reference
 from run_v1_showcase import MOVING_ROUTE
 from t2_load import LoadRecord
 

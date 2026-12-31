@@ -16,7 +16,7 @@ import tempfile
 import time
 from rust_compiler import CHANNEL
 
-ROOT = Path(__file__).resolve().parent.parent
+from render2d_common import EXTENTS, PASSES, PRESENT, ROOT, SPRITES, TONE, digest, git, load
 FIXTURES = ROOT / "tests/fixtures/render-2d"
 STARTING = "4392b652fb63994e6ca9090e9b5d20602777337d"
 TARGETS = ("mac-metal", "chrome-webgpu")
@@ -26,27 +26,7 @@ BUILDS = {
 }
 LEGACY_CHROME_BUILD = "sh tests/v1-game/web/build.sh (locked offline release)"
 VALLEY_BUILD = "cargo build --locked --offline --release -p v1-game --bench valley_culling"
-EXTENTS = ((1920, 1080), (3456, 2234))
-SPRITES = "sprites"
-TONE = "display-referred tone encode"
-PRESENT = "V1 surface present"
 CPU = ("tick_cpu_ns", "extract_cpu_ns", "upload_cpu_ns", "encode_cpu_ns", "render_cpu_ns", "wall_ns")
-PASSES = (SPRITES, TONE, PRESENT)
-
-
-def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
-
-
-def digest(path):
-    with path.open("rb") as data:
-        return hashlib.file_digest(data, "sha256").hexdigest()
-
-
-def load():
-    return {"averages": list(os.getloadavg()), "logical_cpus": os.cpu_count(),
-            "processes": subprocess.check_output(["ps", "-A", "-r", "-o", "pcpu=,comm="],
-                                                 encoding="utf-8", errors="replace").splitlines()[:12]}
 
 
 def read(path):
