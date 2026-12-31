@@ -14,7 +14,7 @@ use crate::{
     Transform3d,
     data::Stored,
     definition::column::Column,
-    level3d::{Feel, Piece, Solid, exhausted},
+    level3d::{Feel, Piece, Solid, edits::exhausted},
     prefab::{Field, SpawnPatches, SpawnSpec},
     prefab::{Spawn, SpawnValue},
 };
