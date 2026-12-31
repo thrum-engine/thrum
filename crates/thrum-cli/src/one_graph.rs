@@ -17,9 +17,10 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 use crate::{
     Result,
     edition::{dependency_tables, lead, package_of, read_manifest},
-    engine::{PAGE, Stage, release::say},
+    engine::{PAGE, Stage},
     fs::{self, Run as _},
     metadata,
+    engine_kit::release::say,
     rules::Cargo,
     source::{GAME_CRATE, SDK, VERSION},
 };

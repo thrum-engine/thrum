@@ -14,9 +14,11 @@ use crate::{
     command_entry::{CliContext, CliEntry, FORMAT, Flag},
     editor,
     engine::Cargo,
-    engine::{self, PAGE, Stage, parts, release::Release},
+    engine::{self, PAGE, Stage, parts},
     fs::Run as _,
-    metadata, source,
+    metadata,
+    engine_kit::release::Release,
+    source,
     targets::{self, IPHONE, SIMULATOR},
     versions,
 };

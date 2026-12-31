@@ -87,7 +87,7 @@ type ModuleEntriesFn = fn() -> Vec<CommandEntry>;
 
 /// The four feature-module folders wired into the default command table.
 pub(crate) const MODULE_FOLDERS: &[(&str, ModuleEntriesFn)] = &[
-    ("review", crate::review::commands::entries),
+    ("review", crate::review_commands::entries),
     ("playtest", crate::playtest::entries),
     ("bench", crate::bench::entries),
     ("bake", crate::bake::entries),

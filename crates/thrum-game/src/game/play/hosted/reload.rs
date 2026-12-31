@@ -36,7 +36,7 @@ pub(super) fn apply_pending(host: &mut RenderWorld<World, Source>) {
             )
         };
         let loaded =
-            super::super::mac::host_dylib::load_game_library(std::path::Path::new(&req.library))?;
+            super::super::host_dylib::load_game_library(std::path::Path::new(&req.library))?;
         loaded_by = serde_json::json!({"way": loaded.way, "reason": loaded.reason, "ms": loaded.milliseconds});
         let new_game = loaded.game;
         new_game.verify_dev_rules(&req.pass)?;

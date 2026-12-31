@@ -6,8 +6,10 @@ use std::{
     process::Command,
 };
 
-use super::{release, set};
-use crate::Result;
+use crate::{
+    Result,
+    engine_kit::{release, set},
+};
 
 /// What a person's environment says about compiling.
 #[derive(Clone, Default)]

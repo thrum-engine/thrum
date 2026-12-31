@@ -3,7 +3,7 @@ use std::{path::Path, sync::LazyLock};
 use serde_json::Value;
 
 use crate::{
-    engine::{
+    engine_kit::{
         fetch,
         release::{Release, lines},
     },
@@ -18,7 +18,7 @@ pub(crate) const COMPILER: &str = env!("THRUM_COMPILER");
 pub(crate) const URL: &str = env!("THRUM_TOOL_SOURCE");
 
 /// The one crate a game names, which its code calls `thrum`. It holds no engine code and says where the compiled engine is.
-pub(crate) const GAME_CRATE: &str = crate::engine::release::ENGINE;
+pub(crate) const GAME_CRATE: &str = crate::engine_kit::release::ENGINE;
 /// The engine's own crate, which this repository's examples name and compile with themselves.
 pub(crate) const SDK: &str = "thrum-game";
 

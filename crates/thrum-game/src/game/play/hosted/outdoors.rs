@@ -10,7 +10,7 @@ use thrum_render::{
     synthetic::SyntheticScene,
 };
 
-use super::super::hosted_assets::AssetReader;
+use super::assets::AssetReader;
 
 #[cfg(feature = "weather")]
 mod clouds;

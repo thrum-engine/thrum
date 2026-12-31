@@ -12,6 +12,7 @@ mod bench;
 mod bind;
 mod book;
 mod catalog;
+mod cli_parser;
 mod cloth;
 mod command_entry;
 #[doc(hidden)]
@@ -22,6 +23,7 @@ mod direct;
 mod edition;
 mod editor;
 mod engine;
+mod engine_kit;
 mod export;
 mod figure;
 mod get;
@@ -41,6 +43,7 @@ mod reach;
 mod refusal;
 mod response;
 mod review;
+mod review_commands;
 mod rules;
 mod scene;
 mod source;
@@ -53,7 +56,8 @@ mod versions;
 mod view;
 mod written;
 
-use args::{Action, ExportTarget, parser::parse};
+use args::{Action, ExportTarget};
+use cli_parser::parse;
 #[doc(hidden)]
 pub use catalog::asset_catalog;
 use command_entry::{CliContext, CliRun};

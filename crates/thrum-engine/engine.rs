@@ -1028,7 +1028,7 @@ pub(crate) fn link(from: &Path, to: &Path) -> io::Result<()> {
 /// Delete what nobody will ask for: old sets of the engine that was just compiled, and all that is
 /// kept for another checkout or compiler and is unused for two weeks, or whose checkout is gone. When the
 /// disk is short, what nobody used lately goes too. `free` says how much the disk has left.
-pub(super) fn tidy(
+pub(crate) fn tidy(
     checkouts: &Path,
     own: &Path,
     sets: &Path,

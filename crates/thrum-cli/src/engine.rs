@@ -7,18 +7,7 @@
 //! On a Mac the set also gets the library and the program that a running game reloads into. Both are
 //! linked from its crates, once.
 
-// Compiled into other programs too, with nothing but Rust's own library, and they name their files themselves.
-#[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
-pub(crate) mod fetch;
-#[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
-pub(crate) mod licences;
-#[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
-mod objects;
 pub(crate) mod parts;
-#[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
-pub(crate) mod release;
-#[expect(clippy::disallowed_methods, reason = "it has no `crate::fs`")]
-mod set;
 
 use crate::fs::{self, Run as _};
 use std::{
@@ -31,14 +20,12 @@ use std::{
 use crate::{Result, catalog::Assets, source, stages};
 use serde_json::Value;
 
-pub(crate) use objects::remove_old as remove_old_objects;
-pub use set::compile_one;
-pub(crate) use set::{Checkout, Fit, Set, Stage, name};
+pub(crate) use crate::engine_kit::objects::remove_old as remove_old_objects;
+pub use crate::engine_kit::set::compile_one;
+pub(crate) use crate::engine_kit::set::{Checkout, Fit, PAGE_FLAG, Set, Stage, name};
 
 mod settings;
 pub(crate) use settings::Settings;
-
-pub(crate) use set::PAGE_FLAG;
 /// The target of a page in Chrome.
 pub(crate) const PAGE: &str = "wasm32-unknown-unknown";
 
@@ -305,7 +292,7 @@ impl Cargo<'_> {
         if let Some(says) = said.get(&key) {
             return Ok(says.clone());
         }
-        let says = set::identity(&self.compiler)?;
+        let says = crate::engine_kit::set::identity(&self.compiler)?;
         said.insert(key, says.clone());
         Ok(says)
     }

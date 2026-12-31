@@ -2,7 +2,7 @@
 
 use thrum_render::sprite::{SpriteLight, SpriteRow, SpriteView};
 
-use super::super::hosted_assets::AssetReader;
+use super::assets::AssetReader;
 use crate::{Camera2d, Color};
 
 /// Append frame rows for drawn sprites and bursts of this picture.

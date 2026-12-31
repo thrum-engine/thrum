@@ -19,13 +19,13 @@ const MAX_TURN_EVENTS: usize = 16_384;
 /// The events that arrive while a turn runs, apart from the session's own bounded buffer, which
 /// drops its oldest event once it is full.
 #[derive(Default)]
-pub(in crate::mcp) struct TurnEvents {
+pub(crate) struct TurnEvents {
     events: Vec<Value>,
     overflowed: bool,
 }
 
 impl TurnEvents {
-    pub(in crate::mcp) fn keep(&mut self, event: &Value) {
+    pub(crate) fn keep(&mut self, event: &Value) {
         if self.events.len() == MAX_TURN_EVENTS {
             self.overflowed = true;
         } else {

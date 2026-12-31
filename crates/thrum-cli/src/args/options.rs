@@ -35,7 +35,7 @@ pub(crate) fn take_format(input: Vec<String>) -> Result<Vec<String>, String> {
     Ok(rest)
 }
 
-pub(super) fn argument(
+pub(crate) fn argument(
     input: &mut impl Iterator<Item = String>,
     option: &str,
 ) -> Result<String, String> {

@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     Result, book,
-    engine::release::{Release, lines, say},
+    engine_kit::release::{Release, lines, say},
     fs::{self, Run as _},
     refusal::Refusal,
     source::{self, COMPILER, VERSION},
@@ -147,7 +147,7 @@ fn follow(game: &Path, home: &Path, compiler: &str) -> Result<()> {
         return Ok(());
     };
     let text = fs::read_to_string(&file)?;
-    let named = crate::engine::release::setting(&text, "toolchain", "channel");
+    let named = crate::engine_kit::release::setting(&text, "toolchain", "channel");
     let Some(named) = named.filter(|named| named != compiler) else {
         return Ok(());
     };

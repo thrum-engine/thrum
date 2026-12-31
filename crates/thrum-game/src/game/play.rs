@@ -1,8 +1,9 @@
 // platform-only tests: the allocation comparison submits frames on Metal.
 #[cfg(any(target_os = "macos", target_os = "ios", target_arch = "wasm32"))]
 pub(super) mod hosted;
-#[cfg(any(target_os = "macos", target_os = "ios", target_arch = "wasm32"))]
-mod hosted_assets;
+// platform-only tests: the loader's place libraries in macOS's own format.
+#[cfg(all(feature = "dev", target_os = "macos"))]
+mod host_dylib;
 #[cfg(target_os = "ios")]
 mod ios;
 // platform-only tests: the loader's place libraries in macOS's own format.

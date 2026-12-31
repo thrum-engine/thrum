@@ -176,7 +176,7 @@ impl ProcessEnvironment {
             versions::tell_of_the_move(from);
         }
         if moved.renamed {
-            engine::release::say(format_args!(
+            crate::engine_kit::release::say(format_args!(
                 "thrum: src/art.rs names your assets as this version does now"
             ));
         }

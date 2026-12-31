@@ -23,16 +23,15 @@ use thrum_render::{
     synthetic::{PictureRows, SyntheticPointLight},
 };
 
-use super::{
-    super::assets::Assets,
-    hosted_assets::{AssetReader, rejected},
-};
+use super::super::assets::Assets;
 
 use crate::{Camera2d, Color, Entity, Player, Shape2d, TestGame, Transform2d, data::Stored};
 
 #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
 use thrum_render::runtime::RenderWorld;
 
+mod assets;
+use assets::{AssetReader, rejected};
 mod bindings;
 mod clock;
 use clock::{Clock, Instant, published_source};

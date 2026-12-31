@@ -15,7 +15,7 @@ use thrum_asset_gpu::{
 };
 use thrum_render::{contribution::FeaturePlace, extract::SourceTick, synthetic::SyntheticMesh};
 
-use super::super::{super::hosted_assets::AssetReader, lands, made, meshes::Mesh, pieces, props};
+use super::super::{assets::AssetReader, lands, made, meshes::Mesh, pieces, props};
 use crate::{LevelPiece, Model, Pose3d, Transform3d, definition::model::Solid, level3d};
 
 /// The plants that a picture shows.

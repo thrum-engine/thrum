@@ -9,7 +9,7 @@ use thrum_render::{
     sprite::{SpritePose, SpriteRow, SpriteSink},
 };
 
-use super::super::hosted_assets::{AssetReader, sprite_pose};
+use super::assets::{AssetReader, sprite_pose};
 use super::shapes::shape_row;
 use crate::{
     ClipAsset, Entity, LevelPiece, Shape2d, Sprite, Transform2d,

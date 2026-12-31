@@ -17,7 +17,7 @@ mod costs;
 #[cfg(feature = "dev")]
 mod dev_session;
 #[cfg(feature = "dev")]
-pub(super) mod host_dylib;
+use super::host_dylib;
 mod launch_arguments;
 mod output;
 use output::{at_density, write_picture};

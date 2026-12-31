@@ -43,7 +43,7 @@ pub(crate) fn named_take(project_dir: &std::path::Path, name: &str) -> Result<(T
     Ok((store, take))
 }
 
-pub(super) fn list_takes(project_dir: &std::path::Path, label: Option<&str>) -> Result<Value> {
+pub(crate) fn list_takes(project_dir: &std::path::Path, label: Option<&str>) -> Result<Value> {
     let store = TakeStore::open_project(project_dir)?;
     let takes = match label {
         Some(lbl) => store.find_by_label(lbl)?,
@@ -58,7 +58,7 @@ pub(super) fn list_takes(project_dir: &std::path::Path, label: Option<&str>) -> 
     }))
 }
 
-pub(super) fn open_take(
+pub(crate) fn open_take(
     project_dir: &std::path::Path,
     take_hex: Option<&str>,
     label: Option<&str>,
@@ -75,13 +75,13 @@ pub(super) fn open_take(
 }
 
 /// One frame of one opened take, chosen by a marker or by a take and a frame index.
-pub(super) struct Selected {
+pub(crate) struct Selected {
     pub(super) take: Take,
     pub(super) frame: FrameRecord,
     pub(super) marker: String,
 }
 
-pub(super) fn select(
+pub(crate) fn select(
     project_dir: &std::path::Path,
     chosen: &str,
     frame: Option<u32>,
@@ -145,7 +145,7 @@ pub(crate) fn summary(project_dir: &std::path::Path, id: TakeId) -> Result<Value
     }))
 }
 
-pub(super) fn fraction(value: &Value) -> Result<f64> {
+pub(crate) fn fraction(value: &Value) -> Result<f64> {
     match value {
         Value::Null => Ok(1.0),
         given => given
@@ -155,7 +155,7 @@ pub(super) fn fraction(value: &Value) -> Result<f64> {
     }
 }
 
-pub(super) fn compare_takes(
+pub(crate) fn compare_takes(
     project_dir: &std::path::Path,
     before: &str,
     after: &str,
@@ -290,12 +290,12 @@ fn frame_to_json(frame: &FrameRecord, status: &PictureStatus) -> Value {
     })
 }
 
-pub(super) fn frame_index(text: &str) -> Result<u32> {
+pub(crate) fn frame_index(text: &str) -> Result<u32> {
     text.parse()
         .map_err(|_| format!("`{text}` is not a frame index").into())
 }
 
-pub(super) fn point(value: &Value) -> Result<MarkerPoint> {
+pub(crate) fn point(value: &Value) -> Result<MarkerPoint> {
     let shares = value.as_array().filter(|pair| pair.len() == 2);
     let at = |index: usize| shares.and_then(|pair| pair[index].as_f64());
     let (Some(x), Some(y)) = (at(0), at(1)) else {
@@ -306,7 +306,7 @@ pub(super) fn point(value: &Value) -> Result<MarkerPoint> {
 
 /// Write the marker of one retained frame. The command, `thrum mcp` and the tools page all come
 /// here, so they give the same text.
-pub(super) fn mark(
+pub(crate) fn mark(
     project_dir: &std::path::Path,
     take_hex: Option<&str>,
     label: Option<&str>,
@@ -328,7 +328,7 @@ pub(super) fn mark(
     }))
 }
 
-pub(super) fn resolve(project_dir: &std::path::Path, text: &str) -> Result<Value> {
+pub(crate) fn resolve(project_dir: &std::path::Path, text: &str) -> Result<Value> {
     let marker: Marker = text.parse()?;
     let store = TakeStore::open_project(project_dir)?;
     let found = store.resolve(&marker)?;

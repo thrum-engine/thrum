@@ -4,7 +4,7 @@ use thrum_render::sprite::{EmbeddedSheet, SpriteRect, SpriteRow, SpriteScene};
 
 use crate::{Camera2d, Shape2d, Transform2d, definition::picture::Shape};
 
-use super::super::hosted_assets::{AssetReader, sprite_pose};
+use super::assets::{AssetReader, sprite_pose};
 
 pub(super) fn shape_row(shape: Shape2d, at: Transform2d) -> SpriteRow {
     let pose = sprite_pose(at);

@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Write the play that leads up to a marked moment to one file, `out` or one in `target/sent`.
-pub(super) fn pack(game: &Path, marker: &str, out: Option<&str>) -> Result<Value> {
+pub(crate) fn pack(game: &Path, marker: &str, out: Option<&str>) -> Result<Value> {
     let marker: Marker = marker.parse()?;
     let store = TakeStore::open_project(game)?;
     let ResolvedMarker { take, frame, .. } = store.resolve(&marker)?;
@@ -59,7 +59,7 @@ pub(super) fn pack(game: &Path, marker: &str, out: Option<&str>) -> Result<Value
 
 /// Add a play that somebody sent to the takes of this copy of the game, and answer with its marker
 /// here.
-pub(super) fn unpack(game: &Path, file: &str) -> Result<Value> {
+pub(crate) fn unpack(game: &Path, file: &str) -> Result<Value> {
     let recording = TakeStore::read_recording(&game.join(file))?;
     let Some((sent_from, moment)) = recording.__sent() else {
         return Err(

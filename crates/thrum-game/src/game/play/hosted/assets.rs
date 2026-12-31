@@ -4,9 +4,9 @@ use thrum_render::sprite::{
     CookedSpriteSheet, SpriteFrameSelection, SpritePose, SpriteRow, SpriteScene,
 };
 
-use super::super::assets::{Assets, Frame};
+use super::super::super::assets::{Assets, Frame};
 #[cfg(not(thrum_flat))]
-use super::hosted::{loading::Loading, props::Props, scene_state::SceneState, shades::Shades};
+use super::{loading::Loading, props::Props, scene_state::SceneState, shades::Shades};
 #[cfg(not(thrum_flat))]
 use crate::game::screen::published::PublishedView;
 #[cfg(not(thrum_flat))]
@@ -39,7 +39,7 @@ pub(super) struct AssetReader {
     #[cfg(not(thrum_flat))]
     pub(super) shades: Shades,
     #[cfg(all(feature = "dev", any(target_os = "macos", target_arch = "wasm32")))]
-    pub(super) pending_shader: Option<Box<super::hosted::promotion::Promotion>>,
+    pub(super) pending_shader: Option<Box<super::promotion::Promotion>>,
 }
 
 impl AssetReader {

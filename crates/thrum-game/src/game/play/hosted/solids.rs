@@ -40,7 +40,7 @@ use crate::{
 use crate::{Material, definition::model::Solid};
 
 use super::{
-    super::hosted_assets::AssetReader,
+    assets::AssetReader,
     cloud_sea::CloudSea,
     lands::Lands,
     level_models::{LevelModels, Soils},

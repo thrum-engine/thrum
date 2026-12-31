@@ -13,13 +13,13 @@ use super::plan::{Plan, triple};
 use crate::{
     Result,
     args::ExportTarget,
-    engine::licences::{self, Notice},
+    engine_kit::licences::{self, Notice},
     fs::{self, Run as _},
     rules::text,
     source,
 };
 
-pub(super) use crate::engine::licences::FILE;
+pub(super) use crate::engine_kit::licences::FILE;
 
 /// Write what players get with the game into a folder. Each of these packages asks for that.
 pub(super) fn write(plan: &Plan<'_>, target: ExportTarget, folder: &Path) -> Result<()> {

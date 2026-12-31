@@ -21,7 +21,7 @@ use super::{
     takes::{Selected, resolve_take_id},
 };
 
-pub(super) fn replay_take(
+pub(crate) fn replay_take(
     project_dir: &Path,
     environment: &ProcessEnvironment,
     take_hex: Option<&str>,
@@ -354,7 +354,7 @@ pub(crate) fn local_settings(take: &thrum_review::Take) -> Vec<(String, Value)> 
 }
 
 /// Bring a retained frame's world back, live and paused, from its take alone.
-pub(super) fn restore(
+pub(crate) fn restore(
     project_dir: &Path,
     environment: &ProcessEnvironment,
     selected: &Selected,
