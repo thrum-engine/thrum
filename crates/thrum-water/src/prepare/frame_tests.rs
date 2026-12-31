@@ -1,6 +1,10 @@
 //! Exercise the actual vertex shader's frame lookup on a curved sheet.
 //! The derivative of a quadratic is exact at each centred difference.
-use super::{Cache, Geometry, PLUNGE_RING_HALF_WIDTH, SURF_FINE_RING_HALF_WIDTH};
+use super::{
+    Cache,
+    grid::{PLUNGE_RING_HALF_WIDTH, SURF_FINE_RING_HALF_WIDTH},
+    mesh::Geometry,
+};
 use glam::{Vec2, Vec3};
 
 const PROBE: &str = r"

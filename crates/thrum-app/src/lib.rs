@@ -79,12 +79,15 @@ mod web_profile_choice;
 #[cfg(all(feature = "interface", target_os = "macos"))]
 pub use app::InterfaceScript;
 #[cfg(target_os = "macos")]
+pub use app::launch::{
+    run, run_full_screen_check, run_until_closed, run_with_display, run_with_extent_capture,
+    run_with_qualification, run_with_qualification_and_display, run_with_transition_proof,
+};
+#[cfg(target_os = "macos")]
 pub use app::{
     DisplayOverride, DisplayOverrideError, ExtentWindow, GovernorProof, REPORT_VARIABLE,
     ScaleReplay, TransitionArm, WindowDisplayOptions, WindowExtentCapture, WindowGame,
-    WindowQualification, WindowTransitionProof, run, run_full_screen_check, run_until_closed,
-    run_with_display, run_with_extent_capture, run_with_qualification,
-    run_with_qualification_and_display, run_with_transition_proof, thermal_state,
+    WindowQualification, WindowTransitionProof, thermal_state,
 };
 #[cfg(feature = "interface")]
 pub use game::OutputMetrics;
