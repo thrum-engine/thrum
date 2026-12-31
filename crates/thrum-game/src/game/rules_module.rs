@@ -1,6 +1,16 @@
 use crate::definition::registration::RuleSource;
 
 /// A module declaration whose entry point is supplied by the caller.
+///
+/// ```
+/// let _rules = thrum::RulesModule::declared(
+///     module_path!(),
+///     "crate::rules",
+///     None,
+///     None,
+///     (None, None, "demo", None),
+/// );
+/// ```
 #[derive(Clone, Copy)]
 pub struct Declaration<E: Copy> {
     kind: std::marker::PhantomData<E>,
@@ -165,6 +175,17 @@ impl<E: Copy> Declaration<E> {
     }
 
     /// Keep source labels with the description being built.
+    ///
+    /// ```
+    /// let rules = thrum::RulesModule::declared(
+    ///     module_path!(),
+    ///     "crate::rules",
+    ///     None,
+    ///     None,
+    ///     (None, None, "demo", None),
+    /// );
+    /// let _ = rules.__with_layers(&["ground"]);
+    /// ```
     #[doc(hidden)]
     #[must_use]
     pub const fn __with_layers(self, layers: &'static [&'static str]) -> Self {

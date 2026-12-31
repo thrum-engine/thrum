@@ -39,6 +39,13 @@ use params::{Context, Param, ParameterList, ReadContext, ReadOnly};
 type Invoke<O, Mode> =
     dyn Fn(&mut Context<'_, '_>, &ReadContextParts<'_>, Mode) -> Result<O> + Send + Sync;
 
+/// Call-mode marker for immediate, non-scheduled callbacks.
+///
+/// ```
+/// use thrum::prelude::*;
+/// let mut game = Game::new("Immediate").scene(|_: &mut Scene| {}).test().unwrap();
+/// assert_eq!(game.run(|| 7_u32).unwrap(), 7);
+/// ```
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Immediate;

@@ -515,8 +515,20 @@ pub(crate) trait ImageSource: Send + Sync {
 #[doc(hidden)]
 pub trait PlayerSeats: Copy {
     /// Number of seat positions in the roster, including holes.
+    ///
+    /// ```
+    /// fn count(players: thrum::Players<'_>) -> usize {
+    ///     thrum::__derive::PlayerSeats::seated(players)
+    /// }
+    /// ```
     fn seated(self) -> usize;
     /// The current occupant, with its generation.
+    ///
+    /// ```
+    /// fn first(players: thrum::Players<'_>) -> Option<thrum::Player> {
+    ///     thrum::__derive::PlayerSeats::player_at(players, 0)
+    /// }
+    /// ```
     fn player_at(self, seat: usize) -> Option<crate::Player>;
 }
 

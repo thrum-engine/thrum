@@ -74,6 +74,10 @@ impl Width {
 
 /// A live declaration supplies the original slot size and the reader
 /// needed to tell padding from a value that would be cut short.
+///
+/// ```
+/// let _slot = thrum::__derive::OriginalField::bound(0);
+/// ```
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub struct OriginalField {

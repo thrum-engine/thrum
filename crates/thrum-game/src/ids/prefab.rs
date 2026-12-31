@@ -76,6 +76,10 @@ impl Declaration {
 }
 /// An immutable directory owned by one description. The two indexes share
 /// the same ordered declaration slice, including in portable readers.
+///
+/// ```
+/// let _names = thrum::__derive::PrefabNames::default();
+/// ```
 #[derive(Default)]
 #[doc(hidden)]
 pub struct PrefabNames {
