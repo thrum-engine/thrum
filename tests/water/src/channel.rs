@@ -344,7 +344,8 @@ fn build_scene(
         *requested_stages.lock().expect("channel stage request") = Some([tide, lake]);
     })?
     .with_fixed_update_endpoint(move |_, _| {
-        if let Some([tide, lake]) = pending_stages.lock().expect("channel stage request").take() {
+        let requested = pending_stages.lock().expect("channel stage request").take();
+        if let Some([tide, lake]) = requested {
             let mut map = stage_map.lock().expect("channel map");
             map.set_stage(1, f64::from(lake))
                 .expect("bounded lake stage");

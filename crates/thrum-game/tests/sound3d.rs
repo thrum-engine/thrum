@@ -36,7 +36,8 @@ impl Range {
                     move |mut audio: Audio<'_>, mut camera: Screen<'_, Camera3d>| {
                         let (eye, target) = *looking.lock().expect("the camera");
                         *camera = Camera3d::looking_at(eye, target);
-                        if let Some(say) = to_say.lock().expect("the line").take() {
+                        let say = to_say.lock().expect("the line").take();
+                        if let Some(say) = say {
                             say(&mut audio);
                         }
                     },

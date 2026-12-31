@@ -192,14 +192,14 @@ impl Program {
                     scratch.release_directory();
                     placed.map_err(|error| error.failed(at))?;
                 }
-                if let Some(error) = call
+                let request_error = call
                     .candidate
                     .requests
                     .lock()
                     .expect("requests")
                     .error
-                    .take()
-                {
+                    .take();
+                if let Some(error) = request_error {
                     return Err(error.failed(at));
                 }
                 if let Some(permit) = &call.slot.permit {

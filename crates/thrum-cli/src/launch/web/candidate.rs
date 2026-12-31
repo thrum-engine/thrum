@@ -47,7 +47,8 @@ impl Server {
     fn wait_reply(&self, read: impl Fn(&mut Edition) -> Option<Value>) -> Result<Value> {
         let start = Instant::now();
         loop {
-            if let Some(reply) = read(&mut self.edition.lock().expect("game server edition")) {
+            let reply = read(&mut self.edition.lock().expect("game server edition"));
+            if let Some(reply) = reply {
                 if reply.get("error").is_some() {
                     return Err(reply.to_string().into());
                 }

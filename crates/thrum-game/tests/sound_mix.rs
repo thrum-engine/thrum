@@ -180,7 +180,8 @@ fn a_placed_sound_is_louder_near_the_camera_and_panned_to_its_side() -> Result {
         .scene(move |scene: &mut Scene| {
             let wanted = Arc::clone(&wanted);
             scene.each_frame(move |mut audio: Audio<'_>| {
-                if let Some(at) = wanted.lock().expect("the place wanted").take() {
+                let at = wanted.lock().expect("the place wanted").take();
+                if let Some(at) = at {
                     audio.play(BEEP).at(at);
                 }
             });
@@ -241,7 +242,8 @@ fn an_entity_sound_follows_spawn_despawn_disable_enable_shown_and_pause() -> Res
             scene.each_frame(
                 move |mut shown: Shown<'_, Sound>, mut music: Screen<'_, Music>| {
                     music.track = NIGHT;
-                    if let Some(entity) = *shown_on.lock().unwrap() {
+                    let entity = *shown_on.lock().unwrap();
+                    if let Some(entity) = entity {
                         shown.of(entity).volume(0.1);
                     }
                 },
@@ -484,7 +486,8 @@ fn stage(centre: impl Into<Vec2>) -> Result<(thrum::TestGame, Say)> {
             let said = Arc::clone(&said);
             scene.each_frame(
                 move |mut audio: Audio<'_>, mut camera: Screen<'_, Camera2d>| {
-                    if let Some(say) = said.lock().expect("the line").take() {
+                    let say = said.lock().expect("the line").take();
+                    if let Some(say) = say {
                         say(&mut audio, &mut camera);
                     }
                 },

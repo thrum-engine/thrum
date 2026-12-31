@@ -571,7 +571,8 @@ impl FeatureEntry for SelectionView {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
-        if let Some(request) = *self.request.lock().expect("selection request") {
+        let request = *self.request.lock().expect("selection request");
+        if let Some(request) = request {
             self.slot
                 .as_ref()
                 .expect("prepared slot")

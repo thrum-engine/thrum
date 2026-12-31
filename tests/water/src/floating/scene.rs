@@ -1336,11 +1336,11 @@ pub(crate) fn install_channel_float(
             for value in position.to_array() {
                 values.push(&value.into());
             }
-            if let Some(row) = status_map
+            let row = status_map
                 .lock()
                 .expect("channel map")
-                .sample([position.x, position.z])
-            {
+                .sample([position.x, position.z]);
+            if let Some(row) = row {
                 let owner = u32::try_from(row.body).expect("island body index");
                 values.push(&owner.into());
                 values.push(&row.depth.into());

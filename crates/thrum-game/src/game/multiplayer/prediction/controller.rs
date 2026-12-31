@@ -245,13 +245,13 @@ impl ControllerRules {
             || invocation.call(&mut context, &parts),
         )
         .map_err(|error| error.failed(at))?;
-        if let Some(error) = candidate
+        let request_error = candidate
             .requests
             .lock()
             .expect("prediction requests")
             .error
-            .take()
-        {
+            .take();
+        if let Some(error) = request_error {
             return Err(error.failed(at));
         }
         Ok(output)

@@ -256,6 +256,7 @@ mod priority {
         }
         drop(pull(&mut m3, 8));
         let burst_outcomes = outcomes(&mut h3);
+        assert_eq!(burst.len(), 6);
         assert_eq!(burst_outcomes.len(), 6);
         assert!(burst_outcomes.iter().all(|o| o.fate == Fate::Pool));
         assert_eq!(h3.record().displaced, 0);

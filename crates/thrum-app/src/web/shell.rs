@@ -121,7 +121,7 @@ pub struct WebShell<W: InlineWorld, V: SceneSource<W::Page>> {
     profile_enabled: bool,
     observed_frame: Option<FrameSample>,
     /// Completed frames drained since the game last observed, in submission order.
-    game_frames: Vec<FrameSample>,
+    game_frames: std::collections::VecDeque<FrameSample>,
     timing_observation: TimingObservation,
     picture: crate::next_picture::NextPicture,
     /// Pictures shown since one was last thrown away for want of a pipeline.
@@ -291,7 +291,7 @@ where
         profile_minimum: 0,
         profile_enabled: false,
         observed_frame: None,
-        game_frames: Vec::new(),
+        game_frames: std::collections::VecDeque::new(),
         timing_observation: TimingObservation::Off,
         picture: crate::next_picture::NextPicture::default(),
         unbroken: 0,
@@ -926,9 +926,9 @@ impl<W: InlineWorld, V: SceneSource<W::Page>> WebShell<W, V> {
                 self.observed_frame = Some(sample.clone());
             }
             if self.game_frames.len() == GAME_FRAMES {
-                self.game_frames.remove(0);
+                self.game_frames.pop_front();
             }
-            self.game_frames.push(sample.clone());
+            self.game_frames.push_back(sample.clone());
             if self.samples.len() < SAMPLES {
                 self.samples.push(sample);
             }

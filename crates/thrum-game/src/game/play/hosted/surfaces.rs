@@ -405,9 +405,12 @@ impl Shown {
             (None, None) => true,
             _ => false,
         };
-        let soils = self.places.iter().filter_map(|place| labels.of(place.id));
-        let soils: Vec<_> = soils.map(SoilAsset::new).collect();
-        let read = self.soils.follow(soils.into_iter());
+        let soils = self
+            .places
+            .iter()
+            .filter_map(|place| labels.of(place.id))
+            .map(SoilAsset::new);
+        let read = self.soils.follow(soils);
         if same && !read && !self.new {
             return false;
         }

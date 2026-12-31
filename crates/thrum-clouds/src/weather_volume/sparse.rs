@@ -183,6 +183,9 @@ pub(super) struct Sparse {
     partitions: Vec<[Option<PartitionKey>; KEY_COUNT]>,
     headers: Vec<LevelFill>,
     jobs: Vec<[u32; 4]>,
+    scratch_used: Vec<u32>,
+    scratch_parts: Vec<[u32; 2]>,
+    scratch_origins: Vec<[i32; 2]>,
     pipeline: thrum_render::runtime::ComputePipeline,
     /// Writes each filled brick's occupancy mask after the fill.
     occupy: thrum_render::runtime::ComputePipeline,
@@ -342,11 +345,12 @@ impl Sparse {
             .map(|(level, &layer)| (level.side * level.side * layer) as usize)
             .collect::<Vec<_>>();
         let committed = State::empty(&grids, pool.slots);
+        let level_count = levels.len();
         Ok(Self {
             uploaded_pages: grids.iter().map(|&n| vec![EMPTY; n]).collect(),
             entering: grids.iter().map(|&n| vec![false; n]).collect(),
-            partitions: vec![[None; KEY_COUNT]; levels.len()],
-            headers: vec![bytemuck::Zeroable::zeroed(); levels.len()],
+            partitions: vec![[None; KEY_COUNT]; level_count],
+            headers: vec![bytemuck::Zeroable::zeroed(); level_count],
             levels,
             layers,
             page_bases,
@@ -361,6 +365,9 @@ impl Sparse {
             pending: None,
             plumes: [None, None, None],
             jobs: Vec::new(),
+            scratch_used: vec![0; level_count],
+            scratch_parts: Vec::with_capacity((parts[0] * parts[1]) as usize),
+            scratch_origins: Vec::with_capacity(level_count),
             pipeline,
             occupy,
             occupy_bind,
@@ -476,12 +483,13 @@ impl Sparse {
         }
         // Fill entering bricks at every held key, and every resident brick at
         // the keys its part writes in this recording.
-        let state = self.state();
-        let mut used = vec![0; self.levels.len()];
-        let mut jobs = Vec::new();
+        self.scratch_used.resize(self.levels.len(), 0);
+        self.scratch_used.fill(0);
+        self.jobs.clear();
         // The keys that a part of the lattice holds and those it writes, as bits. A sky has tens of
         // thousands of bricks in a few parts.
-        let parts = (0..(self.parts[0] * self.parts[1]) as usize).map(|part| {
+        self.scratch_parts.clear();
+        for part in 0..(self.parts[0] * self.parts[1]) as usize {
             let mut keys = [0_u32; 2];
             for slot in 0..KEY_COUNT {
                 if let Some((_, full)) = recording.fill(part, slot) {
@@ -489,29 +497,40 @@ impl Sparse {
                     keys[1] |= u32::from(full) << slot;
                 }
             }
-            keys
-        });
-        let parts = parts.collect::<Vec<_>>();
+            self.scratch_parts.push(keys);
+        }
+        let state = self.pending.as_ref().unwrap_or(&self.committed);
+        self.scratch_origins.clear();
+        self.scratch_origins
+            .extend(state.levels.iter().map(|level| level.origin));
+        let parts_dim = self.parts;
         for (index, level) in state.levels.iter().enumerate() {
+            let side = self.levels[index].side as usize;
+            let square = side * side;
             for (at, &entry) in level.entries.iter().enumerate() {
                 if entry == EMPTY || entry == MISSING {
                     continue;
                 }
-                let local = self.local(index, at);
+                #[expect(clippy::cast_possible_wrap, reason = "grid coordinates fit in i32")]
+                let local = [
+                    (at % side) as i32,
+                    (at / square) as i32,
+                    ((at / side) % side) as i32,
+                ];
                 let brick = [
                     local[0] + level.origin[0],
                     local[1],
                     local[2] + level.origin[1],
                 ];
-                let [held, written] = parts[self.part(brick)];
+                let [held, written] = self.scratch_parts[Self::part(parts_dim, brick)];
                 let mask = if self.entering[index][at] {
                     held
                 } else {
                     written
                 };
-                used[index] |= mask;
+                self.scratch_used[index] |= mask;
                 if mask != 0 {
-                    jobs.push([
+                    self.jobs.push([
                         entry - 1,
                         index as u32 | mask << 4 | local[1].cast_unsigned() << 8,
                         brick[0].cast_unsigned(),
@@ -520,22 +539,18 @@ impl Sparse {
                 }
             }
         }
-        let origins = state
-            .levels
-            .iter()
-            .map(|level| level.origin)
-            .collect::<Vec<_>>();
-        self.jobs = jobs;
         self.write_pages(queue, view);
         if self.jobs.is_empty() {
             return Ok(());
         }
-        for (level, used) in used.iter().enumerate() {
+        for level in 0..self.scratch_used.len() {
+            let used = self.scratch_used[level];
+            let origin = self.scratch_origins[level];
             for (slot, stamp) in held.iter().enumerate() {
                 if used & (1 << slot) != 0
                     && let Some(stamp) = *stamp
                 {
-                    self.partition(queue, types, level, slot, stamp, origins[level])?;
+                    self.partition(queue, types, level, slot, stamp, origin)?;
                 }
             }
         }
@@ -551,8 +566,8 @@ impl Sparse {
     // Interleave parts across the world brick lattice, so a staged key's
     // turns spread its bricks evenly.
     #[expect(clippy::cast_sign_loss, reason = "euclidean remainders")]
-    fn part(&self, brick: [i32; 3]) -> usize {
-        let [across, down] = self.parts.map(u32::cast_signed);
+    fn part(parts: [u32; 2], brick: [i32; 3]) -> usize {
+        let [across, down] = parts.map(u32::cast_signed);
         (brick[0].rem_euclid(across) + across * brick[2].rem_euclid(down)) as usize
     }
 

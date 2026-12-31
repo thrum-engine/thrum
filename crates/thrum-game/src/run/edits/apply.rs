@@ -148,6 +148,9 @@ impl Changes {
         edits: &mut EditWriter<'_, Candidate>,
     ) {
         candidate.staged_spawns = self.staged_spawns;
+        #[cfg(feature = "dev")]
+        let mut dev_pool =
+            (!self.despawns.is_empty()).then(|| self.pool.lock().expect("structural edit pool"));
         for entity in &self.despawns {
             if let Some(handle) = world.handle(entity.stable()) {
                 if candidate.state.presentation {
@@ -157,13 +160,15 @@ impl Changes {
                 }
                 candidate.retired_entities.push(*entity);
                 #[cfg(feature = "dev")]
-                let mut pool = self.pool.lock().expect("structural edit pool");
-                #[cfg(feature = "dev")]
-                pool.makers.retired(*entity);
+                if let Some(pool) = dev_pool.as_mut() {
+                    pool.makers.retired(*entity);
+                }
                 candidate.staged_world_edits = true;
                 edits.push(Edit::despawn(permit, handle));
             }
         }
+        #[cfg(feature = "dev")]
+        drop(dev_pool);
         for (entity, value) in self.spawns.drain(..) {
             #[cfg(feature = "multiplayer")]
             let value = {
@@ -177,11 +182,11 @@ impl Changes {
             candidate.changed_entities.push(entity);
             spawn_edit(permit, edits, candidate, entity.stable(), value);
         }
+        let mut retired_pool = None;
         for (entity, change) in self.sets.drain(..) {
             if self.retirement.retired.contains(&entity) {
-                self.pool
-                    .lock()
-                    .expect("structural edit pool")
+                retired_pool
+                    .get_or_insert_with(|| self.pool.lock().expect("structural edit pool"))
                     .components
                     .push(change);
                 continue;

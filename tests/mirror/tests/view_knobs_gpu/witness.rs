@@ -249,7 +249,8 @@ impl FeatureEntry for PoolWitness {
     }
     fn encode_upload(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &ContributionFrame) {
         self.pool.encode_upload(encoder, frame);
-        if let Some(reference) = self.observation.lock().expect("observation").reference {
+        let reference = self.observation.lock().expect("observation").reference;
+        if let Some(reference) = reference {
             self.slot
                 .as_ref()
                 .expect("prepared slot")

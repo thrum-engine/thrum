@@ -205,7 +205,7 @@ impl BloomResources {
                     scope: PassScope::View(1),
                     pipeline: Some(if level == 0 { first_key } else { down_key }),
                     accesses: vec![
-                        Access::new(src.clone(), 0..1, AccessKind::SampledRead),
+                        Access::new(src, 0..1, AccessKind::SampledRead),
                         Access::new(mip.clone(), 0..1, AccessKind::AttachmentClear),
                     ],
                     external_side_effect: false,

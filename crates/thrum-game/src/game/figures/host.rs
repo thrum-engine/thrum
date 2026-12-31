@@ -1195,11 +1195,10 @@ impl Host for People {
         if self.changes.len() > MOST_CHANGES {
             self.changes.drain(..self.changes.len() - MOST_CHANGES);
         }
-        let found: Vec<_> = found
-            .iter()
-            .filter(|(_, entity, _)| !state.hierarchy.tree.is_disabled(*entity))
-            .collect();
-        for &&(handle, entity, figure) in &found {
+        for &(handle, entity, figure) in found {
+            if state.hierarchy.tree.is_disabled(entity) {
+                continue;
+            }
             let Some(model) = standing.read::<Model>(handle) else {
                 continue;
             };
@@ -1216,7 +1215,8 @@ impl Host for People {
                 scale: ends.now.scale.float(),
                 figure: figure.at_rest(),
             };
-            person.hands = holding.of(entity).to_vec();
+            person.hands.clear();
+            person.hands.extend_from_slice(holding.of(entity));
             if copied && !person.samples.is_empty() {
                 person.stand_in(build, &stage);
                 continue;

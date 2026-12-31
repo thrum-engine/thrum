@@ -477,7 +477,7 @@ impl Server {
         if announce {
             writeln!(io::stdout().lock(), "THRUM_GAME_URL={address}/")?;
         }
-        let url = address.clone();
+        let url = address;
         let edition = Arc::new(Mutex::new(edition));
         let current = Arc::clone(&edition);
         let stop = Arc::new(AtomicBool::new(false));

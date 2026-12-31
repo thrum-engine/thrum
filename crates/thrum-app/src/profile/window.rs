@@ -421,10 +421,9 @@ fn append_system_cost_rows(
     }
     let step = web.then(|| browser_step(&lattice_samples));
 
-    let spans: Vec<f64> = valid.iter().map(|b| b.span_ns / 1e6).collect();
     rows.push((
         "GPU span".into(),
-        format_ms(median(spans.into_iter()), step),
+        format_ms(median(valid.iter().map(|b| b.span_ns / 1e6)), step),
     ));
 
     let mut exclusive_systems: BTreeSet<&str> = BTreeSet::new();
@@ -447,31 +446,32 @@ fn append_system_cost_rows(
     }
 
     for system in exclusive_systems {
-        let values: Vec<f64> = valid.iter().map(|b| b.exclusive_ns(system) / 1e6).collect();
-        if let Some(value) = median(values.into_iter()).filter(|&v| v > 0.0) {
+        if let Some(value) =
+            median(valid.iter().map(|b| b.exclusive_ns(system) / 1e6)).filter(|&v| v > 0.0)
+        {
             rows.push((format!("GPU system {system}"), format_ms(Some(value), step)));
         }
     }
     for set in shared_sets {
-        let values: Vec<f64> = valid.iter().map(|b| b.shared_ns(&set) / 1e6).collect();
-        if let Some(value) = median(values.into_iter()).filter(|&v| v > 0.0) {
+        if let Some(value) =
+            median(valid.iter().map(|b| b.shared_ns(&set) / 1e6)).filter(|&v| v > 0.0)
+        {
             rows.push((
                 format!("GPU shared {}", set.join(" + ")),
                 format_ms(Some(value), step),
             ));
         }
     }
-    if has_unassigned {
-        let values: Vec<f64> = valid.iter().map(|b| b.unassigned_ns / 1e6).collect();
-        if let Some(value) = median(values.into_iter()).filter(|&v| v > 0.0) {
-            rows.push(("GPU unassigned".into(), format_ms(Some(value), step)));
-        }
+    if has_unassigned
+        && let Some(value) =
+            median(valid.iter().map(|b| b.unassigned_ns / 1e6)).filter(|&v| v > 0.0)
+    {
+        rows.push(("GPU unassigned".into(), format_ms(Some(value), step)));
     }
-    if has_uncovered {
-        let values: Vec<f64> = valid.iter().map(|b| b.uncovered_ns / 1e6).collect();
-        if let Some(value) = median(values.into_iter()).filter(|&v| v > 0.0) {
-            rows.push(("GPU uncovered".into(), format_ms(Some(value), step)));
-        }
+    if has_uncovered
+        && let Some(value) = median(valid.iter().map(|b| b.uncovered_ns / 1e6)).filter(|&v| v > 0.0)
+    {
+        rows.push(("GPU uncovered".into(), format_ms(Some(value), step)));
     }
 }
 

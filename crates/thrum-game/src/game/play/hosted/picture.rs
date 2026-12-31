@@ -213,13 +213,14 @@ impl Source {
         let dt = now.saturating_sub(self.clock.replace(now)).as_secs_f32();
         let extent = extent.map(|axis| axis as f32);
         #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
-        if let Some(written) = self
+        let ticket_written = self
             .ticket_clipboard
             .lock()
             .expect("ticket clipboard")
             .written
-            .take()
-        {
+            .take();
+        #[cfg(all(thrum_ui, feature = "multiplayer", target_os = "macos"))]
+        if let Some(written) = ticket_written {
             game.session.network_mut().connection.ticket_copy_result = Some(written);
         }
         if game.frozen_trace() {

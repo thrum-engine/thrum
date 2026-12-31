@@ -187,7 +187,7 @@ impl SecondaryAerial {
             crate::atmosphere::graph::stage_reads(graph, AtmosphereStage::Aerial, shared)?;
         writes.extend(self.night.write().graph_reads(graph)?);
         let read = Access::new(uniform, 0..UNIFORM_BYTES, AccessKind::UniformRead);
-        writes.push(read.clone());
+        writes.push(read);
         let sampling = graph.resource(
             ResourceDescriptor::Buffer {
                 bytes: UNIFORM_BYTES,

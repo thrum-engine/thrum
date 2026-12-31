@@ -163,6 +163,9 @@ pub(crate) struct LightCache {
     flag_base: u64,
     brick_base: u64,
     jobs: Vec<[u32; 4]>,
+    scratch_wanted: Vec<Option<(usize, [i32; 3])>>,
+    scratch_entering: Vec<(f64, usize, usize, [usize; 3])>,
+    scratch_columns: Vec<[u32; 4]>,
     /// Jobs that light everything the cache holds, for which its buffer has room.
     whole: u32,
     cycle: Cycle,
@@ -275,6 +278,9 @@ impl LightCache {
             flag_base: jobs_words,
             brick_base,
             jobs: Vec::new(),
+            scratch_wanted: vec![None; slots.unwrap_or(0) as usize],
+            scratch_entering: Vec::new(),
+            scratch_columns: Vec::new(),
             whole,
             cycle: Cycle::default(),
             budget: DEFAULT_FILL,
@@ -434,27 +440,27 @@ impl LightCache {
                 (shift[0].abs() < size && shift[1].abs() < size).then_some(shift)
             });
             fine.origin = Some(level.origin);
-            let entering = shift.map(|shift| {
-                let mut columns = Vec::new();
+            self.scratch_columns.clear();
+            let can_shift = if let Some(shift) = shift {
                 for z in 0..size {
                     for x in 0..size {
                         let old = [x + shift[0], z + shift[1]];
                         if old.iter().any(|axis| !(0..size).contains(axis)) {
-                            columns.push([index as u32, x as u32, z as u32, 0]);
+                            self.scratch_columns
+                                .push([index as u32, x as u32, z as u32, 0]);
                         }
                     }
                 }
-                columns
-            });
-            match entering {
-                Some(columns) if self.jobs.len() + columns.len() <= MAX_JOBS as usize => {
-                    budget = budget.saturating_sub(columns.len() as u32);
-                    self.jobs.extend(columns);
-                }
-                _ => {
-                    fine.ready = false;
-                    fine.refill = Some(0);
-                }
+                self.jobs.len() + self.scratch_columns.len() <= MAX_JOBS as usize
+            } else {
+                false
+            };
+            if can_shift {
+                budget = budget.saturating_sub(self.scratch_columns.len() as u32);
+                self.jobs.append(&mut self.scratch_columns);
+            } else {
+                fine.ready = false;
+                fine.refill = Some(0);
             }
         }
         // Fine levels refilling after a large move or a reset.
@@ -478,8 +484,9 @@ impl LightCache {
         }
         // Coarse slots: what each resident brick needs, nearest first.
         let fine_count = self.fine.len();
-        let mut wanted: Vec<Option<(usize, [i32; 3])>> = vec![None; self.slots.len()];
-        let mut entering = Vec::new();
+        self.scratch_wanted.resize(self.slots.len(), None);
+        self.scratch_wanted.fill(None);
+        self.scratch_entering.clear();
         if let Some(coarse) = frame.coarse {
             for (level_index, level) in coarse.levels.iter().enumerate() {
                 let side = level.side as usize;
@@ -506,20 +513,21 @@ impl LightCache {
                         level.origin[1] + local[2] as i32,
                     ];
                     let identity = (level_index, world);
-                    wanted[slot] = Some(identity);
+                    self.scratch_wanted[slot] = Some(identity);
                     if self.slots[slot] != Some(identity) {
-                        entering.push((distance, slot, level_index, local));
+                        self.scratch_entering
+                            .push((distance, slot, level_index, local));
                     }
                 }
             }
         }
-        entering.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.scratch_entering.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.bricks_waiting = 0;
         // An entering brick is lit before any sample may read it: entering
         // bricks may take the whole job array, and the refresh cycle then
         // takes what remains of the steady budget.
         let mut room = (most as usize).saturating_sub(self.jobs.len());
-        for (_, slot, level_index, local) in entering {
+        for (_, slot, level_index, local) in self.scratch_entering.drain(..) {
             if room == 0 {
                 self.slots[slot] = None;
                 self.bricks_waiting += 1;
@@ -529,11 +537,11 @@ impl LightCache {
             budget = budget.saturating_sub(1);
             self.jobs
                 .push(brick_job(fine_count + level_index, slot as u32, local));
-            self.slots[slot] = wanted[slot];
+            self.slots[slot] = self.scratch_wanted[slot];
         }
         // Slots no brick names any more hold nothing a page entry can reach.
         for (slot, held) in self.slots.iter_mut().enumerate() {
-            if wanted[slot].is_none() {
+            if self.scratch_wanted[slot].is_none() {
                 *held = None;
             }
         }

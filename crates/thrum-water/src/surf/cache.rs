@@ -280,7 +280,10 @@ impl Cache {
             let start = u64::from(self.dispatch_count) * stride;
             EffectAccess {
                 range: start..start + u64::from(self.coating_nodes) * stride,
-                ..read.clone()
+                kind: read.kind,
+                resource: read.resource,
+                view: read.view,
+                history: read.history,
             }
         })
     }
@@ -315,7 +318,9 @@ impl Cache {
             accesses: vec![EffectAccess {
                 kind: AccessKind::StorageWrite,
                 range: 0..u64::from(self.dispatch_count) * size_of::<CacheSample>() as u64,
-                ..read.clone()
+                resource: read.resource,
+                view: read.view,
+                history: read.history,
             }],
         });
         read

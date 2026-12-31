@@ -510,10 +510,45 @@ struct Was {
     sways: f32,
 }
 
+/// Fast non-cryptographic hasher for per-frame integer/pose keys (avoids SipHash overhead).
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl std::hash::Hasher for FastHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+
 /// One frame's copies and their poses.
 #[derive(Default)]
 struct Seen {
-    copies: HashMap<u64, Was>,
+    copies: FastMap<u64, Was>,
     poses: Vec<Row>,
     /// Distinct poses among them.
     sampled: usize,
@@ -542,7 +577,7 @@ struct State {
     /// Three rows for each copy whose surfaces face another way than its transform turns them.
     facing: Vec<Row>,
     entries: Vec<u32>,
-    posed: HashMap<PoseKey, u32>,
+    posed: FastMap<PoseKey, u32>,
     global: Vec<Mat4>,
     palette: Vec<Mat4>,
     bounds: Option<ShadowBounds>,
@@ -644,7 +679,7 @@ impl State {
             data: Vec::new(),
             facing: Vec::new(),
             entries: Vec::new(),
-            posed: HashMap::new(),
+            posed: FastMap::default(),
             global: Vec::new(),
             palette: Vec::new(),
             bounds: None,
@@ -911,7 +946,7 @@ impl Seen {
     /// The first row of `pose`, sampled once for every copy that shares it.
     fn pose(
         &mut self,
-        known: &mut HashMap<PoseKey, u32>,
+        known: &mut FastMap<PoseKey, u32>,
         [global, palette]: [&mut Vec<Mat4>; 2],
         resident: &Resident,
         model: usize,

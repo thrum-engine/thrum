@@ -16,7 +16,8 @@ pub(super) fn mixed(probe: Arc<Mutex<Option<f32>>>) -> Game {
         scene.each_frame(
             move |mut mix: Screen<'_, Mix>, mut music: Screen<'_, Music>| {
                 music.track = NIGHT;
-                if let Some(level) = probe.lock().expect("the test game").take() {
+                let level = probe.lock().expect("the test game").take();
+                if let Some(level) = level {
                     mix.music = level;
                 }
             },

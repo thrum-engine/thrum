@@ -75,7 +75,7 @@ pub(super) fn append(
             pipeline: None,
             accesses: vec![
                 Access::new(source.clone(), 0..1, AccessKind::CopyRead),
-                Access::new(previous.clone(), 0..1, AccessKind::SampledRead),
+                Access::new(previous, 0..1, AccessKind::SampledRead),
                 Access::new(output.clone(), 0..1, AccessKind::StorageWrite),
                 Access::new(next.clone(), 0..1, AccessKind::StorageWrite),
             ],

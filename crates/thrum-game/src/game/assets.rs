@@ -499,10 +499,25 @@ impl Assets {
                 index
             };
             let frame = |name: String| {
+                #[cfg(all(
+                    feature = "dev",
+                    thrum_ui,
+                    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+                ))]
                 let cooked_name = if grouped {
                     format!("{sheet}/{name}")
                 } else {
                     name.clone()
+                };
+                #[cfg(not(all(
+                    feature = "dev",
+                    thrum_ui,
+                    any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
+                )))]
+                let cooked_name = if grouped {
+                    format!("{sheet}/{name}")
+                } else {
+                    name
                 };
                 Frame {
                     sheet: ordinal,

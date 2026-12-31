@@ -13,6 +13,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 /// measured 32.
 const CONCURRENT: usize = 3;
 
+#[expect(clippy::mutex_atomic, reason = "paired with Condvar::wait")]
 static ACTIVE: Mutex<usize> = Mutex::new(0);
 static RELEASED: Condvar = Condvar::new();
 

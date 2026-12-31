@@ -153,7 +153,8 @@ impl FeatureEntry for Beside {
     }
 
     fn encode_upload(&mut self, _: &mut wgpu::CommandEncoder, _: &ContributionFrame) {
-        if let (Some((view, ..)), Some(asked)) = (&self.drawn, *self.asked.lock().expect("asked")) {
+        let asked = *self.asked.lock().expect("asked");
+        if let (Some((view, ..)), Some(asked)) = (&self.drawn, asked) {
             view.request(&asked).expect("the camera's own upright");
         }
     }

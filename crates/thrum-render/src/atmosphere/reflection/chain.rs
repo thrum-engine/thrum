@@ -116,7 +116,7 @@ impl ReflectionChain {
         }));
         Self {
             texture: chain,
-            encoding: encoding.clone(),
+            encoding,
             build_pipeline,
             build_groups,
             filter_pipeline,
