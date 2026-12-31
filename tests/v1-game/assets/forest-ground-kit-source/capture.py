@@ -20,8 +20,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT/'scripts'))
-from prove_vegetation_ridge import _extract_web_movie, to_png  # noqa: E402
-from run_v1_showcase import store_root  # noqa: E402
+from prove_vegetation_ridge import _extract_web_movie, to_png  # noqa: E402 -- sys.path updated above for repo scripts
+from run_v1_showcase import store_root  # noqa: E402 -- sys.path updated above for repo scripts
 
 VIEWPORT = [1280, 720]
 LIGHTS = {'morning': 7.36, 'grazing': 17.3}

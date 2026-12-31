@@ -8,8 +8,8 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "forest-fauna-source"))
-from verify_fauna import parse_sections, read_store_manifest  # noqa: E402
-from rig import add, qinv, qmul, qrot  # noqa: E402
+from verify_fauna import parse_sections, read_store_manifest  # noqa: E402 -- sys.path updated above for verification scripts
+from rig import add, qinv, qmul, qrot  # noqa: E402 -- sys.path updated above for verification scripts
 
 TARGETS = ("mac-metal", "chrome-webgpu")
 DEER_PRODUCTS = ("deer/skeleton", "deer/skin", "deer/clip", "deer/locomotion", "deer-coat",

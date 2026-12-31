@@ -1315,7 +1315,7 @@ class WakeGateTests(unittest.TestCase):
                   "print(launcher.pid, flush=True)\n"
                   "import time; time.sleep(600)\n")
         log = rig.dir / "orphan.log"
-        proc = subprocess.Popen([sys.executable, "-c", parent, str(log), sys.executable,  # noqa: SIM115
+        proc = subprocess.Popen([sys.executable, "-c", parent, str(log), sys.executable,  # noqa: SIM115 -- subprocess lifetime managed by test harness
                                  str(rig.dir / "launcher_driver.py"), "--", sys.executable, str(rig.dir / "hold.py"),
                                  "orphan", str(rig.dir)],
                                 env=rig.env, stdout=subprocess.PIPE, text=True, start_new_session=True)

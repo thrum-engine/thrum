@@ -9,15 +9,15 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import bpy  # noqa: E402
-import numpy as np  # noqa: E402
+import bpy  # noqa: E402 -- sys.path updated above for Blender script directory
+import numpy as np  # noqa: E402 -- sys.path updated above for Blender script directory
 
-import deer_motion  # noqa: E402
-import deer_skin  # noqa: E402
-import glade  # noqa: E402
-import hawk_motion  # noqa: E402
-import hawk_skin  # noqa: E402
-import sculpt  # noqa: E402
+import deer_motion  # noqa: E402 -- sys.path updated above for Blender script directory
+import deer_skin  # noqa: E402 -- sys.path updated above for Blender script directory
+import glade  # noqa: E402 -- sys.path updated above for Blender script directory
+import hawk_motion  # noqa: E402 -- sys.path updated above for Blender script directory
+import hawk_skin  # noqa: E402 -- sys.path updated above for Blender script directory
+import sculpt  # noqa: E402 -- sys.path updated above for Blender script directory
 
 COAT = 2048
 

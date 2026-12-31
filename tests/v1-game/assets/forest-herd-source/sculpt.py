@@ -13,7 +13,7 @@ import numpy as np
 
 # The first delivery's recipe keeps the mesh, armature and PNG tools both deliveries use.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "forest-fauna-source"))
-from mesh_utils import (  # noqa: E402
+from mesh_utils import (  # noqa: E402 -- sys.path updated above for Blender script directory
     add_loft_to_bm, build_part_object, build_remeshed_object,
     create_blender_armature, reset_scene, write_png_rgba)
 

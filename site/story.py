@@ -19,7 +19,7 @@ ROOT = SITE.parent
 FACTS = tomllib.loads((SITE / "facts.toml").read_text())
 ADDRESS = FACTS["address"] + FACTS["base"]
 sys.path.insert(0, str(ROOT / "scripts"))
-import sdk_site  # noqa: E402
+import sdk_site  # noqa: E402 -- sys.path updated above for scripts modules
 
 NAME = re.compile(r"(\d{4}-\d\d-\d\d)-(\d+)-([a-z0-9-]+)\.md")
 FIGURE = re.compile(r'^!\[([^\]\n]+)\]\(([^)\s]+)(?: "([^"\n]+)")?\)$', re.M)

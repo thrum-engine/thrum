@@ -561,7 +561,7 @@ def _asleep(system, default=None):
     """Whether the panel is online and asleep. With a ``default``, a reading that fails gives it."""
     try:
         panel = system.panel()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- never fail lease shutdown when cleaning up
         if default is None:
             raise
         return default

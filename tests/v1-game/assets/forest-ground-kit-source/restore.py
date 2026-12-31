@@ -23,7 +23,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parent
 sys.path.insert(0, str(ASSETS/'forest-crowns-source'))
-from inspect_delivery import entries, inventory, product_path, require, sample, sections  # noqa: E402
+from inspect_delivery import entries, inventory, product_path, require, sample, sections  # noqa: E402 -- sys.path updated above for repo scripts
 
 TARGETS = ('mac-metal', 'chrome-webgpu')
 PINS = HERE/'ground-kit-pins.json'

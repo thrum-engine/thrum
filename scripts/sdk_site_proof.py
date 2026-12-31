@@ -29,8 +29,8 @@ import time
 from urllib.parse import urlsplit, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import sdk_book  # noqa: E402
-import sdk_site  # noqa: E402
+import sdk_book  # noqa: E402 -- sys.path updated above for local scripts
+import sdk_site  # noqa: E402 -- sys.path updated above for local scripts
 
 ROOT = sdk_site.ROOT
 EVIDENCE = ROOT / ".evidence" / "GAME-SDK" / "WP97"

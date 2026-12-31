@@ -29,12 +29,12 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import background_launch  # noqa: E402
-import covered_window  # noqa: E402
-import display_host  # noqa: E402
-import pointer_guard  # noqa: E402
-import display_sleeper  # noqa: E402
-import side_by_side  # noqa: E402
+import background_launch  # noqa: E402 -- sys.path updated above for local scripts
+import covered_window  # noqa: E402 -- sys.path updated above for local scripts
+import display_host  # noqa: E402 -- sys.path updated above for local scripts
+import pointer_guard  # noqa: E402 -- sys.path updated above for local scripts
+import display_sleeper  # noqa: E402 -- sys.path updated above for local scripts
+import side_by_side  # noqa: E402 -- sys.path updated above for local scripts
 
 FAKE_ID = 4242
 KNOWN_UUID = "C3BD1722-E9CE-4CD4-9ACC-4115902043E2"

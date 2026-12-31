@@ -19,7 +19,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import imageio  # noqa: E402
+import imageio  # noqa: E402 -- sys.path updated above for bundled deps
 
 MATERIALS = ['needle-litter', 'moss', 'damp-soil', 'river-cobble', 'granite-face', 'scree']
 REPEAT = 8.192

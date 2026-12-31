@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-import paired_timing  # noqa: E402
+import paired_timing  # noqa: E402 -- sys.path updated above for local scripts
 
 
 class Variants(unittest.TestCase):

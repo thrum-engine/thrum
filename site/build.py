@@ -26,10 +26,10 @@ from urllib.parse import unquote, urlsplit
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-import sdk_book  # noqa: E402
-import sdk_site  # noqa: E402
-import story  # noqa: E402
-from story import ADDRESS, FACTS, esc  # noqa: E402
+import sdk_book  # noqa: E402 -- sys.path updated above for site and scripts modules
+import sdk_site  # noqa: E402 -- sys.path updated above for site and scripts modules
+import story  # noqa: E402 -- sys.path updated above for site and scripts modules
+from story import ADDRESS, FACTS, esc  # noqa: E402 -- sys.path updated above for site and scripts modules
 
 # Where each part of the book begins: its name and its first chapter.
 PARTS = [
@@ -467,7 +467,8 @@ def sections(file, title, markdown):
     """A chapter cut at its headings, for the search: page, anchor, chapter, heading and plain words."""
     body = sdk_site.render(markdown)[1]
     parts = re.split(r'<h([2-6]) id="([^"]*)">(.*?)<a class="anchor".*?</h\1>', body, flags=re.S)
-    plain = lambda part: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", part))).strip()  # noqa: E731
+    def plain(part):
+        return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", part))).strip()
     page = file[:-3] + ".html"
     found = [[page, "", title, title, plain(re.sub(r"<h1>.*?</h1>", "", parts[0]))]]
     for at in range(1, len(parts), 4):
