@@ -156,8 +156,10 @@ fn a_shared_main_height_map_cannot_cover_an_unrestricted_view_camera() {
         let reference = render(&device, &queue, &prepared);
         // Keep the requested camera, all world data and shading, and lay the maps out round the main
         // camera, which is what a shared height map would be. Everything in view is past the cascades.
-        prepared.shadow.as_mut().expect("Sun shadows").inputs.camera =
-            Vec3::new(40000.0, 1000.0, 0.0);
+        let shadow = prepared.shadow.as_mut().expect("Sun shadows");
+        let far_camera = Vec3::new(40000.0, 1000.0, 0.0);
+        shadow.inputs.camera = far_camera;
+        shadow.inputs.receivers = crate::synthetic::shadow_pool::Receivers::alone(far_camera);
         let shared = render(&device, &queue, &prepared);
         let mut changed = 0;
         let mut max_steps = 0.0_f32;

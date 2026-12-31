@@ -271,7 +271,7 @@ fn stunts() -> Outcome<LiveHost> {
                 },
             );
         });
-    Ok(LiveHost::new(game.test()?, Assets::default(), None)?)
+    Ok(LiveHost::new(game.test()?, Assets::default(), None)?.offscreen())
 }
 
 /// The same scene twice, picture by picture: with the Sun's maps kept, and with every map drawn

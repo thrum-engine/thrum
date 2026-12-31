@@ -18,19 +18,19 @@ fn rain_controls_preserve_the_prepared_yard_and_elapsed_drop_history() {
         assert_eq!(streak_passes(&yard.frame(2.0)), 0);
         let before = yard.host.pipeline_creation_count().expect("creation counters");
         let resources = yard.report.lock().expect("report").resources.clone();
-        let mut clock = 2.0;
-        let mut advance = |yard: &mut support::Fixture, mut ticks: u32| {
+        let clock = std::cell::Cell::new(2.0_f64);
+        let advance = |yard: &mut support::Fixture, mut ticks: u32| {
             // Commit the intermediate history on the real world timeline.
             // Only the endpoint needs Metal to verify the submitted drop counts.
             while ticks > 3 {
-                clock += 3.0 / 60.0;
+                clock.set(clock.get() + 3.0 / 60.0);
                 ticks -= 3;
                 yard.host
-                    .advance_without_rendering(Duration::from_secs_f64(clock))
+                    .advance_without_rendering(Duration::from_secs_f64(clock.get()))
                     .expect("commit rain history without an intermediate view");
             }
-            clock += f64::from(ticks) / 60.0;
-            streak_passes(&yard.frame(clock))
+            clock.set(clock.get() + f64::from(ticks) / 60.0);
+            streak_passes(&yard.frame(clock.get()))
         };
         let rates = || {
             let map = map.lock().expect("display map");
@@ -66,7 +66,24 @@ fn rain_controls_preserve_the_prepared_yard_and_elapsed_drop_history() {
         let paused = rates();
         assert!(paused.1.iter().all(|&rate| rate == 0.0));
         assert_eq!(yard_drops(&yard.report), Some([0; 2]));
-        assert_eq!(report_counts(&yard.report), Some(thrum_water::RainImpactReport::default()));
+        let dry = report_counts(&yard.report).expect("rain report");
+        assert_eq!(
+            (
+                dry.streaks,
+                dry.splashes,
+                dry.rings,
+                dry.moving_streaks,
+                dry.moving_splashes,
+                dry.intercepted,
+            ),
+            (0, 0, 0, 0, 0, 0)
+        );
+        // Once the dry atlas is uploaded for this domain cursor, a repeat frame uploads nothing further.
+        assert_eq!(streak_passes(&yard.frame(clock.get())), 0);
+        assert_eq!(
+            report_counts(&yard.report),
+            Some(thrum_water::RainImpactReport::default())
+        );
 
         yard.parameters(r#"{"rain.enabled":true,"rain.drying":0}"#);
         assert_eq!(advance(&mut yard, 8), 1);

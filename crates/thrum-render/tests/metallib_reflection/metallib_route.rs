@@ -94,7 +94,7 @@ pub(super) fn visibility(device: &wgpu::Device, queue: &wgpu::Queue) {
     );
     let params = buffer(
         device,
-        bytemuck::cast_slice(&[0_u32, 3, 0, 0]),
+        bytemuck::cast_slice(&[0_u32, 3, 0, 0, 0, 0, 0, 0]),
         wgpu::BufferUsages::UNIFORM,
     );
     let dispatch = |pipeline| {
@@ -191,7 +191,7 @@ pub(super) fn diffuse(device: &wgpu::Device, queue: &wgpu::Queue) {
     let dispatch = |pipeline| {
         let output = buffer(
             device,
-            &[0; 160],
+            &[0; 320],
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -303,6 +303,7 @@ mod flow {
         for (label, shared) in [
             ("water parameters", SHARED_FIELD_BYTES),
             ("water query inputs", QUERY_SLOTS * INLET_MODE_BYTES),
+            ("water map records", 272),
         ] {
             let (_, bytes) = resources
                 .iter_mut()

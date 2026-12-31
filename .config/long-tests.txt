@@ -45,7 +45,7 @@ thrum-sim2d it release # piles::sleep::two_thousand_*: a pile of 2,000 poured ci
 # for `./dev quick`, and the repository's check says when one is missing there.
 #
 thrum-render features=creation-counters cpu-later
-thrum-render features=live-shaders it # Reload uses the validation-only device, so the case runs with the CPU tests.
+thrum-render features=live-shaders lib it # Reload uses the validation-only device, and view_history checks live shader resets on the GPU.
 thrum-asset-gpu features=draw-probe,fault-probe it lib
 v1-game features=draw-probe,creation-counters cpu-later lib it
 # Compares the named capabilities using the creation ledger.

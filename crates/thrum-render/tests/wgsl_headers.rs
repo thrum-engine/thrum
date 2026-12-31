@@ -62,7 +62,7 @@ fn observe() {
     vector(view.camera_xyz_time);
     vector(view.pre_exposure_inv_exposure_jitter);
     matrix(view.unjittered_view_proj);
-    vector(vec4f(view.mip_bias,bitcast<f32>(view.jitter_phase),view.hand,bitcast<f32>(view.padding)));
+    vector(vec4f(view.mip_bias,bitcast<f32>(view.jitter_phase),view.hand,bitcast<f32>(view.audience)));
     matrix(view_aux.inverse_view_proj);
     vector(view_aux.viewport_inv_viewport);
     vector(view_aux.near_far);
