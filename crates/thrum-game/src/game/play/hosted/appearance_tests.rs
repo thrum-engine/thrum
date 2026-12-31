@@ -231,7 +231,7 @@ fn retained_sprite_appearance() -> std::result::Result<(), Box<dyn std::error::E
     } = pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
     println!("device={}", capabilities.adapter().name);
     let mut host = Offscreen::new(
-        LiveHost::new(game, assets, cooked)?,
+        LiveHost::new(game, assets, cooked)?.offscreen(),
         &device,
         &capabilities,
         &queue,
@@ -345,7 +345,7 @@ fn prove_replacement_camera(
         .test()?;
     let original = game.character(Player::FIRST)?;
     let mut host = Offscreen::new(
-        LiveHost::new(game, Assets::load(module)?, None)?,
+        LiveHost::new(game, Assets::load(module)?, None)?.offscreen(),
         device,
         capabilities,
         queue,
@@ -474,7 +474,7 @@ fn prove_full_tile_pool(
     assets.verify(&wide)?;
     let room = 8 + 2048 + wide.max_particle_capacity();
     let mut host = Offscreen::new(
-        LiveHost::new(wide, assets, cooked)?,
+        LiveHost::new(wide, assets, cooked)?.offscreen(),
         device,
         capabilities,
         queue,
@@ -515,7 +515,7 @@ fn prove_sparse_extraction(
         .start()?;
     assets.verify(&game)?;
     let mut host = Offscreen::new(
-        LiveHost::new(game, assets, cooked)?,
+        LiveHost::new(game, assets, cooked)?.offscreen(),
         device,
         capabilities,
         queue,

@@ -427,7 +427,7 @@ fn sprite_looks_on_metal() -> Outcome {
     } = pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
     let mut log = format!("device={}\n", capabilities.adapter().name);
     let mut host = Offscreen::new(
-        LiveHost::new(game, assets, cooked)?,
+        LiveHost::new(game, assets, cooked)?.offscreen(),
         &device,
         &capabilities,
         &queue,

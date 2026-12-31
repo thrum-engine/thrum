@@ -154,7 +154,7 @@ fn pictures(
     assets.verify(&game)?;
     let cooked = assets.store.clone().map(Into::into);
     let mut host = Offscreen::new(
-        LiveHost::new(game, assets, cooked)?,
+        LiveHost::new(game, assets, cooked)?.offscreen(),
         &device.device,
         &device.capabilities,
         &device.queue,

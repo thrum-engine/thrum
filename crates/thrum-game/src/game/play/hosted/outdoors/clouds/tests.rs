@@ -160,7 +160,7 @@ fn the_clouds_have_all_their_light_from_the_first_pictures_on_metal()
             scene.sky(Sky::clear().sun(16.0, 118.0));
             scene.camera(Camera3d::looking_at([0.0, 2.0, 7.0], [0.0, 4.5, 0.0]).fov(60.0));
         });
-    let hosted = LiveHost::new(game.test()?, Assets::default(), None)?;
+    let hosted = LiveHost::new(game.test()?, Assets::default(), None)?.offscreen();
     let (device, queue) = (&opened.device, &opened.queue);
     let mut host = Offscreen::new(hosted, device, &opened.capabilities, queue, [320, 180])?;
     host.enable_capture(1)?;

@@ -125,7 +125,7 @@ impl Drawn {
         let device: OpenedDevice =
             pollster::block_on(DeviceRecipe::default().open(&instance, None))?;
         let mut host = Offscreen::new(
-            LiveHost::new(game.test()?, Assets::default(), None)?,
+            LiveHost::new(game.test()?, Assets::default(), None)?.offscreen(),
             &device.device,
             &device.capabilities,
             &device.queue,

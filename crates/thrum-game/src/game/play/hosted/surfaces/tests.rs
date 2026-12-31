@@ -139,7 +139,7 @@ fn a_wall_has_its_pattern_near_and_its_mean_far_off() -> Result<(), Box<dyn std:
                         level.place(wall.clone(), vec3(0, 0, -0.5));
                     });
                 });
-        let hosted = LiveHost::new(game.test()?, Assets::default(), None)?;
+        let hosted = LiveHost::new(game.test()?, Assets::default(), None)?.offscreen();
         let extent = [96, 54];
         let (gpu, capabilities) = (&device.device, &device.capabilities);
         let mut host = Offscreen::new(hosted, gpu, capabilities, &device.queue, extent)?;

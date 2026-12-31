@@ -251,7 +251,7 @@ fn pictures(
     let instance = wgpu::Instance::new(descriptor);
     let recipe = thrum_render::capabilities::DeviceRecipe::default();
     let device = pollster::block_on(recipe.open(&instance, None))?;
-    let hosted = LiveHost::new(game.test()?, super::super::Assets::default(), None)?;
+    let hosted = LiveHost::new(game.test()?, super::super::Assets::default(), None)?.offscreen();
     let (gpu, capabilities) = (&device.device, &device.capabilities);
     let mut host =
         thrum_app::offscreen::Offscreen::new(hosted, gpu, capabilities, &device.queue, extent)?;
