@@ -58,22 +58,6 @@ def cook_store(store, cooker):
     return store
 
 
-def run_mac_arm(output, binary, env, recipe, name, frames, capture):
-    arm = output / f"{recipe}-{name}"
-    arm.mkdir()
-    launch = dict(env, THRUM_RECIPE=recipe, THRUM_V1_FRAMES=str(frames),
-                  THRUM_MAC_TRANSITION=str(arm), THRUM_MAC_TRANSITION_ARM=name)
-    if background_launch.display_metadata(launch):
-        launch["THRUM_WINDOW_REPORT"] = str(arm / "window.jsonl")
-    if capture:
-        launch.update(THRUM_MAC_TRANSITION_TAP=str(arm), THRUM_MAC_TAP="on")
-    with (arm / "game.log").open("w") as log:
-        result = subprocess.run(["/usr/bin/caffeinate", "-d", "-i", "-u", str(binary)],
-                                env=launch, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                                timeout=120, check=False)
-    return arm, result
-
-
 def read_rows(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 

@@ -8,7 +8,8 @@ from pathlib import Path
 import re
 import subprocess
 
-from apple_presentation_common import annotate_display_ticks, mac_binary, read_rows, run_mac_arm
+from apple_presentation import run_mac_arm
+from apple_presentation_common import annotate_display_ticks, mac_binary, read_rows
 from capture_v1_runtime import console_observation
 
 ROOT = Path(__file__).resolve().parents[1]

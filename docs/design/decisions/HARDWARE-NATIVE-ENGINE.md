@@ -87,7 +87,7 @@ completion give a sense of the cost. There was no repeat control to separate it 
 
 The [native host](../../../crates/thrum-game/src/game/crew.rs) counts performance cores on Apple devices and reserves
 two for the caller and presentation. If it finds two or fewer or cannot read the count, it requests no helpers.
-Web games also get none. Two games side by side [split the helpers](../../../crates/thrum-core/src/sim/runtime/executor.rs).
+Web games also get none. Two games side by side [split the helpers](../../../crates/thrum-core/src/sim/executor.rs).
 Four views of one world share one budget. The operating system chooses the cores.
 
 With ten performance cores and four views, eight helpers beat serial rules on the two heavy workloads. Twelve gave

@@ -17,7 +17,7 @@ import v1_simulator_route
 from rust_compiler import CHANNEL
 from apple_presentation_common import (
     COOKED, RECIPE, ROOT, SCALE_STEPS, annotate_display_ticks, cook_store, mac_binary,
-    read_rows, run, run_mac_arm, scale_environment, scale_reference, scale_route,
+    read_rows, run, scale_environment, scale_reference, scale_route,
 )
 
 
@@ -92,6 +92,22 @@ def mac_extent(output, *, window_only=False):
         console_locked='"IOConsoleLocked" = Yes' in console,
         binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
     )
+
+
+def run_mac_arm(output, binary, env, recipe, name, frames, capture):
+    arm = output / f"{recipe}-{name}"
+    arm.mkdir()
+    launch = dict(env, THRUM_RECIPE=recipe, THRUM_V1_FRAMES=str(frames),
+                  THRUM_MAC_TRANSITION=str(arm), THRUM_MAC_TRANSITION_ARM=name)
+    if background_launch.display_metadata(launch):
+        launch["THRUM_WINDOW_REPORT"] = str(arm / "window.jsonl")
+    if capture:
+        launch.update(THRUM_MAC_TRANSITION_TAP=str(arm), THRUM_MAC_TAP="on")
+    with (arm / "game.log").open("w") as log:
+        result = subprocess.run(["/usr/bin/caffeinate", "-d", "-i", "-u", str(binary)],
+                                env=launch, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                timeout=120, check=False)
+    return arm, result
 
 
 def mac_arm(output, binary, env, recipe, name, frames=165, expected_conflict=False, capture=False):
