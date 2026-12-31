@@ -65,7 +65,9 @@ fn plaster(uv: vec2<f32>) -> Raised {
     let broad = fbm(sweep, 5, 3, 0.5, 721u);
     // Each stroke leaves a low ridge where the trowel lifted.
     let strokes = noise(sweep * vec2(1.0, 2.0), 9, 731u);
-    let ridge = pow(1.0 - min(abs(strokes) * 2.2, 1.0), 5.0);
+    let ridge_t = 1.0 - min(abs(strokes) * 2.2, 1.0);
+    let ridge_t2 = ridge_t * ridge_t;
+    let ridge = ridge_t2 * ridge_t2 * ridge_t;
     let fine = fbm(uv, 60, 3, 0.65, 741u);
     let bent = uv + 0.03 * vec2(fbm(uv, 9, 4, 0.55, 751u), fbm(uv, 9, 4, 0.55, 761u));
     let shards = stones(bent, 4, 771u);
@@ -124,14 +126,16 @@ fn wear(uv: vec2<f32>) -> Raised {
 }
 
 fn raised_at(uv: vec2<f32>) -> Raised {
+    var result: Raised;
     switch grain.x {
-        case GRAIN_WOOD: { return wood(uv); }
-        case GRAIN_STONE: { return stone(uv); }
-        case GRAIN_PLASTER: { return plaster(uv); }
-        case GRAIN_CLOTH: { return cloth(uv); }
-        case GRAIN_RUST: { return rust(uv); }
-        default: { return wear(uv); }
+        case GRAIN_WOOD: { result = wood(uv); }
+        case GRAIN_STONE: { result = stone(uv); }
+        case GRAIN_PLASTER: { result = plaster(uv); }
+        case GRAIN_CLOTH: { result = cloth(uv); }
+        case GRAIN_RUST: { result = rust(uv); }
+        default: { result = wear(uv); }
     }
+    return result;
 }
 
 fn spot(at: vec2<i32>) -> u32 {

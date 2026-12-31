@@ -122,7 +122,8 @@ fn pocket_wall(p:AirPlume, id:u32, empty:AirVertex) -> AirVertex {
     let volume = p.centre.w/48.;
     let nominal = min(0.0053,pow(0.2387324*volume*0.11/16.,1./3.));
     let rest = volume - 16.*4.1887902*nominal*nominal*nominal;
-    let bead = nominal*pow(0.105+4.475*pow(chord.w,4.),1./3.);
+    let cw2 = chord.w * chord.w;
+    let bead = nominal*pow(0.105+4.475*cw2*cw2,1./3.);
     let rt = max(bead,AIR_RADIUS);
     let slip = sqrt(9.81*rt+0.0000728/rt)/AIR_RISE;
     let rise = p.shape.z*(select(slip,1.,fine)+0.29*seed.y-1.10);

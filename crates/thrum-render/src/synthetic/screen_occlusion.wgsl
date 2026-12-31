@@ -160,7 +160,8 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
     let point = point_at(pixel, surface.depth);
     // A held thing and the world do not darken each other, for it is not where it is drawn. It is
     // drawn at a quarter of its size, and so are its own creases.
-    let in_hand = length(point) < frame.hand;
+    let hand_sq = frame.hand * frame.hand;
+    let in_hand = dot(point, point) < hand_sq;
     let radius = select(frame.radius, 0.25 * frame.radius, in_hand);
     let right = point_at(pixel + vec2(1.0, 0.0), surface.depth) - point;
     let down = point_at(pixel + vec2(0.0, 1.0), surface.depth) - point;
@@ -194,8 +195,10 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
     let bias_angle = mix(0.08 + 0.16 * grazing, 0.035, undersampled);
     let bias_metres = mix(0.015, 0.0125, undersampled) * radius;
 
-    let slices = array(2u, 3u, 4u)[frame.quality];
-    let steps = array(4u, 5u, 6u)[frame.quality];
+    let quality = min(frame.quality, 2u);
+    let slices = quality + 2u;
+    let steps = quality + 4u;
+    let max_level = i32(textureNumLevels(surfaces)) - 1;
     let seed = fract(f32(texel.x) * 0.75487766 + f32(texel.y) * 0.56984029 + f32(frame.phase % 64u) * 0.61803399);
     var obscurance = 0.0;
     var open = 0.0;
@@ -222,7 +225,7 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
                 let distance = max(1.0, max_step * offset * offset);
                 let sample_pixel = pixel + direction * (distance * f32(side));
                 if any(sample_pixel < vec2(0.0)) || any(sample_pixel >= vec2<f32>(frame.extent)) { continue; }
-                let level = min(i32(textureNumLevels(surfaces)) - 1, i32(clamp(floor(log2(distance)) - 3.0, 0.0, 2.0)));
+                let level = min(max_level, i32(clamp(floor(log2(distance)) - 3.0, 0.0, 2.0)));
                 let sample_texel = clamp(vec2<i32>(sample_pixel) >> vec2<u32>(u32(level + 1)),
                     vec2(0), vec2<i32>(min(textureDimensions(surfaces, level), max(vec2(1u), extent >> vec2<u32>(u32(level))))) - 1);
                 var sample = Surface(0.0, 0u, vec2(0.0));
@@ -241,7 +244,7 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
                 // Reconstruct the texel that supplied the depth. A min-depth
                 // mip interpreted at the requested tap would bend flat slopes.
                 let found = point_at(sample.pixel, sample.depth);
-                if (length(found) < frame.hand) != in_hand { continue; }
+                if (dot(found, found) < hand_sq) != in_hand { continue; }
                 let centre_delta = found - point;
                 let delta = centre_delta - footprint * clamp(dot(centre_delta, footprint), -reach, reach);
                 let span = length(delta);
@@ -259,7 +262,8 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
                 let fresh = mask & ~covered;
                 if fresh == 0u { continue; }
                 // The middle of what the sample covers stands for all of it.
-                let middle = normalize(normalize(vec2(opposite, elevation)) + normalize(vec2(opposite, back)));
+                let mid_angle = 0.5 * (front_angle + back_angle);
+                let middle = vec2(cos(mid_angle), sin(mid_angle));
                 let slice_cosine = dot(vec2(plane_normal, facing), middle);
                 let cosine = max(0.0, mix(slice_cosine, height / max(span, 1e-5), undersampled));
                 // Unfold a sample's normal only when it contributes light. The short taps have

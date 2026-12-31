@@ -151,7 +151,9 @@ fn local_radiance(base: vec3<f32>, metalness: f32, roughness: f32,
         let hv = l+v;
         var h = v;
         if dot(hv,hv)>0.000001 { h = normalize(hv); }
-        let fresnel_power = pow(clamp(1.0-dot(v,h),0.0,1.0),5.0);
+        let fp = clamp(1.0 - dot(v, h), 0.0, 1.0);
+        let fp2 = fp * fp;
+        let fresnel_power = fp2 * fp2 * fp;
         // Up close a softened lamp is a wide light, so its glint on something smooth is wide and faint.
         let wide = select(0.25*sqrt(source.candela.w)/max(distance,0.05),0.0,own);
         let roughness = select(roughness,sqrt(min(1.0,ggx_alpha(roughness)+wide)),wide > 0.0);

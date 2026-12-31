@@ -10,7 +10,8 @@ fn plunge_births(point: vec2<f32>, spacing: f32) -> vec4<f32> {
     for (var i = 0u; i < plunge_sources.count.x; i++) {
         let source = plunge_sources.sources[i];
         let delta = point - source.place_axis.xy;
-        if dot(delta, delta) > pow(2.0 * spacing + max(source.footprint_rate.x, source.footprint_rate.y), 2.0) {
+        let reach = 2.0 * spacing + max(source.footprint_rate.x, source.footprint_rate.y);
+        if dot(delta, delta) > reach * reach {
             continue;
         }
         let across = source.place_axis.zw;

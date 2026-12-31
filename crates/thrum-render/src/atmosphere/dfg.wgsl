@@ -73,7 +73,9 @@ fn dfg_main(@builtin(global_invocation_id) id: vec3<u32>) {
         // VNDF cancels D and the outgoing cosine. This correlated-Smith
         // G2/G1 ratio is bounded by one and remains finite at NoV=0.
         let weight=nol*(nov+sv)/(nol*sv+nov*sl);
-        let fc=pow(1.0-voh,5.0);
+        let f1=1.0-voh;
+        let f2=f1*f1;
+        let fc=f2*f2*f1;
         result+=weight*vec2(1.0-fc,fc);
     }
     // Rejected directions contribute zero; never renormalize by acceptance.

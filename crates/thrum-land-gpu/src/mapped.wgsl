@@ -98,7 +98,9 @@ fn ground_shade_fast(plain: VertexOutput, surface: GroundSurface, front_facing: 
         let hv = light.direction_to_light.xyz + v;
         h = v;
         if dot(hv, hv) > 0.000001 { h = normalize(hv); }
-        fresnel_power = surface_sheen * pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
+        let fp = clamp(1.0 - dot(v, h), 0.0, 1.0);
+        let fp2 = fp * fp;
+        fresnel_power = surface_sheen * (fp2 * fp2 * fp);
     }
     let rained = ground_wet_surface(plain.world_position, plain.normal, surface_base, metalness,
         roughness, n, world_dx, world_dy);

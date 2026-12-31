@@ -18,7 +18,9 @@ fn late_surface(base: vec3<f32>, roughness: f32, pixel: vec4<f32>, at: vec3<f32>
     let v = normalize(view.camera_xyz_time.xyz - at);
     let l = light.direction_to_light.xyz;
     let h = normalize(l + v + vec3(0.0, 1e-6, 0.0));
-    let fresnel_power = pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
+    let fp = clamp(1.0 - dot(v, h), 0.0, 1.0);
+    let fp2 = fp * fp;
+    let fresnel_power = fp2 * fp2 * fp;
     let receiver = ShadowReceiver(at, dx, dy, normal);
     var sun = vec3(0.0);
     if dot(normal, l) > 0.0 {

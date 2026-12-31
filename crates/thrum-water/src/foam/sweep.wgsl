@@ -98,7 +98,8 @@ fn hull_sweep(hull: FoamHull, at: vec2<f32>, current: vec2<f32>, ambient: vec2<f
         // Skin friction with Cf about 0.0035 over four half-lengths
         // times half-beam. Cap at 14% of reported drag and normalise
         // the two side profiles even where they overlap at the stem.
-        let shear = 7. * pow(length(relative), 3.) * extent.x * half_beam;
+        let rel_sq = dot(relative, relative);
+        let shear = 7. * rel_sq * sqrt(rel_sq) * extent.x * half_beam;
         let work = min(0.14 * hull.extent_rate.z, shear);
         let width2 = half_beam * half_beam + filter2;
         let slip = work * inverseSqrt(3.14159265 * width2) / (4. * extent.x * HULL_FILM_WORK);

@@ -104,8 +104,10 @@ fn sunshower_rain_rim(at: vec3<f32>) -> vec3<f32> {
     let from_eye = normalize(at - view.camera_xyz_time.xyz);
     let cos_sun = dot(from_eye, light.direction_to_light.xyz);
     let rain_atten = 1.0 - 0.65 * smoothstep(0.35, 0.95, rain_w);
+    let cs = max(cos_sun, 0.0);
+    let cs2 = cs * cs;
     let direct_lift = max(rain_atten - (1.0 - 0.85 * rain_w), 0.0)
-        * (0.06 + 0.5 * pow(max(cos_sun, 0.0), 6.0));
+        * (0.06 + 0.5 * (cs2 * cs2 * cs2));
     let mie = min(4.0 * HALF_TURN * hg_phase(cos_sun, 0.65), 4.5);
     let rim = (0.08 + 0.36 * mie) * rain_atten;
     let seen = late_point_seen(at);
@@ -120,7 +122,8 @@ fn sky_light(at: vec3<f32>) -> vec3<f32> {
     let cos_sun = dot(from_eye, light.direction_to_light.xyz);
     let sun_fwd = max(cos_sun, 0.0);
     let sun_up = max(light.direction_to_light.y, 0.0);
-    let rain_phase = 0.06 + 0.5 * pow(sun_fwd, 6.0);
+    let s2 = sun_fwd * sun_fwd;
+    let rain_phase = 0.06 + 0.5 * s2 * s2 * s2;
     let dust_drive = clamp(falls.medium.y, 0.0, 1.0);
     let snow_drive = clamp(
         max(smoothstep(0.0, 0.25, falls.snow_goes.w), smoothstep(0.30, 0.55, falls.medium.z)),

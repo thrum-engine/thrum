@@ -6,7 +6,7 @@
         light+=sunlight*min(48.,sun_glint);
     } else {
         let h=normalize(l+v);let nh=max(dot(n,h),0.0);let nl=max(dot(n,l),0.0);
-        let a2=pow(roughness,4.0);let d=a2/(3.14159265*pow(nh*nh*(a2-1.0)+1.0,2.0));
+        let r2=roughness*roughness;let a2=r2*r2;let denom=nh*nh*(a2-1.0)+1.0;let d=a2/(3.14159265*denom*denom);
         let gv=2.0*nv/(nv+sqrt(a2+(1.0-a2)*nv*nv));
         let gl=2.0*nl/(nl+sqrt(a2+(1.0-a2)*nl*nl));
         let fh=water_fresnel(max(dot(v,h),0.0));
@@ -14,7 +14,8 @@
         // Broaden the capillary lobe at grazing illumination so it
         // resolves the curved front over several pixels.
         let wide = max(a2, mix(0.0169, 0.0324, low_sun));
-        let wd = wide / (3.14159265 * pow(nh*nh*(wide-1.0)+1.0, 2.0));
+        let wdenom = nh*nh*(wide-1.0)+1.0;
+        let wd = wide / (3.14159265 * wdenom * wdenom);
         let wg_v = 2.0*nv / (nv + sqrt(wide + (1.0-wide)*nv*nv));
         let wg_l = 2.0*nl / (nl + sqrt(wide + (1.0-wide)*nl*nl));
         glint = mix(glint, wd*wg_v*wg_l*fh/(4.0*nv+0.00001), mix(0.36, 0.70, low_sun));

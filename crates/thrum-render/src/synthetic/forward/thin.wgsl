@@ -25,7 +25,9 @@ fn direct_brdf_translucent(base: vec3<f32>, metalness: f32, roughness: f32, n: v
     let ci_far = -ci;
     if t <= 0.0 || ci_far <= 0.0 { return vec3(0.0); }
     let f0 = mix(vec3(0.04), base, metalness);
-    let fresnel_far = f0 + (vec3(1.0) - f0) * pow(clamp(1.0 - ci_far, 0.0, 1.0), 5.0);
+    let fp_far = clamp(1.0 - ci_far, 0.0, 1.0);
+    let fp_far2 = fp_far * fp_far;
+    let fresnel_far = f0 + (vec3(1.0) - f0) * (fp_far2 * fp_far2 * fp_far);
     return t * (1.0 - metalness) * (vec3(1.0) - fresnel_far) * transmission.rgb * base / 3.14159265359 * ci_far * irradiance;
 }
 fn surface_brdf(base: vec3f, metalness: f32, roughness: f32, n: vec3f,

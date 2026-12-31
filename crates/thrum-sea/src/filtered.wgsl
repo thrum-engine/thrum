@@ -13,13 +13,15 @@ fn displacement_high(value:vec3<f32>)->vec3<f32> {
     return select(vec3(0.0),high,abs(value)>=vec3(0.00006103515625));
 }
 fn plane(f:Field,c:u32)->vec4<f32> {
+    var result: vec4<f32>;
     switch c {
-        case 0u:{return vec4(displacement_high(f.displacement.xyz),f.displacement.w);}
-        case 1u:{return f.slope;}
-        case 2u:{return f.velocity;}
-        case 3u:{return vec4(f.slope.x*f.slope.x,f.slope.x*f.slope.y,f.slope.y*f.slope.y,f.velocity.w);}
-        default:{return vec4(f.displacement.w*f.displacement.w,f.displacement.xyz-displacement_high(f.displacement.xyz));}
+        case 0u:{result=vec4(displacement_high(f.displacement.xyz),f.displacement.w);}
+        case 1u:{result=f.slope;}
+        case 2u:{result=f.velocity;}
+        case 3u:{result=vec4(f.slope.x*f.slope.x,f.slope.x*f.slope.y,f.slope.y*f.slope.y,f.velocity.w);}
+        default:{result=vec4(f.displacement.w*f.displacement.w,f.displacement.xyz-displacement_high(f.displacement.xyz));}
     }
+    return result;
 }
 @compute @workgroup_size(8,8)
 fn pack(@builtin(global_invocation_id) id:vec3<u32>) {

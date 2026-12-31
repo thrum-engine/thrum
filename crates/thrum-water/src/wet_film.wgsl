@@ -89,8 +89,10 @@ fn standing_film(pixel: vec2<f32>, ground: vec3<f32>, normal: vec3<f32>, wet: Gr
     let sun = environment_sun_direction();
     let half_ray = normalize(sun + v);
     let alignment = max(0.0, dot(n, half_ray));
-    let a2 = max(0.0025, pow(r, 4.0));
-    let distribution = a2 / (3.14159265 * pow(1.0 + alignment * alignment * (a2 - 1.0), 2.0));
+    let r2 = r * r;
+    let a2 = max(0.0025, r2 * r2);
+    let denom = 1.0 + alignment * alignment * (a2 - 1.0);
+    let distribution = a2 / (3.14159265 * denom * denom);
     let incidence = max(0.0, dot(n, sun));
     let glint = min(3.0, distribution * incidence / max(0.06, 4.0 * facing));
     light += water_sun(ground) * (glint * point_sun_visibility(ground));

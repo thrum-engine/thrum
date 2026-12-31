@@ -77,5 +77,8 @@
     let crest_light=(1.-fresnel)*fraction*crest;
     light+=incident*water.scatter.rgb*crest_light;
     // The Sun lights the crest even when the profile has no gathered optics.
-    let forward = pow(max(dot(l, -v), 0.0), 8.0);
+    let fwd1 = max(dot(l, -v), 0.0);
+    let fwd2 = fwd1 * fwd1;
+    let fwd4 = fwd2 * fwd2;
+    let forward = fwd4 * fwd4;
     light += crest_light * sunlight * vec3(0.024, 0.11, 0.088) * (forward * low_sun);

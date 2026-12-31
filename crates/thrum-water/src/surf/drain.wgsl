@@ -3,11 +3,13 @@
 // like a non-finite float.
 fn swash_record(first: u32, at: u32) -> vec4<u32> {
     let v = surf_cache[first + at / 3u];
+    var record: vec4<u32>;
     switch at % 3u {
-        case 0u: { return v.current; }
-        case 1u: { return v.previous; }
-        default: { return vec4(v.film, v.unresolved_throw); }
+        case 0u: { record = v.current; }
+        case 1u: { record = v.previous; }
+        default: { record = vec4(v.film, v.unresolved_throw); }
     }
+    return record;
 }
 
 // Find the most recent wet step at or before this point on the circle.

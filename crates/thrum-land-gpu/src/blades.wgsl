@@ -444,7 +444,9 @@ fn grass_shade(input: GrassOutput, shadowed: bool) -> FragmentOutput {
         } else {
             var blade_lit = vec3(0.0);
             if shade_far < 0.995 {
-                let fresnel = pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0) * 0.5
+                let fp = clamp(1.0 - dot(v, h), 0.0, 1.0);
+                let fp2 = fp * fp;
+                let fresnel = (fp2 * fp2 * fp) * 0.5
                     * (1.0 - 0.85 * winter_amt);
                 blade_lit = direct_brdf(colour, 0.0, rough, normal, sun, v, arrives, h, fresnel);
                 // Edge on, a small mirror would throw back the whole Sun, which no soft blade does.

@@ -180,7 +180,9 @@ fn evaluate_weather_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, met
                 if ci > 0.0 {
                     let hv_d = l_flash + v;
                     let h_d = select(v, normalize(hv_d), dot(hv_d, hv_d) > 1e-6);
-                    let fp_d = pow(clamp(1.0 - dot(v, h_d), 0.0, 1.0), 5.0);
+                    let fp_d1 = clamp(1.0 - dot(v, h_d), 0.0, 1.0);
+                    let fp_d2 = fp_d1 * fp_d1;
+                    let fp_d = fp_d2 * fp_d2 * fp_d1;
                     let fresnel_d = f0 + (vec3(1.0) - f0) * fp_d;
                     let diffuse_flash = (1.0 - metalness) * (vec3(1.0) - fresnel_d) * base
                         * (ci / 3.14159265) * flash_rad;
@@ -203,7 +205,9 @@ fn evaluate_weather_light(at: vec3<f32>, facing: vec3<f32>, base: vec3<f32>, met
                     if ci_spec > 0.0 {
                         let hv_s = l_spec + v;
                         let h_spec = select(v, normalize(hv_s), dot(hv_s, hv_s) > 1e-6);
-                        let fp_spec = pow(clamp(1.0 - dot(v, h_spec), 0.0, 1.0), 5.0);
+                        let fp_s1 = clamp(1.0 - dot(v, h_spec), 0.0, 1.0);
+                        let fp_s2 = fp_s1 * fp_s1;
+                        let fp_spec = fp_s2 * fp_s2 * fp_s1;
                         let fresnel_spec = f0 + (vec3(1.0) - f0) * fp_spec;
                         let full_brdf = direct_brdf(
                             base, metalness, max(roughness, 0.08), n, l_spec, v, flash_rad, h_spec, fp_spec

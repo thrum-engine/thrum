@@ -89,18 +89,21 @@ fn ground_z_side(place: GroundPlace) -> GroundSide {
 // How much of a point each side of the world lays a picture on: x, the top and z. A picture laid
 // from above alone is drawn out down a cliff.
 fn ground_sides(normal: vec3<f32>) -> vec3<f32> {
-    let near = pow(abs(normal), vec3(6.0));
+    let n2 = normal * normal;
+    let near = n2 * n2 * n2;
     let share = max(near / (near.x + near.y + near.z) - 0.08, vec3(0.0));
     return share / (share.x + share.y + share.z);
 }
 
 // Heights that rise along one side's two ways, as what they take from the ground's normal.
 fn ground_bends(rise: vec2<f32>, normal: vec3<f32>, side: u32) -> vec3<f32> {
+    var bent: vec3<f32>;
     switch side {
-        case 0u: { return vec3(0.0, rise.y, rise.x) * abs(normal.x); }
-        case 1u: { return vec3(rise.x, 0.0, rise.y) * normal.y; }
-        default: { return vec3(rise.x, rise.y, 0.0) * abs(normal.z); }
+        case 0u: { bent = vec3(0.0, rise.y, rise.x) * abs(normal.x); }
+        case 1u: { bent = vec3(rise.x, 0.0, rise.y) * normal.y; }
+        default: { bent = vec3(rise.x, rise.y, 0.0) * abs(normal.z); }
     }
+    return bent;
 }
 
 struct GroundPicture {

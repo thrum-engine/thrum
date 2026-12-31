@@ -268,7 +268,7 @@ impl Visibility {
     pub(crate) fn encode(&self, pass: &mut wgpu::ComputePass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(2, &self.group, &[]);
-        pass.dispatch_workgroups(GRID[0] / 8, GRID[1] / 6, 1);
+        pass.dispatch_workgroups(GRID[0].div_ceil(8), GRID[1].div_ceil(8), 1);
     }
 
     pub(crate) fn copy(&mut self, encoder: &mut wgpu::CommandEncoder) {

@@ -64,7 +64,8 @@ fn wake_reading(stocks: vec4<f32>, point: vec2<f32>, current: vec2<f32>, ambient
         let centre = hull.location_axis.xy - bitcast<f32>(foam_settings.window.w) * hull.velocity.xy;
         let at = point - centre;
         drift += propeller_wash(hull, at, current, footprint).xy;
-        if hull.extent_rate.z > 0. && dot(at, at) <= pow(5. + hull.extent_rate.x, 2.) {
+        let reach = 5. + hull.extent_rate.x;
+        if hull.extent_rate.z > 0. && dot(at, at) <= reach * reach {
             let axis = hull.location_axis.zw;
             let side = vec2(-axis.y, axis.x);
             let local = vec2(dot(at, axis), dot(at, side));

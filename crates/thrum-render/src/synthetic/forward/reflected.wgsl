@@ -11,7 +11,9 @@ fn plain_gloss(base: vec3f, metalness: f32, roughness: f32, n: vec3f, v: vec3f,
         ao: f32, world_position: vec3f, pixel_position: vec4f) -> vec3f {
     let nov = max(dot(n, v), 0.0);
     let f0 = mix(vec3(0.04), base, metalness);
-    let fresnel = f0 + (vec3(1.0) - f0) * pow(1.0 - nov, 5.0);
+    let f1 = 1.0 - nov;
+    let f2 = f1 * f1;
+    let fresnel = f0 + (vec3(1.0) - f0) * (f2 * f2 * f1);
     let ssr = reflected_light(world_position, n, v, reflect(-v,n), roughness, pixel_position);
     return ao * ssr.a * ssr.rgb * fresnel;
 }

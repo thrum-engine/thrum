@@ -61,18 +61,19 @@ fn swept_births(hull: FoamHull, local: vec2<f32>, current: vec2<f32>, ambient: v
 fn hull_births(point: vec2<f32>, ambient: vec2<f32>, orbital: vec2<f32>, spacing: f32,
                drift: ptr<function, vec2<f32>>) -> vec4<f32> {
     let current = ambient + orbital;
+    // A fixed obstruction sheds on the downstream side of the current.
+    // Moving hulls retain their contact and stern sources.
+    let passing = ambient + orbital
+        * smoothstep(LAPPING_SPEEDS.x, LAPPING_SPEEDS.y, length(orbital));
+    let flow = length(passing);
     var rates = vec4(0.0);
     for (var index = 0u; index < foam_settings.banks.z; index++) {
         let hull = foam_settings.hulls[index];
         let at = point - hull.location_axis.xy + 0.5 * foam_settings.time_wind.x * hull.velocity.xy;
         let ext = hull.extent_rate.xy;
-        if dot(at, at) > pow(5.0 + ext.x, 2.0) { continue; }
+        let reach = 5.0 + ext.x;
+        if dot(at, at) > reach * reach { continue; }
         rates += jet_births(hull, at, current, spacing, drift);
-        // A fixed obstruction sheds on the downstream side of the current.
-        // Moving hulls retain their contact and stern sources.
-        let passing = ambient + orbital
-            * smoothstep(LAPPING_SPEEDS.x, LAPPING_SPEEDS.y, length(orbital));
-        let flow = length(passing);
         let fixed = all(hull.velocity.xy == vec2(0.0));
         if fixed && flow > 0.0 {
             let downstream = passing / flow;
@@ -80,7 +81,8 @@ fn hull_births(point: vec2<f32>, ambient: vec2<f32>, orbital: vec2<f32>, spacing
             let across = dot(at, vec2(-downstream.y, downstream.x));
             let behind = along - ext.x * 0.5;
             if behind > 0.0 {
-                let core = exp(-0.85 * behind - pow(across / (ext.y + 0.14 * behind), 2.0));
+                let span = across / (ext.y + 0.14 * behind);
+                let core = exp(-0.85 * behind - span * span);
                 let contact = 1.0 + 0.85 * exp(-3.2 * behind);
                 let birth = min(3.3, 1.45 * flow * flow) * core * contact;
                 rates += vec4(HULL_AIR_SHARE, 0.72, 0.0, 0.14) * birth;
@@ -98,7 +100,8 @@ fn hull_births(point: vec2<f32>, ambient: vec2<f32>, orbital: vec2<f32>, spacing
         let edge = length(local / (ext + spacing * 0.25));
         let contact = exp(-16.0 * (edge - 0.85) * (edge - 0.85)) * speed * speed;
         let aft = max(0.0, -local.x - ext.x * 0.7);
-        let stern = select(0.0, exp(-0.85 * aft - pow(local.y / (ext.y + 0.35 + aft * 0.13), 2.0)), aft >= 0.0);
+        let aft_span = local.y / (ext.y + 0.35 + aft * 0.13);
+        let stern = select(0.0, exp(-0.85 * aft - aft_span * aft_span), aft >= 0.0);
         let work = select(0.0, max(0.0, hull.extent_rate.z - 25.0) * 0.00016 * stern, local.x <= -ext.x * 0.7);
         // These are swept-area rates too. Keep the same cost for a
         // submerged air column with or without a propeller.

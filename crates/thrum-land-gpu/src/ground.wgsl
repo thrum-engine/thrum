@@ -84,12 +84,14 @@ const GROUND_CORNERS: u32 = 1089u;
 fn ground_grid(index: u32, side: u32) -> vec2<i32> {
     if index < GROUND_CORNERS { return vec2<i32>(i32(index % 33u), i32(index / 33u)); }
     let along = i32((index - GROUND_CORNERS) % 33u);
+    var grid: vec2<i32>;
     switch side {
-        case 0u: { return vec2(32 - along, 0); }
-        case 1u: { return vec2(along, 32); }
-        case 2u: { return vec2(0, along); }
-        default: { return vec2(32, 32 - along); }
+        case 0u: { grid = vec2(32 - along, 0); }
+        case 1u: { grid = vec2(along, 32); }
+        case 2u: { grid = vec2(0, along); }
+        default: { grid = vec2(32, 32 - along); }
     }
+    return grid;
 }
 
 fn ground_point(index: u32, square: GroundPatch) -> GroundPoint {

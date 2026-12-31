@@ -86,29 +86,33 @@ fn sprite_corner(index: u32, instance: u32, angle: f32) -> Vertex {
 }
 
 fn nearest(sheet: u32, texel: vec2<i32>, page: i32) -> vec4<f32> {
+    var colour: vec4<f32>;
     switch sheet {
-        case 0u: { return textureLoad(sheet0, texel, page, 0); }
-        case 1u: { return textureLoad(sheet1, texel, page, 0); }
-        case 2u: { return textureLoad(sheet2, texel, page, 0); }
-        case 3u: { return textureLoad(sheet3, texel, page, 0); }
-        case 4u: { return textureLoad(sheet4, texel, page, 0); }
-        case 5u: { return textureLoad(sheet5, texel, page, 0); }
-        case 6u: { return textureLoad(sheet6, texel, page, 0); }
-        default: { return textureLoad(sheet7, texel, page, 0); }
+        case 0u: { colour = textureLoad(sheet0, texel, page, 0); }
+        case 1u: { colour = textureLoad(sheet1, texel, page, 0); }
+        case 2u: { colour = textureLoad(sheet2, texel, page, 0); }
+        case 3u: { colour = textureLoad(sheet3, texel, page, 0); }
+        case 4u: { colour = textureLoad(sheet4, texel, page, 0); }
+        case 5u: { colour = textureLoad(sheet5, texel, page, 0); }
+        case 6u: { colour = textureLoad(sheet6, texel, page, 0); }
+        default: { colour = textureLoad(sheet7, texel, page, 0); }
     }
+    return colour;
 }
 
 fn filtered(sheet: u32, texel: vec2<f32>, page: i32, lod: f32) -> vec4<f32> {
+    var colour: vec4<f32>;
     switch sheet {
-        case 0u: { return textureSampleLevel(sheet0, filtering, texel / vec2<f32>(textureDimensions(sheet0)), page, lod); }
-        case 1u: { return textureSampleLevel(sheet1, filtering, texel / vec2<f32>(textureDimensions(sheet1)), page, lod); }
-        case 2u: { return textureSampleLevel(sheet2, filtering, texel / vec2<f32>(textureDimensions(sheet2)), page, lod); }
-        case 3u: { return textureSampleLevel(sheet3, filtering, texel / vec2<f32>(textureDimensions(sheet3)), page, lod); }
-        case 4u: { return textureSampleLevel(sheet4, filtering, texel / vec2<f32>(textureDimensions(sheet4)), page, lod); }
-        case 5u: { return textureSampleLevel(sheet5, filtering, texel / vec2<f32>(textureDimensions(sheet5)), page, lod); }
-        case 6u: { return textureSampleLevel(sheet6, filtering, texel / vec2<f32>(textureDimensions(sheet6)), page, lod); }
-        default: { return textureSampleLevel(sheet7, filtering, texel / vec2<f32>(textureDimensions(sheet7)), page, lod); }
+        case 0u: { colour = textureSampleLevel(sheet0, filtering, texel / vec2<f32>(textureDimensions(sheet0)), page, lod); }
+        case 1u: { colour = textureSampleLevel(sheet1, filtering, texel / vec2<f32>(textureDimensions(sheet1)), page, lod); }
+        case 2u: { colour = textureSampleLevel(sheet2, filtering, texel / vec2<f32>(textureDimensions(sheet2)), page, lod); }
+        case 3u: { colour = textureSampleLevel(sheet3, filtering, texel / vec2<f32>(textureDimensions(sheet3)), page, lod); }
+        case 4u: { colour = textureSampleLevel(sheet4, filtering, texel / vec2<f32>(textureDimensions(sheet4)), page, lod); }
+        case 5u: { colour = textureSampleLevel(sheet5, filtering, texel / vec2<f32>(textureDimensions(sheet5)), page, lod); }
+        case 6u: { colour = textureSampleLevel(sheet6, filtering, texel / vec2<f32>(textureDimensions(sheet6)), page, lod); }
+        default: { colour = textureSampleLevel(sheet7, filtering, texel / vec2<f32>(textureDimensions(sheet7)), page, lod); }
     }
+    return colour;
 }
 
 fn coverage_coordinate(texel: vec2<f32>, footprint: vec2<f32>) -> vec2<f32> {
@@ -138,8 +142,8 @@ struct AxisSamples {
 
 fn widened_axis(point: f32, width: f32, strength: f32) -> AxisSamples {
     let scale = 1.0 / width;
-    let radius = min(SPRITE_PIXEL_FILTER_RADIUS, (0.5 + strength * 20.0 *
-        pow(clamp((scale - 1.0) * (2.0 - scale), 0.0, 0.25), 2.0)) * width) - 0.5 * width;
+    let bend = clamp((scale - 1.0) * (2.0 - scale), 0.0, 0.25);
+    let radius = min(SPRITE_PIXEL_FILTER_RADIUS, (0.5 + strength * 20.0 * (bend * bend)) * width) - 0.5 * width;
     if radius < 0.0001 {
         let linear = coverage_coordinate(vec2(point), vec2(width)).x;
         return AxisSamples(vec2(linear), 0.0);

@@ -210,7 +210,9 @@ if im > 0.004 || ie > 0.004 {
     * ((0.048 + 0.028 * shore_nuc) * mic * (1.0 - 0.7 * md));
    ni = normalize(vec3(mn.x, 1.0, mn.y));
   }
-  let ifres = 0.020 + 0.980 * pow(1.0 - max(dot(ni, v), 0.0), 5.0);
+  let if1 = 1.0 - max(dot(ni, v), 0.0);
+  let if2 = if1 * if1;
+  let ifres = 0.020 + 0.980 * (if2 * if2 * if1);
   let frost_r = (0.085 * smoothstep(0.40, 0.86, crystal_grain) + 0.065 * shore_nuc * crystal_grain) * mic * (1.0 - 0.65 * md);
   let ri = clamp(0.10 + 0.26 * cf + 0.24 * ie + frost_r, 0.09, 0.56);
   let a2 = ri * ri * ri * ri; let nh = max(dot(ni, hi), 0.0); let dn = nh * nh * (a2 - 1.0) + 1.0;

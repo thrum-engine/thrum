@@ -1283,6 +1283,84 @@ def check_file_line_limits(root, paths):
     return errors
 
 
+WGSL_POW_SMALL_CONST = re.compile(
+    r"\bpow\s*\([^;{}]+,\s*(?:0\.5|2\.0*|3\.0*|4\.0*|5\.0*|6\.0*|8\.0*)f?\s*\)"
+)
+
+
+def strip_wgsl_comments(text):
+    """Mask WGSL line and nested block comments while keeping line numbers."""
+    out = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                out[i] = " "
+                i += 1
+        elif text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+            depth = 1
+            out[i] = out[i + 1] = " "
+            i += 2
+            while i < n and depth > 0:
+                if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    out[i] = out[i + 1] = " "
+                    i += 2
+                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    out[i] = out[i + 1] = " "
+                    i += 2
+                else:
+                    if text[i] != "\n":
+                        out[i] = " "
+                    i += 1
+        else:
+            i += 1
+    return "".join(out)
+
+
+def check_wgsl_perf(root, paths):
+    """Guard against WGSL shader performance cliffs in crates/:
+    - returning inside a switch case (slows Chrome/Metal shaders ~1.9x across all pixels)
+    - pow(x, small integer/half constant) where multiplies or sqrt avoid SFU exp2/log2
+    """
+    errors = []
+    for relative in paths:
+        if not relative.startswith("crates/") or not relative.endswith(".wgsl"):
+            continue
+        target = root / relative
+        if not target.is_file():
+            continue
+        code = strip_wgsl_comments(target.read_text(encoding="utf-8", errors="replace"))
+        brace_depth = 0
+        switch_depths = []
+        pending_switch = False
+        for lineno, line in enumerate(code.splitlines(), 1):
+            if re.search(r"\bswitch\b", line):
+                pending_switch = True
+            if switch_depths and re.search(r"\breturn\b", line):
+                errors.append(
+                    f"{relative}:{lineno}: avoid `return` inside a `switch` case; assign a local variable and return after the switch"
+                )
+            if WGSL_POW_SMALL_CONST.search(line):
+                errors.append(
+                    f"{relative}:{lineno}: avoid `pow(x, small_const)` in WGSL; use multiplications or `sqrt`"
+                )
+            for ch in line:
+                if ch == "{":
+                    brace_depth += 1
+                    if pending_switch:
+                        switch_depths.append(brace_depth)
+                        pending_switch = False
+                elif ch == "}":
+                    if switch_depths and switch_depths[-1] == brace_depth:
+                        switch_depths.pop()
+                    brace_depth = max(0, brace_depth - 1)
+                elif ch == ";":
+                    pending_switch = False
+    return errors
+
+
 def check_script_cycles(root, files):
     """Forbid circular imports among Python modules in scripts/."""
     scripts = [script for script in files if script.parent == root / "scripts" and script.suffix == ".py"]
@@ -1468,6 +1546,7 @@ def only(paths):
     if any(path.startswith("scripts/") for path in paths):
         errors += check_script_boundaries(ROOT, files)
     errors += check_file_line_limits(ROOT, files)
+    errors += check_wgsl_perf(ROOT, files)
     errors += ported.check(ROOT, known)
     rust = [ROOT / path for path in files if path.endswith(".rs") and path.startswith(RUST_ROOTS)]
     errors += check_rust_layout(ROOT, rust, sources.test_only)[0]
@@ -1544,6 +1623,7 @@ def main():
     errors += check_script_cycles(ROOT, scripts)
     errors += check_script_boundaries(ROOT, known)
     errors += check_file_line_limits(ROOT, known)
+    errors += check_wgsl_perf(ROOT, known)
     errors += check_engine_names(ROOT, read=facts.read)
     rust = rust_files(ROOT)
     layout_errors, notes = check_rust_layout(ROOT, rust, sources.test_only, read=facts.read)

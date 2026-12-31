@@ -14,6 +14,8 @@ fn field_colour(field:u32,uv:vec2<f32>)->vec4<f32> {
     let weather_pixel=vec2<i32>(uv*vec2<f32>(textureDimensions(weather_columns)));
     let column=textureLoad(weather_columns,weather_pixel,0,0);
     var value=0.0;
+    var override_colour=vec3(0.0);
+    var has_override=false;
     switch field {
         case 1u: { value=column.z; }
         case 2u: { value=column.w; }
@@ -25,7 +27,8 @@ fn field_colour(field:u32,uv:vec2<f32>)->vec4<f32> {
             if cloud.density_profile.y>0.0 {
                 let placed=textureLoad(placed_columns,weather_pixel,1,0);
                 if placed.x>0.0 {
-                    return field_scene_colour(0.30+0.70*fract(placed.x*vec3(0.618,0.414,0.732)));
+                    override_colour=0.30+0.70*fract(placed.x*vec3(0.618,0.414,0.732));
+                    has_override=true;
                 }
             }
         }
@@ -50,7 +53,7 @@ fn field_colour(field:u32,uv:vec2<f32>)->vec4<f32> {
         default: {}
     }
     let heat=mix(vec3(0.012,0.025,0.085),vec3(1.0,0.72,0.12),clamp(value,0.0,1.0));
-    return field_scene_colour(heat);
+    return field_scene_colour(select(heat,override_colour,has_override));
 }
 
 struct FieldVertex {

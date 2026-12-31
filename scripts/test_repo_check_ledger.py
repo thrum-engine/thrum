@@ -517,3 +517,38 @@ class StructuralGuardrails(unittest.TestCase):
             self.assertEqual(len(errors), 2, errors)
             self.assertTrue(any("scripts/bad.mjs:1:" in e for e in errors))
             self.assertTrue(any("scripts/bad.py:1:" in e for e in errors))
+
+    def test_wgsl_perf_rejects_switch_early_return_and_small_const_pow(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "crates/demo/src").mkdir(parents=True)
+            bad = root / "crates/demo/src/bad.wgsl"
+            good = root / "crates/demo/src/good.wgsl"
+            bad.write_text(
+                "fn f(k: u32, x: f32) -> f32 {\n"
+                "    switch k {\n"
+                "        case 0u: { return pow(x, 2.0); }\n"
+                "        default: { return 1.0; }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            good.write_text(
+                "fn f(k: u32, x: f32) -> f32 {\n"
+                "    // switch k { case 0u: { return pow(x, 2.0); } }\n"
+                "    var out = 1.0;\n"
+                "    switch k {\n"
+                "        case 0u: { out = x * x; }\n"
+                "        default: { out = pow(x, 0.75); }\n"
+                "    }\n"
+                "    return out;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            errors = repo_check.check_wgsl_perf(
+                root, ["crates/demo/src/bad.wgsl", "crates/demo/src/good.wgsl"]
+            )
+            self.assertEqual(len(errors), 3, errors)
+            self.assertTrue(any("bad.wgsl:3: avoid `return` inside a `switch`" in e for e in errors))
+            self.assertTrue(any("bad.wgsl:3: avoid `pow(x, small_const)`" in e for e in errors))
+            self.assertTrue(any("bad.wgsl:4: avoid `return` inside a `switch`" in e for e in errors))

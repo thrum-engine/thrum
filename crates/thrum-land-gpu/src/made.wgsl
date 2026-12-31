@@ -220,15 +220,17 @@ fn crags(uv: vec2<f32>) -> vec2<f32> {
 }
 
 fn soil(uv: vec2<f32>) -> Made {
+    var result: Made;
     switch made.kind {
-        case 0u: { return grass(uv); }
-        case 1u: { return rock(uv); }
-        case 2u: { return mud(uv); }
-        case 3u: { return snow(uv); }
-        case 4u: { return sand(uv); }
-        case 5u: { return gravel(uv); }
-        default: { return varies(uv); }
+        case 0u: { result = grass(uv); }
+        case 1u: { result = rock(uv); }
+        case 2u: { result = mud(uv); }
+        case 3u: { result = snow(uv); }
+        case 4u: { result = sand(uv); }
+        case 5u: { result = gravel(uv); }
+        default: { result = varies(uv); }
     }
+    return result;
 }
 
 // How high its height map goes, in metres.
