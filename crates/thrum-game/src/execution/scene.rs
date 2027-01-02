@@ -157,6 +157,11 @@ impl Plan {
             }
         }
         self.enter.insert(at, entering.remove(0));
+        if let Some((position, _)) = &mut self.player_spawn
+            && *position >= at
+        {
+            *position += 1;
+        }
         self.main.insert(at, (None, keeping.remove(0)));
     }
 

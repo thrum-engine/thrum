@@ -618,10 +618,15 @@ impl<G: TickGame> GameRuntime<G> {
             .timeline
             .successor()
             .ok_or(RuntimeError::RuntimeExhausted)?;
+        let following_revision = self
+            .next_revision
+            .checked_add(1)
+            .ok_or(RuntimeError::RuntimeExhausted)?;
         self.world.restore(&capture.world)?;
         self.tick = capture.tick;
         self.timeline = following_timeline;
-        self.revision = capture.revision;
+        self.revision = self.next_revision;
+        self.next_revision = following_revision;
         self.world.begin_tick();
         self.structural_journal.clear();
         self.initial_published = false;

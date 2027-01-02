@@ -174,11 +174,21 @@ impl LightmapProduct {
         let mut cursor = meta_end;
         let mut atlases = Vec::with_capacity(meta.atlases.len());
         for desc in &meta.atlases {
+            if desc.width == 0
+                || desc.height == 0
+                || desc.levels == 0
+                || desc.levels > 32
+                || (desc.width.min(desc.height) >> (desc.levels - 1)) == 0
+            {
+                return Err(BakeError::InvalidInput("invalid lightmap atlas dimensions"));
+            }
             let mut mips = Vec::with_capacity(desc.levels as usize);
             for level in 0..desc.levels {
                 let w = (desc.width >> level).max(1);
                 let h = (desc.height >> level).max(1);
-                let count = (w as usize) * (h as usize);
+                let count = (w as usize)
+                    .checked_mul(h as usize)
+                    .ok_or(BakeError::InvalidInput("lightmap mip size overflow"))?;
                 let byte_len = count
                     .checked_mul(48)
                     .ok_or(BakeError::InvalidInput("lightmap mip size overflow"))?;
