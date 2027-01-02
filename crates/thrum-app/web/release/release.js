@@ -74,7 +74,8 @@ export function createRelease({ description, host, show }) {
   let opening;
   let running = false;
   const arrived = new Map();
-  const waiting = [];
+  const waiting = new Map();
+  let waitingRevision;
   const update = change => show(Object.assign(view, change));
 
   function fail(reason, error) {
@@ -159,8 +160,12 @@ export function createRelease({ description, host, show }) {
   function readChanges() {
     const text = scene.control_changes();
     if (!text) return;
-    waiting.push(JSON.parse(text));
-    const mine = waiting.at(-1).changed.find(({ key }) => key === description.quality?.control);
+    const delta = JSON.parse(text);
+    waitingRevision = delta.revision;
+    for (const entry of delta.changed) {
+      waiting.set(entry.key, entry);
+    }
+    const mine = delta.changed.find(({ key }) => key === description.quality?.control);
     if (mine && view.quality && change?.asked === undefined && mine.value !== view.quality.current) {
       change = { callbacks: 0 };
       update({ quality: { ...view.quality, current: mine.value, changing: true } });
@@ -216,16 +221,18 @@ export function createRelease({ description, host, show }) {
     },
     controls_json() {
       readChanges();
-      waiting.length = 0;
+      waiting.clear();
+      waitingRevision = undefined;
       return scene.controls_json();
     },
     control_changes() {
       readChanges();
-      if (!waiting.length) return undefined;
-      const changed = new Map(waiting.flatMap(each => each.changed).map(each => [each.key, each]));
-      const { revision } = waiting.at(-1);
-      waiting.length = 0;
-      return JSON.stringify({ revision, changed: [...changed.values()] });
+      if (!waiting.size) return undefined;
+      const changed = [...waiting.values()];
+      const revision = waitingRevision;
+      waiting.clear();
+      waitingRevision = undefined;
+      return JSON.stringify({ revision, changed });
     },
   };
 

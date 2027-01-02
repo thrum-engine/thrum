@@ -155,16 +155,34 @@ fn unpack(archive: &Path, folder: &Path) -> release::Result<()> {
         .stderr(Stdio::piped())
         .start()
         .map_err(failed)?;
-    let read = fs::open(archive).and_then(zstd::Decoder::new);
-    let unpacked = read.and_then(|mut read| {
-        let mut into = tar.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        io::copy(&mut read, &mut into)?;
-        into.flush()
+    let mut stderr = tar
+        .stderr
+        .take()
+        .ok_or_else(|| failed(io::Error::from(io::ErrorKind::BrokenPipe)))?;
+    let mut into = tar
+        .stdin
+        .take()
+        .ok_or_else(|| failed(io::Error::from(io::ErrorKind::BrokenPipe)))?;
+    let (unpacked, stderr_bytes) = thread::scope(|scope| {
+        let drain = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            drop(io::Read::read_to_end(&mut stderr, &mut bytes));
+            bytes
+        });
+        let unpacked = fs::open(archive)
+            .and_then(zstd::Decoder::new)
+            .and_then(|mut read| {
+                io::copy(&mut read, &mut into)?;
+                into.flush()
+            });
+        drop(into);
+        let stderr_bytes = drain.join().unwrap_or_default();
+        (unpacked, stderr_bytes)
     });
     let done = tar.wait_with_output().map_err(failed)?;
     // It knows better why it stopped reading, a full disk above all.
     if !done.status.success() {
-        let said = String::from_utf8_lossy(&done.stderr);
+        let said = String::from_utf8_lossy(&stderr_bytes);
         // It goes on with the next file, and says the same of each.
         let why = said.lines().next().unwrap_or("tar stopped");
         return Err(format!("could not unpack the engine: {why}"));

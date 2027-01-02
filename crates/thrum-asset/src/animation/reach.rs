@@ -127,7 +127,12 @@ impl SkinnedProduct {
                 continue;
             }
             let dir = to_target / reach_len;
-            let d = reach_len.clamp((l1 - l2).abs() + 1e-4, (l1 + l2) * 0.9995);
+            let min_d = (l1 - l2).abs() + 1e-4;
+            let max_d = (l1 + l2) * 0.9995;
+            if min_d >= max_d {
+                continue;
+            }
+            let d = reach_len.clamp(min_d, max_d);
             let bend = {
                 let knee = pb - pa;
                 let off_axis = knee - dir * knee.dot(dir);

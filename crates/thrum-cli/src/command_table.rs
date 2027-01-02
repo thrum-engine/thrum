@@ -73,8 +73,19 @@ fn brief(schema: &mut Value) {
                 fields.remove("maximum");
             }
             if fields.contains_key("examples") {
-                fields.remove("items");
+                if fields.get("type").and_then(Value::as_str) == Some("array") {
+                    if let Some(items) = fields.get_mut("items") {
+                        let item_type = items
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("object");
+                        *items = serde_json::json!({ "type": item_type });
+                    }
+                } else {
+                    fields.remove("items");
+                }
                 fields.remove("properties");
+                fields.remove("required");
             }
             fields.values_mut().for_each(brief);
         }
