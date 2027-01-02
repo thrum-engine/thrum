@@ -405,13 +405,16 @@ impl Live {
     }
 
     fn selects_far(&self) -> bool {
-        self.draw_pipelines().skin.is_some() && self.drawn().is_some_and(draw::Bound::selects_far)
+        self.pipelines
+            .as_ref()
+            .is_some_and(|pipelines| pipelines.skin.is_some())
+            && self.drawn().is_some_and(draw::Bound::selects_far)
     }
 
     fn skins_compute(&self) -> bool {
-        self.draw_pipelines()
-            .skin
+        self.pipelines
             .as_ref()
+            .and_then(|pipelines| pipelines.skin.as_ref())
             .is_some_and(skin::draw::Pipelines::uses_compute_skinning)
             && self.drawn().is_some_and(draw::Bound::skins_compute)
     }

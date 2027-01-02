@@ -279,6 +279,9 @@ impl Replay {
             (tick + 1).min(self.last)
         };
         let mut trip = Vec::new();
+        if self.prepared.is_some() && self.prepared != Some(asked) {
+            trip.push(json!({"request": "trace_commit"}));
+        }
         if self.prepared != Some(asked) {
             trip.push(json!({
                 "request": "trace_prepare",

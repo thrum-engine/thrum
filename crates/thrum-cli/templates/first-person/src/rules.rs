@@ -324,6 +324,10 @@ fn fly(
     mut heard: Emit<Heard>,
 ) {
     for (me, at, spark) in &mut sparks {
+        if spark.dies.finished(tick) {
+            entities.despawn(me);
+            continue;
+        }
         spark.velocity.y -= GRAVITY / 2 * tick.dt();
         // It leaves the lighter as small as the ember and flares up on its way.
         at.scale = (at.scale + tick.dt() * 4).min(num(1.0));
@@ -333,9 +337,6 @@ fn fly(
             .on((STONE, LANTERNS));
         let Some(hit) = path.first_hit() else {
             at.position = to;
-            if spark.dies.finished(tick) {
-                entities.despawn(me);
-            }
             continue;
         };
         if let Some((lantern, glass)) = hit.entity.and_then(|entity| lanterns.get_mut(entity)) {
@@ -348,7 +349,9 @@ fn fly(
         } else {
             let into = spark.velocity.dot(hit.normal);
             spark.velocity = (spark.velocity - hit.normal * into * 2) * num(0.6);
-            heard.send(Heard::Bounce);
+            if -into > num(0.5) {
+                heard.send(Heard::Bounce);
+            }
         }
     }
 }

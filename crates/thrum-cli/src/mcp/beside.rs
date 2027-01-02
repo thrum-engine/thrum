@@ -563,7 +563,12 @@ impl Beside<'_> {
     fn send(&mut self, first: &mut Session<'_>, requests: &[Value]) -> Result<[Vec<Value>; 2]> {
         let left = first.batch(requests.to_vec())?;
         let right = match &mut self.other {
-            _ if left.iter().any(|reply| reply.get("error").is_some()) => Vec::new(),
+            _ if left
+                .first()
+                .is_some_and(|reply| reply.get("error").is_some()) =>
+            {
+                Vec::new()
+            }
             Other::Game(other) => other
                 .batch(requests.to_vec())
                 .map_err(|why| format!("the second version: {why}"))?,
@@ -652,7 +657,11 @@ impl Beside<'_> {
             let step = |replies: &[Value]| replies.first().cloned().unwrap_or_default();
             let steps = [step(&left), step(&right)];
             for (now, reply) in self.now.iter_mut().zip(&steps) {
-                *now = reply["tick"].as_u64().unwrap_or(*now + 1);
+                if let Some(tick) = reply["tick"].as_u64() {
+                    *now = tick;
+                } else if !reply.is_null() && reply.get("error").is_none() {
+                    *now += 1;
+                }
             }
             if let Some(refusal) = refusal_in(&steps) {
                 return Ok(Some(refusal));
