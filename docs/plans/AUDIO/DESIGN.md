@@ -37,6 +37,13 @@ and a playtest's numbers all read. It keeps the whole of a run that somebody lis
 minutes. It is an estimate of an average listener, not a standard: loudness and peaks are measured, and what hides what is
 a model.
 
+The recorder carries the cue or layer and the source of each voice. A solo selects voices before summing.
+The report compares each against the original mix and totals the heard and available energy by name and
+by source before grouping by recording. The same file can belong to two cues without joining their totals.
+The PNG and the optional JSON spectrogram grid share one measurement. It sums the powers of both channels
+so opposite phases stay visible. A 1024-sample Hann window is centred on each look, padded at the edges.
+The loudest look in each frequency row gives that cell's value. A column covers up to 24 overlapping looks.
+
 **`thrum` gives it to a game** (`thrum-game/src/sound.rs`). `Audio`, `Sound`, `Screen<Music>` and `Mix`, the volume setting,
 fill a `Speaker` during a picture. `sound/output.rs` then makes the handle's calls through its `Backend` trait: `Mixer`
 serves the Mac, the iPhone and tests, and `WebMixer` (`sound/output/web.rs`) calls the page's JavaScript handle.
@@ -243,8 +250,13 @@ It follows the tab from the start of setup, or a tab hidden during setup would p
 - **Every play is answered.** `Speaker` keeps a play until the mix says it started or why not, says the first of each
   sound and reason, and counts the rest for `status`. `TestScreen::sounds` lists only what was not refused.
 - **A cooldown is on a request.** After split views agree which plays are shared, the primary director
-  keeps an expiry for each play site and source that asked for a gap. It rejects a repeat before choosing
-  the recording or its pitch. The mixer still decides a recording's voice limit when the sound arrives.
+  keeps an expiry for each play site and source that asked for a gap. A cue names the site across functions.
+  It rejects a repeat before choosing the recording, pitch or point in a disc. The mixer still decides a
+  recording's voice limit when the sound arrives.
+- **A scatter is a continuing request.** Each cue name and source has its own stream of waits. Its deadline
+  advances from the last deadline so the picture rate need not divide a repeated interval evenly. One play
+  is due at most in a picture. A stall skips the backlog, pause holds the clock and a missing picture
+  request drops the series. These choices precede the device and live entirely in presentation.
 - **A named blend is one or two emitters.** A stable name, source and bank index keep a recording across
   pictures. A change of recording starts a fresh emitter. The recorder keeps these identities apart even if
   two players use the same clip. A layer solo selects the samples by source before adding them together.
@@ -263,6 +275,9 @@ loop point past the end, and layers that differ in length by one frame after res
 Every recording a music file names is an input, or a saved layer would not be heard. The resampler has a number to meet
 because a poor one keeps length, pitch and level right and adds a tone: images and aliases stay 40 dB down
 (`thrum-cook/tests/sound_source.rs`).
+
+A `Sweep` stand-in integrates a geometric change of pitch under a smooth envelope. A pair of moving
+low-pass filters shapes a noise band around it. This is cooked into PCM once like other generated effects.
 
 ## Optional features
 

@@ -1,8 +1,9 @@
 //! What was heard on one page: how loud it was, what was in it at each pitch, and a line for each
 //! sound that says when it came through and when it was hidden.
 
+use super::spectrum::{HZ as PITCHES, Spectrum};
 use image::{Rgb, RgbImage};
-use thrum_hearing::{RATE, Report, Sound, columns};
+use thrum_hearing::{Report, Sound};
 
 use crate::view::sheet::{length, write};
 
@@ -15,8 +16,9 @@ const PITCH: [u32; 2] = [130, 300];
 const ROW: u32 = 26;
 /// The most sounds that have a line.
 const MOST: usize = 16;
-/// The pitches at the foot and the head of the spectrogram, in Hz.
-const PITCHES: [f64; 2] = [60.0, 16_000.0];
+pub(super) fn measure(frames: &[[f32; 2]]) -> Spectrum {
+    Spectrum::measure(frames, PLOT, PITCH[1])
+}
 
 const PAPER: Rgb<u8> = Rgb([24, 26, 29]);
 const FIELD: Rgb<u8> = Rgb([12, 13, 16]);
@@ -104,18 +106,12 @@ impl Page {
         }
     }
 
-    fn pitches(&mut self, frames: &[[f32; 2]]) {
+    fn pitches(&mut self, shown: &Spectrum) {
         let [top, high] = PITCH;
-        let shown = columns(frames, PLOT as usize, high as usize, PITCHES);
-        let highest = shown
-            .levels
-            .iter()
-            .flatten()
-            .fold(-120.0_f32, |a, b| a.max(*b));
-        for (x, levels) in (LEFT..).zip(&shown.levels) {
+        for (x, levels) in (LEFT..).zip(&shown.grid.levels) {
             for (y, level) in (0..high).rev().zip(levels) {
                 // Seventy decibels from the darkest to the brightest.
-                let share = ((level - highest) / 70.0 + 1.0).clamp(0.0, 1.0) * 4.0;
+                let share = shown.intensity(*level) * 4.0;
                 let from = (whole(share.floor()) as usize).min(3);
                 let part = share - from as f32;
                 let ink = std::array::from_fn(|own| {
@@ -217,14 +213,14 @@ fn shortened(mut name: String) -> String {
 }
 
 /// Draw a sound with what is known of it.
-pub(super) fn draw(name: &str, frames: &[[f32; 2]], report: &Report) -> RgbImage {
+pub(super) fn draw(name: &str, shown: &Spectrum, report: &Report) -> RgbImage {
     let sounds: Vec<&Sound> = report.sounds.iter().take(MOST).collect();
     let rows = u32::try_from(sounds.len()).unwrap_or(0) * ROW;
     let lines = PITCH[0] + PITCH[1] + 10;
     let mut page = Page {
         paper: RgbImage::from_pixel(WIDE, lines + rows + 58, PAPER),
         from: report.from,
-        seconds: seconds(frames),
+        seconds: shown.seconds,
     };
     let clips = report.limited.as_ref().filter(|own| own.over > 0.0);
     let clips = clips.map_or_else(String::new, |own| {
@@ -245,7 +241,7 @@ pub(super) fn draw(name: &str, frames: &[[f32; 2]], report: &Report) -> RgbImage
     );
     page.words(&title, [8, 5], INK);
     page.loudness(report);
-    page.pitches(frames);
+    page.pitches(shown);
     page.names(&sounds);
     page.lines(&sounds, lines);
     page.times(lines + rows + 2);
@@ -270,9 +266,4 @@ pub(super) fn draw(name: &str, frames: &[[f32; 2]], report: &Report) -> RgbImage
 
 fn ink(colour: [f32; 3]) -> Rgb<u8> {
     Rgb(colour.map(|own| u8::try_from(whole(own)).unwrap_or(255)))
-}
-
-/// How long a sound is, in words of the page's axis.
-fn seconds(frames: &[[f32; 2]]) -> f32 {
-    frames.len() as f32 / RATE as f32
 }

@@ -4,6 +4,9 @@ Sound is on by default. A game plays its sounds on the Mac, in Chrome and on the
 recordings under `assets/` and the tool cooks them with the rest of the game's art. Nobody has to be there to hear
 it: [`thrum listen`](#listen-to-the-game) says how loud it is, what clips, what was heard and what hid it.
 
+To try a finished arrangement with no assets of your own, start with [a walk to a bell tower](#compose-a-soundscape).
+To inspect an existing sound, [read the spectrogram](#read-the-spectrogram).
+
 ## Add sounds and music
 
 Save a `.wav` or an `.ogg` anywhere under `assets/`. `thrum check --cook` cooks it and writes a constant into
@@ -58,13 +61,18 @@ so `Knock()` is a file too.
 | `Creak(..)` | `seconds`, and `pitch`, from a floorboard to a small hinge |
 | `Click(..)` | `pitch`, and `hardness`, from a rubber key to a steel latch |
 | `Chime(..)` | `hz`, and how many `seconds` it rings |
+| `Sweep(..)` | `from_hz` to `to_hz` (30 to 12000), `seconds` (0.05 to 8), `crest` for when it peaks, `noise` from pure tone to rushing air |
 | `Motor(..)` | `hz` from 25 to 500, `load` for the strength of the pulses, and `whine` for the gears. Loops |
 | `Friction(..)` | `roughness` for the surface and `slip` from rolling to sliding, zero by default. Loops |
 | `Hum(..)` | `hz`, and `roughness`, from a transformer to an engine. It loops without a seam |
 | `Gust(..)` | `gusts`, how much the wind swells, and `howl`, how much it whistles. It loops without a seam |
 
-`hz` and `seconds` are what they say, and the other knobs go from 0 to 1 with 0.5 in the middle. `take` makes another of
+Frequency is in Hz and duration in seconds. Other knobs go from 0 to 1. `take` makes another of
 the same kind, so four steps are `Step(take: 1)` to `Step(take: 4)` in four files, for `play_any`.
+
+Try `Sweep(from_hz: 730.0, to_hz: 1650.0, seconds: 0.096, crest: 0.1, noise: 0.035)` for a drop.
+Reverse the direction, lengthen it and raise the noise for a heavy cloth swinging past. The pitch changes
+at a steady rate in octaves. The cooker makes a recording once, so a sweep costs the same to play as a clip.
 
 A stand-in tells you that something is heard, where and when. It isn't what a finished game sounds like, and it doesn't
 pretend to be: `thrum check` names every sound that is still one, and so does an export. Save `knock.wav` beside
@@ -149,22 +157,111 @@ fn sparks(mut audio: Audio<'_>) {
 
 One bump can produce many contacts. Call `.cooldown(seconds(0.08))` on a play to let the first
 request through and skip repeats from the same `play` or `play_any` call for 80 milliseconds.
-Use `.cooldown_for(car_number, seconds(0.08))` to let two cars hit at once. The clock runs in
+Use `.cooldown_for(source, seconds(0.08))` to let two objects hit at once. The clock runs in
 screen time and starts on request, even if a wall or distance makes the sound inaudible.
 An omitted source means zero. A zero interval always lets a play through.
 
 ```rust
 use thrum::prelude::*;
 
-fn bump(audio: &mut Audio, car: u64, at: Vec3, takes: &[SoundAsset], strength: f32) {
+fn bump(audio: &mut Audio, source: u64, at: Vec3, takes: &[SoundAsset], strength: f32) {
     audio.play_any(takes).at(at).volume(strength.clamp(0.0, 1.0))
-        .pitch_between(0.94, 1.06).cooldown_for(car, seconds(0.08)).limit(3);
+        .pitch_between(0.94, 1.06).cooldown_for(source, seconds(0.08)).limit(3);
 }
 ```
 
-All the takes at this call site share the timer for that car. A skipped request leaves the next
+All the takes at this call site share the timer for that source. A skipped request leaves the next
 random choice alone. The voice limit still counts each recording separately. For a sustained
 scrape, make the first impact a play and follow the rubbing with a continuous layer.
+
+## Compose a soundscape
+
+Start with what a player should hear and which facts the game already has. A rule says a door opened.
+A frame function chooses a latch, a hinge and the new balance of the air on either side.
+
+| What the game knows | What to use | What you might hear |
+|---|---|---|
+| An event happened | `SoundCue` and `Audio::cue` | A boot lands, a shield breaks, a menu accepts a choice |
+| A sound continues | `SoundLayer` and `Audio::layer` | A lamp buzzes, a hearth crackles, a crowd murmurs |
+| A value changes | `Audio::blend`, `Audio::pitched_blend` | A storm builds, magic charges, an engine speeds up |
+| Something happens occasionally | `Audio::scatter` and `PlaySound::around` | Drops in a cave, calls in a forest, sparks in a workshop |
+| Someone moves between places | `SoundZone::weight`, `Acoustics` | The street recedes and the hall rings |
+| One thing needs attention | `SoundEnvelope::follow` | The crowd quiets under speech and returns gently |
+
+Try all six without downloading any sounds.
+
+```sh
+thrum new bellhouse --template soundscape
+cd bellhouse
+thrum listen --for 14 --out target/walk.wav
+thrum listen --for 14 --only cue:steps --out target/steps.wav
+thrum listen --for 14 --only layer:air --out target/air.wav
+```
+
+Walk in from the meadow. Hear the latch near four seconds, the change underfoot and the bell near ten.
+In `src/rules.rs` the walker gives a position, the surface and events. In `src/screen.rs` the room changes
+around that position. Change a recipe in `assets/sounds/`, repeat the walk and compare the same moments.
+The supplied `audio.json` lets Thrum Studio check the mix and render seven solos. The game runs without Studio.
+
+### Name what happened
+
+Use the same name for all the takes of one event. Give each actor a stable source number when
+two actors can do it at once. The name survives a change of surface or recording.
+
+```rust
+use thrum::prelude::*;
+
+const STEPS: SoundCue = SoundCue::any("steps", &[
+    SoundAsset::new("sounds/gravel_a"), SoundAsset::new("sounds/gravel_b"),
+]).pitch_between(0.93, 1.07).cooldown(Seconds::lit(0.06));
+
+fn landed(audio: &mut Audio, actor: u64, foot: Vec3, weight: f32) {
+    audio.cue(STEPS.source(actor)).at(foot).volume(weight).radius(15.);
+}
+```
+
+The next choice avoids the last recording chosen under this name when another take is available.
+A cue's cooldown spans the functions that ask for the same name and source. For a layered strike,
+give the impact and ring the same name and leave the cooldown at zero so both play. Trigger the pair
+from one event. Add `.limit(3)` to cap overlapping voices of a recording.
+
+### Let a place change the sound
+
+Here a game gives the listener's position to both the mix and the zone. Call `shelter` from the
+frame function that knows the listener's position. Give the scene `scene.acoustics(Acoustics::open())`
+before using `Screen<Acoustics>`.
+
+```rust
+use thrum::prelude::*;
+
+const DROPS: SoundCue = SoundCue::new("drops", SoundAsset::new("sounds/drop"))
+    .pitch_between(0.7, 1.25);
+
+fn shelter(audio: &mut Audio, room: &mut Acoustics, ear: [f32; 3]) {
+    let cave = SoundZone::from_corners([-5., 0., -9.], [5., 7., 0.]).fade(2.4);
+    let inside = cave.weight(ear);
+    audio.listen_from(ear, [1., 0., 0.]);
+    *room = Acoustics::cave().echo(inside);
+    audio.blend("air", inside, &[
+        (0., SoundAsset::new("sounds/wind")), (1., SoundAsset::new("sounds/air")),
+    ]);
+    if inside > 0.0 {
+        audio.scatter(DROPS, seconds(0.5), seconds(3.0))
+            .around([0., 0.1, -4.], 3.7).volume(0.25 * inside).radius(17.);
+    }
+}
+```
+
+`SoundZone::around(centre, radius)` gives a disc or sphere. `from_corners` gives a rectangle or box.
+Both are one inside. Outside, `fade(distance)` eases the weight to zero in world units. The default is
+a hard edge. The zone only returns a number. For overlapping zones decide whether to take the stronger
+one, blend the two, or use one for weather and another for echo.
+
+Call `scatter` each picture for as long as that source is active. The first call per name and source
+wins across split screens. The wait before the first sound and between sounds is repeatable. Both
+intervals must be positive and ordered. Use equal intervals for a steady clock. Pausing holds it,
+a hitch starts at most one play and a missing request ends it. `around` spreads each play over a
+disc, in XY for 2D and XZ at fixed height for 3D. `at` fixes the position instead.
 
 ## Drive a soundscape from play
 
@@ -525,11 +622,17 @@ name of its own, such as `heard-2.wav`, so read the name it prints.
 what each of these takes of it however well it comes through. How it comes through is still told as the whole mix has it.
 A track's name is all its layers, and `"music/night: calm"` is one. The echo of the place isn't in it.
 
-**One blend or one driver.** Use `--only layer:drive` for all the motors named `drive` or
-`--only 'layer[2]:drive'` to hear just the source numbered 2, even if other drivers use the same
-recordings. Include the quotes in the shell. A layer can come and go during a run. A layer that
-never plays yields silence. The JSON report keeps each band's `layer.name`, `layer.source` and
-`layer.band` in `report.sounds[].plays[]` after that band has finished.
+**One event, layer or source.** Use `--only cue:steps` for all the takes of one event, or
+`--only 'cue[2]:steps'` for actor 2. A continuous layer takes `--only layer:wind` or
+`--only 'layer[2]:wind'`. Include the quotes in the shell. The selection follows the name
+even when its recordings change. A name that never plays yields silence. In `report.sounds[].plays[]`,
+`cue` or `layer` gives the name and source, and `layer.band` tells which recording in a blend.
+
+Look up `report.groups["cue:steps"]` or `report.groups["layer[2]:wind"]` in the JSON.
+Each group gives the number of voices, `first_second`, the weighted share that came `through`
+and the strongest masker in `hidden_by`. A strike with three ringing parts can start four voices
+in one event. Group measurements use all the voices of the selection in the context of the mix.
+Even another part of the same event can mask a voice. In a game test use `heard.group("cue:steps")`.
 
 ```text
 sounds/step by itself, as loud as it is in the game.
@@ -547,8 +650,8 @@ those five seconds. `listen` with `{"seconds":20}` tells of the last twenty of a
 first line of an answer says which seconds of the run these are, and every other time is counted from the run's beginning
 too. Of a running game the last two minutes are kept: ask for more, and that line says what is missing.
 
-MCP accepts the same names. Call `listen` with `{"ticks":300,"only":"layer[2]:drive"}` to isolate
-one driver's motor across gear changes. The MCP answer includes `mix.lufs`, `mix.peak_dbtp`, limiter activity and `mix.sounds` with
+MCP accepts the same names. Call `listen` with `{"ticks":300,"only":"cue:steps"}` to isolate
+the steps across surfaces. The MCP answer includes `mix.groups`, `mix.lufs`, `mix.peak_dbtp`, limiter activity and `mix.sounds` with
 each recording's share heard, what hid it, stereo balance and loop join. The `layers` array
 describes what the last picture asked for, including the name, source as a decimal string, band
 index starting at zero, sound, whether it loaded, volume, pitch, position, muffle and pause state.
@@ -558,6 +661,31 @@ may be inaudible. For a file alone, `thrum listen sounds/step.wav --message-form
 `recording.cooked` gives the sample rate in `rate_hz`, `channels`, `frames` and `bytes` for the
 48 kHz sound effect including its product header. A music stream uses a different format.
 Add `--no-picture` when checking a batch of files to leave their folders untouched.
+
+### Read the spectrogram
+
+Time runs left to right across the picture. The scale goes from 60 Hz at the bottom to 16 kHz at the top.
+Look for a narrow line that bends with pitch, a short vertical stroke at an impact, or the long trails of
+a ringing object. In the bellhouse, compare the curves of the calls with the long, level lines after
+the strike. Use the same stretch with `--only cue:bell` to check which lines the bell contributes.
+
+The JSON and MCP answers include `spectrogram.bands`. Each band above the floor gives its range, the
+strongest cell's approximate `near_hz`, `peak_db` and `at_second`. Subtract `spectrogram.from` to seek
+within a retained stretch. The levels measure combined power from the two channels in a frequency bin.
+Use the loudness and true peak meters for mix levels. A 1024-sample Hann window at 48 kHz spans
+21.3 milliseconds. Bins are about 47 Hz apart, so nearby low notes can look like one broad line.
+
+For a viewer of your own, request the cells explicitly.
+
+```sh
+thrum listen --for 14 --spectrogram --message-format json
+thrum listen target/walk.wav --no-picture --spectrogram --message-format json
+```
+
+Decode `spectrogram.columns_base64` to unsigned bytes. For column `x` and row `y` from the bottom,
+read byte `x * rows + y` and compute `floor_db + byte * step_db`. Each step is half a decibel. The
+frequency axis is logarithmic between the two `hz` values. Without `--spectrogram` the cells stay
+out of the answer. With `--no-picture` alone the transform is skipped too.
 
 ### Make a sound come through
 
@@ -655,6 +783,18 @@ and `hidden_by()`.
 
 A [playtest](testing.md) asks the same with `test.listens()`, and a number such as `game.heard().of(VOICE).came_through()`
 then shows whether a changed setting drowns the voice.
+
+For the [walk to the bell tower](#compose-a-soundscape), test the action across all four footstep
+recordings. A `HeardGroup` counts voices. Each step here starts one voice, while the bell starts four.
+No group means the listener heard none of it. Pick a threshold for this particular walk.
+
+```rust
+fn check_walk(heard: &thrum::Heard) {
+    let steps: thrum::HeardGroup<'_> = heard.group("cue:steps").expect("no footsteps");
+    assert_eq!(steps.voices, 15);
+    assert!(steps.through >= 0.75, "check what masked the steps: {:?}", steps.hidden_by);
+}
+```
 
 ## Hear sound in a test
 

@@ -222,7 +222,7 @@ impl Kept {
         }
         for (fact, why) in others {
             self.know(&fact.name);
-            if !self.recorder.tells_of(&fact.name) {
+            if !self.recorder.includes(&fact) {
                 continue;
             }
             report.miss(missed(fact, report.from + report.seconds, why));
@@ -260,6 +260,8 @@ pub(super) fn layer_name(track: &str, layer: &str) -> String {
 fn missed(fact: Fact, last: f32, why: String) -> Missed {
     Missed {
         name: fact.name,
+        cue: fact.cue,
+        layer: fact.layer,
         why,
         line: fact.line,
         at: fact.at,
@@ -291,6 +293,7 @@ pub(super) fn fact(kind: Kind, name: String) -> Fact {
         line: None,
         on: None,
         layer: None,
+        cue: None,
         at: None,
         tick: None,
         volume: 1.0,

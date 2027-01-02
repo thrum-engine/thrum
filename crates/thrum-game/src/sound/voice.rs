@@ -12,6 +12,12 @@ use std::panic::Location;
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct PlayedSound {
+    /// The cue name and source, if requested as a named event.
+    ///
+    /// ```
+    /// fn is_step(play: thrum::PlayedSound) -> bool { play.cue == Some(("step", 0)) }
+    /// ```
+    pub cue: Option<(&'static str, u64)>,
     /// The sound played.
     ///
     /// ```

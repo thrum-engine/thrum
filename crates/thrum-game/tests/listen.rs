@@ -602,3 +602,40 @@ fn the_last_recording_in_a_large_catalog_reaches_the_listener() -> Result {
     assert!(heard.of(BELL).loudness() > -20.0, "{heard}");
     Ok(())
 }
+
+#[cfg(feature = "dev")]
+#[test]
+fn the_listener_solos_a_named_cue_and_checks_its_voices_across_takes() -> Result {
+    const WALK: SoundCue = SoundCue::any("steps", &[DOOR, BELL]);
+    let mut game = Game::new("Bridge")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(|mut audio: Audio<'_>, mut time: Screen<'_, u32>| {
+                *time += 1;
+                if *time == 6 || *time == 22 {
+                    audio
+                        .cue(WALK.source(5))
+                        .at(vec2(-1, 0))
+                        .radius(f32::INFINITY);
+                    audio.cue(SoundCue::new("unlock", DOOR)).at(vec2(1, 0));
+                }
+            });
+        })
+        .test()?;
+    game.__listen_to(products())?;
+    let mut link = super::frame_costs::Link::to(game);
+    link.request(serde_json::json!({"request":"pause"}));
+    let reply = link.request(serde_json::json!({"request":"listen_to","sound":"cue[5]:steps"}));
+    assert!(reply.get("error").is_none(), "{reply}");
+    link.request(serde_json::json!({"request":"step","ticks":45}));
+    let heard = link.game.heard();
+    assert_eq!(heard.of(BELL).times(), 1, "{heard}");
+    assert_eq!(heard.of(DOOR).times(), 1, "{heard}");
+    assert!(heard.group("cue:unlock").is_none());
+    assert_eq!(heard.group("cue[5]:steps"), heard.group("cue:steps"));
+    let steps = heard.group("cue:steps").unwrap();
+    assert_eq!(steps.voices, 2);
+    assert!(steps.first < seconds(0.2));
+    assert!(steps.through > 0.0 && steps.through <= 1.0);
+    assert!(heard.to_string().contains("cue[5]:steps"), "{heard}");
+    Ok(())
+}

@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod picture;
+mod spectrum;
 
 /// The end of a picture's name, so that it never takes the place of a file somebody made.
 const PICTURE: &str = "listen.png";
@@ -54,19 +55,23 @@ pub(crate) fn command() -> (&'static str, CliEntry) {
                 Flag::taking(
                     "--only",
                     "<sound>",
-                    "Solo a recording (sounds/step), a blend (layer:drive) or a single source (layer[2]:drive)",
+                    "Solo a recording (sounds/step), cue (cue:steps), layer (layer:wind) or single source (cue[2]:steps)",
                 ),
                 Flag::new(
                     "--no-picture",
                     "Inspect a source file without writing a picture",
+                ),
+                Flag::new(
+                    "--spectrogram",
+                    "Include the spectrogram grid in --message-format json (columns of half-dB levels, low frequencies first)",
                 ),
                 Flag::new("--all", "Tell of every play and every sound"),
                 FORMAT,
             ]
         },
         &[
-            "thrum listen [--for <seconds>|--plan <file.json>|--replay <file>|--take <take>] [--scene <name>] [--only <sound>] [--out <file.wav>] [--all]",
-            "thrum listen <file.wav|file.ogg|file.standin.ron> [--no-picture] [--all] [--out <new.wav>]",
+            "thrum listen [--for <seconds>|--plan <file.json>|--replay <file>|--take <take>] [--scene <name>] [--only <sound>] [--out <file.wav>] [--all] [--spectrogram]",
+            "thrum listen <file.wav|file.ogg|file.standin.ron> [--no-picture] [--all] [--out <new.wav>] [--spectrogram]",
         ],
         run,
     );
@@ -82,6 +87,7 @@ struct Asked {
     /// A recording to tell of, in place of the game.
     file: Option<String>,
     no_picture: bool,
+    spectrogram: bool,
     length: Option<u32>,
     plan: Option<String>,
     replay: Option<String>,
@@ -98,6 +104,7 @@ fn asked(words: &[String]) -> std::result::Result<Asked, String> {
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
         match &*word {
+            "--spectrogram" => asked.spectrogram = true,
             "--no-picture" => asked.no_picture = true,
             "--all" => asked.all = true,
             "--for" => {
@@ -162,6 +169,7 @@ fn run(context: &mut CliContext<'_>, words: &[String]) -> ExitCode {
                             Picture::File(&picture)
                         },
                         preview.as_deref(),
+                        asked.spectrogram,
                     )
                 })
         }
@@ -250,7 +258,14 @@ fn play(context: &CliContext<'_>, asked: &Asked) -> Result<Told> {
         fs::create_dir_all(folder)?;
     }
     fs::write(&out, &bytes)?;
-    let mut told = tell(&out, &bytes, asked.all, Some(&out.with_extension(PICTURE)))?;
+    let mut told = inspect(
+        &out,
+        &bytes,
+        asked.all,
+        Picture::File(&out.with_extension(PICTURE)),
+        None,
+        asked.spectrogram,
+    )?;
     told.text = format!("{}\n{}", out.display(), told.text);
     told.document["file"] = json!(out);
     Ok(told)
@@ -309,7 +324,7 @@ impl Told {
             .ok_or("listen needs a picture for MCP")?
             .write_with_encoder(PngEncoder::new(&mut png))?;
         let mut answer = json!({"heard": self.text, "images": [STANDARD.encode(png)]});
-        for key in ["file", "layers", "loop_budget"] {
+        for key in ["file", "layers", "loop_budget", "spectrogram"] {
             if let Some(value) = self.document.get(key) {
                 answer[key] = value.clone();
             }
@@ -322,7 +337,7 @@ impl Told {
                 "hidden_by": sound["hidden_by"], "side": sound["side"], "join": sound["join"]})
         }).collect();
         answer["mix"] = json!({"seconds": report["seconds"], "lufs": report["loudness"],
-            "peak_dbtp": report["peak"], "limited": report["limited"], "sounds": sounds});
+            "peak_dbtp": report["peak"], "limited": report["limited"], "sounds": sounds, "groups": report["groups"]});
         Ok(answer)
     }
 }
@@ -336,6 +351,7 @@ pub(crate) fn tell(file: &Path, bytes: &[u8], all: bool, to: Option<&Path>) -> R
         all,
         to.map_or(Picture::Inline, Picture::File),
         None,
+        false,
     )
 }
 
@@ -351,6 +367,7 @@ fn inspect(
     all: bool,
     picture: Picture<'_>,
     preview: Option<&Path>,
+    grid: bool,
 ) -> Result<Told> {
     let product = thrum_cook::cook_audio(file, bytes, thrum_cook::AudioKind::Sound)
         .map_err(|error| Refusal::new("invalid-source", error.to_string()))?;
@@ -404,7 +421,14 @@ fn inspect(
         text = format!("{}\n{text}", out.display());
     }
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let paper = (!matches!(picture, Picture::Skip)).then(|| picture::draw(&name, &frames, &report));
+    let draw = !matches!(picture, Picture::Skip);
+    let paper = if grid || draw {
+        let spectrum = picture::measure(&frames);
+        document["spectrogram"] = spectrum.describe(report.from, grid);
+        draw.then(|| picture::draw(&name, &spectrum, &report))
+    } else {
+        None
+    };
     document["heard"] = json!(text);
     if let (Picture::File(to), Some(paper)) = (picture, &paper) {
         if let Some(folder) = to.parent() {

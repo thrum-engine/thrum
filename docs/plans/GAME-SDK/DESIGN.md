@@ -360,6 +360,11 @@ their state in components and one resource.
 **Sound** is presentation. Frame functions say what should be heard, and `sound/output.rs` tells [the
 mix](../AUDIO/DESIGN.md) only what changed. A rule asks for a sound by sending an event that a frame function hears.
 
+A `SoundCue` names an event across recordings and call sites. `Audio::cue` asks once and `Audio::scatter` keeps a
+series alive. A `SoundZone` measures a position against a disc, sphere, rectangle or box with a soft boundary.
+It has no registration or lifetime in the world. The game chooses which signals its weight affects. The
+soundscape template uses one such value to change two beds, two intermittent sounds and a hall's echo.
+
 A frame can also name a continuous layer. The first screen to request a name and source owns it this picture.
 Its last request chooses up to two adjacent recordings. The band index stays with a recording as the control
 moves across an anchor. The same emitter path handles these bands, entity loops and rain. Only entity identities

@@ -79,6 +79,21 @@ enum StandIn {
         #[serde(default = "a_second")]
         seconds: f64,
     },
+    /// A rising or falling gesture, from a clear chirp to a rush of air.
+    Sweep {
+        #[serde(default = "mains")]
+        from_hz: f64,
+        #[serde(default = "chime")]
+        to_hz: f64,
+        #[serde(default = "a_second")]
+        seconds: f64,
+        #[serde(default = "half")]
+        crest: f64,
+        #[serde(default)]
+        noise: f64,
+        #[serde(default)]
+        take: u32,
+    },
     /// A lamp, an engine, a machine. It loops without a seam.
     Hum {
         /// Its pitch in Hz.
@@ -285,6 +300,22 @@ impl StandIn {
                 hz: own,
                 seconds: long,
             } => hz(100.0, 8000.0, own).or(seconds(8.0, long)),
+            Self::Sweep {
+                from_hz,
+                to_hz,
+                seconds: long,
+                crest,
+                noise,
+                ..
+            } => [("from_hz", from_hz), ("to_hz", to_hz)]
+                .into_iter()
+                .find_map(|(name, value)| {
+                    (!(30.0..=12_000.0).contains(&value))
+                        .then(|| format!("{name} goes from 30 to 12000, and is {value}"))
+                })
+                .or(seconds(8.0, long))
+                .or(share("crest", crest))
+                .or(share("noise", noise)),
             Self::Hum { hz: own, roughness } => {
                 hz(30.0, 1000.0, own).or(share("roughness", roughness))
             }
@@ -363,6 +394,14 @@ impl StandIn {
                 both.map(|(frame, own)| own + 0.6 * second(frame).unwrap_or(0.0))
                     .collect()
             }
+            Self::Sweep {
+                from_hz,
+                to_hz,
+                seconds,
+                crest,
+                noise,
+                take,
+            } => sweep(from_hz, to_hz, seconds, crest, noise, 401 + u64::from(take)),
             Self::Chime { hz, seconds } => {
                 // The parts of a small bar, the high ones over first.
                 let parts = [(1.0, 1.0, 1.0), (2.76, 0.5, 0.45), (5.4, 0.25, 0.25)];
@@ -533,6 +572,36 @@ fn gust(gusts: f64, howl: f64, take: u64) -> Vec<f64> {
         .collect()
 }
 
+/// A constant rate in octaves, with a matching moving band of noise. Integrate the
+/// changing frequency so the phase never jumps. Both ends of the envelope reach zero.
+fn sweep(from: f64, to: f64, seconds: f64, crest: f64, noise: f64, take: u64) -> Vec<f64> {
+    let mut random = Chance(take);
+    let long = frames(seconds);
+    let peak = crest.clamp(0.01, 0.99);
+    let mut phase = 0.;
+    let (mut high, mut low) = (Dull::new(from), Dull::new(from));
+    let ratio = (to / from).powf(1. / (long - 1) as f64);
+    let mut hz = from;
+    (0..long)
+        .map(|i| {
+            let t = i as f64 / (long - 1) as f64;
+            let shape = if t < peak {
+                t / peak
+            } else {
+                (1. - t) / (1. - peak)
+            };
+            let gain = shape * shape * (3. - 2. * shape);
+            phase += TAU * hz / RATE;
+            let x = random.next();
+            high.share = 1. - (-TAU * (hz * 2.0).min(RATE * 0.45) / RATE).exp();
+            low.share = 1. - (-TAU * hz * 0.5 / RATE).exp();
+            let air = (high.pass(x) - low.pass(x)) * (RATE / hz).sqrt();
+            hz *= ratio;
+            gain * ((1. - noise) * phase.sin() + noise * air)
+        })
+        .collect()
+}
+
 /// Noise through a filter that has already been round once, so that its end meets its beginning.
 fn around(long: usize, take: u64, mut pass: impl FnMut(f64) -> f64) -> Vec<f64> {
     let mut chance = Chance(take);
@@ -547,7 +616,7 @@ fn around(long: usize, take: u64, mut pass: impl FnMut(f64) -> f64) -> Vec<f64> 
 mod tests {
     use super::*;
 
-    const ALL: [&str; 9] = [
+    const ALL: [&str; 10] = [
         "Knock()",
         "Step()",
         "Creak()",
@@ -557,6 +626,7 @@ mod tests {
         "Gust()",
         "Motor()",
         "Friction()",
+        "Sweep()",
     ];
 
     #[test]
@@ -571,6 +641,7 @@ mod tests {
             "Gust(gusts: 1.0, howl: 0.0)",
             "Motor(hz: 180.0, load: 0.8, whine: 0.2)",
             "Friction(roughness: 0.2, slip: 0.9)",
+            "Sweep(from_hz: 6000.0, to_hz: 450.0, crest: 0.2, noise: 0.4)",
         ];
         for (plain, other) in ALL.iter().zip(turned) {
             let sound = compute(plain).expect("a stand-in");
@@ -588,6 +659,25 @@ mod tests {
     }
 
     #[test]
+    fn a_sweep_crosses_the_geometric_middle_and_noise_is_repeatable() {
+        let samples = compute("Sweep(from_hz: 500.0, to_hz: 2000.0)").unwrap();
+        let cycles = |at: usize| {
+            samples[at - 2400..at + 2400]
+                .windows(2)
+                .filter(|pair| pair[0] < 0 && pair[1] >= 0)
+                .count()
+        };
+        for (frame, expected) in [(12_000, 71), (24_000, 100), (36_000, 141)] {
+            assert!(cycles(frame).abs_diff(expected) <= 1);
+        }
+        let air = compute("Sweep(noise: 1.0, take: 8)").unwrap();
+        assert_eq!(air[0], 0);
+        assert_eq!(air.last(), Some(&0));
+        assert_eq!(air, compute("Sweep(noise: 1.0, take: 8)").unwrap());
+        assert_ne!(air, compute("Sweep(noise: 1.0, take: 7)").unwrap());
+    }
+
+    #[test]
     fn a_knob_out_of_its_range_or_of_another_name_is_refused_in_words() {
         let refused = |text: &str| compute(text).expect_err("it is wrong");
         assert!(refused("Knock(weight: 3.0)").contains("weight goes from 0 to 1"));
@@ -595,6 +685,9 @@ mod tests {
         assert!(refused("Knock(wood: 1.0)").contains("wood"));
         assert!(refused("Motor(hz: 0.0)").contains("hz goes"));
         assert!(refused("Friction(slip: 1.1)").contains("slip goes"));
+        assert!(refused("Sweep(to_hz: 0.0)").contains("to_hz"));
+        assert!(refused("Sweep(from_hz: 14000.0)").contains("from_hz"));
+        assert!(refused("Sweep(crest: 2.0)").contains("crest"));
         assert!(refused("Bang()").contains("Bang"));
     }
 }

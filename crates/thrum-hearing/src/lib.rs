@@ -18,7 +18,7 @@ mod words;
 
 pub use level::{RATE, SILENCE, decibels};
 pub use recorder::{Recorder, Soundless};
-pub use report::{Limited, Loudest, Played, Report, Sound, Span};
+pub use report::{Group, Limited, Loudest, Played, Report, Sound, Span};
 pub use spectrum::{Columns, columns};
 
-pub use track::{Fact, Kind, Layer, Missed, Told, Where};
+pub use track::{Cue, Fact, Kind, Layer, Missed, Told, Where};

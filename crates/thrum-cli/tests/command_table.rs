@@ -16,7 +16,7 @@ use thrum_cli::{
 
 /// Exact built-in `thrum help` output (`core` entries + trailing newline).
 const BUILTIN_HELP: &str = "\
-usage: thrum new <folder> [--template 2d|platformer|top-down|3d|3d-empty|first-person|stealth|multiplayer]
+usage: thrum new <folder> [--template 2d|platformer|top-down|3d|3d-empty|first-person|stealth|multiplayer|soundscape]
        thrum run [--mac|--web|--ios] [--scene <name>] [--record <file>|--replay <file>]
        thrum run --offscreen [--scene <name>]
        thrum serve [--port <port>|--bind <address>]
@@ -40,8 +40,8 @@ usage: thrum new <folder> [--template 2d|platformer|top-down|3d|3d-empty|first-p
        thrum editor [<package>]
        thrum view <model.glb|model.gltf> [<picture.png>] [--message-format text|json]
        thrum view <model.glb|model.gltf> --window|--web|--offscreen
-       thrum listen [--for <seconds>|--plan <file.json>|--replay <file>|--take <take>] [--scene <name>] [--only <sound>] [--out <file.wav>] [--all]
-       thrum listen <file.wav|file.ogg|file.standin.ron> [--no-picture] [--all] [--out <new.wav>]
+       thrum listen [--for <seconds>|--plan <file.json>|--replay <file>|--take <take>] [--scene <name>] [--only <sound>] [--out <file.wav>] [--all] [--spectrogram]
+       thrum listen <file.wav|file.ogg|file.standin.ron> [--no-picture] [--all] [--out <new.wav>] [--spectrogram]
 ";
 
 fn run_mcp_session(

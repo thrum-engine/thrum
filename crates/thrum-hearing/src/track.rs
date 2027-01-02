@@ -60,22 +60,51 @@ pub struct Layer {
     pub band: usize,
 }
 
-impl Layer {
-    /// A named layer, with an optional source number. The name itself may contain punctuation.
-    fn selection(asked: &str) -> Option<(&str, Option<&str>)> {
-        if let Some(name) = asked.strip_prefix("layer:") {
-            return (!name.is_empty()).then_some((name, None));
-        }
-        let (source, name) = asked.strip_prefix("layer[")?.split_once("]:")?;
-        let number = source.parse::<u64>().ok()?;
-        (!name.is_empty() && source == number.to_string()).then_some((name, Some(source)))
-    }
+/// A short event named independently of its recordings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cue {
+    /// The name given in the game.
+    pub name: String,
+    /// Its stable source number as decimal text, so JSON keeps every bit.
+    pub source: String,
+}
 
-    /// Does this request select a layer by its name in the game, rather than a catalog asset?
+/// A named group, with an optional source number. The name itself may contain punctuation.
+fn selection<'a>(asked: &'a str, prefix: &str) -> Option<(&'a str, Option<&'a str>)> {
+    let tail = asked.strip_prefix(prefix)?;
+    if let Some(name) = tail.strip_prefix(':') {
+        return (!name.is_empty()).then_some((name, None));
+    }
+    let (source, name) = tail.strip_prefix('[')?.split_once("]:")?;
+    let number = source.parse::<u64>().ok()?;
+    (!name.is_empty() && source == number.to_string()).then_some((name, Some(source)))
+}
+
+impl Layer {
+    /// Does this request select a layer by its name in the game?
     #[must_use]
     pub fn is_selection(asked: &str) -> bool {
-        Self::selection(asked).is_some()
+        selection(asked, "layer").is_some()
     }
+}
+
+impl Cue {
+    /// Does this request select a cue by its name in the game?
+    #[must_use]
+    pub fn is_selection(asked: &str) -> bool {
+        selection(asked, "cue").is_some()
+    }
+}
+
+fn selects(asked: &str, asset: &str, layer: Option<&Layer>, cue: Option<&Cue>) -> bool {
+    if let Some((name, source)) = selection(asked, "layer") {
+        return layer
+            .is_some_and(|own| own.name == name && source.is_none_or(|id| id == own.source));
+    }
+    if let Some((name, source)) = selection(asked, "cue") {
+        return cue.is_some_and(|own| own.name == name && source.is_none_or(|id| id == own.source));
+    }
+    names(asset, asked)
 }
 
 /// What is known of a source beside its sound.
@@ -89,6 +118,8 @@ pub struct Fact {
     pub line: Option<String>,
     /// The thing it is on, for a loop, or the nearest to it, for a play at a place.
     pub on: Option<String>,
+    /// A named event, if the sound belongs to one.
+    pub cue: Option<Cue>,
     /// A named loop, if the sound belongs to one.
     pub layer: Option<Layer>,
     /// Where it is.
@@ -105,12 +136,7 @@ pub struct Fact {
 
 impl Fact {
     pub(crate) fn matches(&self, asked: &str) -> bool {
-        if let Some((name, source)) = Layer::selection(asked) {
-            return self.layer.as_ref().is_some_and(|layer| {
-                layer.name == name && source.is_none_or(|id| id == layer.source)
-            });
-        }
-        names(&self.name, asked)
+        selects(asked, &self.name, self.layer.as_ref(), self.cue.as_ref())
     }
 }
 
@@ -123,6 +149,12 @@ pub(crate) fn names(name: &str, asked: &str) -> bool {
 /// A sound that was played and not heard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Missed {
+    /// The named event, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue: Option<Cue>,
+    /// The named loop, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<Layer>,
     /// The sound's name.
     pub name: String,
     /// Why it was not heard.
@@ -136,6 +168,12 @@ pub struct Missed {
     pub last: f32,
     /// How often.
     pub times: u32,
+}
+
+impl Missed {
+    pub(crate) fn matches(&self, asked: &str) -> bool {
+        selects(asked, &self.name, self.layer.as_ref(), self.cue.as_ref())
+    }
 }
 
 /// One source's levels, look after look.

@@ -26,7 +26,8 @@ Use `thrum mcp` to start a solo game with `{"target":"offscreen"}`. It has no wi
 under `target`. Read the screen with `screen` and `{}`, and play with `{"key":["Enter"]}`, `{"click":"Resume"}` or
 `{"pad":["START"]}`. Step to a useful tick.
 To hear the game, run `thrum listen` or call `listen` with `{"ticks":300}`: how loud, what clips, what was heard and what
-hid it. `thrum docs sound` has stand-ins for sounds you have no recording of.
+hid it. Use `thrum docs sound` for named cues, changing layers, zones and stand-ins. Solo an event across all its
+recordings with `thrum listen --only cue:steps`. The picture shows a spectrogram and the JSON includes band peaks.
 To compare a turn, call `experiment` with `{"frames":[0,3,6],"actions":[{"map":"Pilot","field":"steer","edit":{"kind":"steer","x":1},"ticks":6}]}`,
 using your game's action names. It returns submitted pictures and rewinds the paused world.
 Save a change, then call `experiment` with `{"pairs":true}` for both versions or `{}` for the new pictures.

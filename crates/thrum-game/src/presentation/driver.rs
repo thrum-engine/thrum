@@ -680,6 +680,7 @@ pub(crate) fn finish_sound(
     let (screen, others) = screens.split_first_mut().expect("primary screen");
     screen.speaker.get_mut().direct(
         screen.seconds_f64,
+        state.paused(),
         others.iter_mut().map(|view| view.speaker.get_mut()),
     );
     let volumes = screen.with_value::<crate::Mix, _>(|mix| {

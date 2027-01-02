@@ -5,25 +5,27 @@
 //! entity, and the music this screen says. Nothing heard changes the world.
 
 use crate::{Entity, Num, Spot3d, Vec2, Vec3, num};
-use std::{
-    collections::{BTreeMap, HashMap},
-    panic::Location,
-};
+use std::collections::{BTreeMap, HashMap};
 
 pub(crate) mod argument;
 #[cfg(feature = "sound")]
 mod batch;
+mod cue;
+pub use cue::SoundCue;
+use cue::{PendingPlay, Scatters, Site, Takes};
 mod envelope;
 pub use envelope::SoundEnvelope;
 mod layer;
 pub use layer::SoundLayer;
 mod track;
 mod voice;
+mod zone;
 #[cfg(feature = "sound")]
 use batch::Said;
 pub use track::{MusicAsset, MusicLayer};
 pub use voice::PlayedSound;
 use voice::{EntityVoice, Line, LoopSource};
+pub use zone::SoundZone;
 mod acoustics;
 #[cfg(feature = "sound")]
 mod heard;
@@ -36,7 +38,7 @@ mod unheard;
 pub use acoustics::Acoustics;
 pub(crate) use acoustics::Place;
 #[cfg(feature = "sound")]
-pub use heard::{Heard, HeardSound};
+pub use heard::{Heard, HeardGroup, HeardSound};
 pub(crate) use place::Ear;
 pub use place::SoundSpot;
 pub use unheard::{Unheard, UnheardSound};
@@ -257,21 +259,6 @@ pub struct Mix {
 #[derive(Default)]
 pub(crate) struct UsesSound;
 
-/// Until all local screens have spoken, no random take or pitch has been drawn.
-struct PendingPlay {
-    cooldown: Option<(u64, crate::Seconds)>,
-    takes: smallvec::SmallVec<[SoundAsset; 3]>,
-    range: Option<[f32; 2]>,
-    source: Option<Entity>,
-    sound: PlayedSound,
-    /// Where it is to sound, until the picture that says it knows the place.
-    spot: Option<Spot3d>,
-    /// It says its own muffle.
-    muffled: bool,
-    travels: bool,
-    line: Line,
-}
-
 #[derive(Clone, Copy)]
 struct Queued {
     cooling: bool,
@@ -308,6 +295,8 @@ impl PendingPlay {
             spot: _,
             range: _,
             takes: _,
+            interval: _,
+            spread: _,
         } = self;
         Queued {
             cooling,
@@ -322,7 +311,7 @@ impl PendingPlay {
 #[derive(Hash, Eq, PartialEq)]
 struct WorldPlay {
     function: &'static str,
-    site: Location<'static>,
+    site: Site,
     sounds: smallvec::SmallVec<[u128; 3]>,
     origin: Origin,
     source: u64,
@@ -334,8 +323,10 @@ struct WorldPlay {
 pub(crate) struct AudioDirector {
     counts: HashMap<WorldPlay, [usize; 4]>,
     now: crate::Seconds,
-    ready: BTreeMap<(Location<'static>, u64), crate::Seconds>,
-    takes: HashMap<Location<'static>, usize>,
+    ready: BTreeMap<(Site, u64), crate::Seconds>,
+    takes: HashMap<Site, u128>,
+    scatters: Scatters,
+    held: bool,
     seed: u64,
 }
 
@@ -350,7 +341,14 @@ impl AudioDirector {
         speakers.any(|speaker| !speaker.travelling.is_empty())
     }
 
-    fn begin(&mut self, now: crate::Seconds) {
+    fn begin(&mut self, now: crate::Seconds, held: bool) {
+        self.held = held;
+        let delta = if held {
+            crate::Seconds::ZERO
+        } else {
+            now - self.now
+        };
+        self.scatters.begin(delta, now < self.now);
         self.counts.clear();
         if now < self.now {
             self.ready.clear();
@@ -370,7 +368,7 @@ impl AudioDirector {
             return false;
         }
         // One gate for all the takes. Ignore repeats before drawing any random numbers.
-        let key = (*play.line.at, source);
+        let key = (play.site(), source);
         let std::collections::btree_map::Entry::Vacant(slot) = self.ready.entry(key) else {
             return true;
         };
@@ -382,14 +380,14 @@ impl AudioDirector {
         let Some(origin) = play.origin() else {
             return true;
         };
-        let sounds = if play.takes.is_empty() {
+        let sounds = if play.takes.sounds().is_empty() {
             smallvec::smallvec![play.sound.sound.id]
         } else {
-            play.takes.iter().map(|s| s.id).collect()
+            play.takes.sounds().iter().map(|s| s.id).collect()
         };
         let key = WorldPlay {
             function: play.line.function,
-            site: *play.line.at,
+            site: play.site(),
             sounds,
             origin,
             // Separate contacts at one point can belong to different players.
@@ -408,53 +406,47 @@ impl AudioDirector {
         out: &mut Vec<Queued>,
     ) {
         for mut play in pending.drain(..) {
-            if many && !self.accepts(&play, seat) {
+            if !self.scatters.due(&play, self.held) {
+                continue;
+            }
+            if many && play.interval.is_none() && !self.accepts(&play, seat) {
                 continue;
             }
             if self.cooling(&play) {
                 out.push(play.commit(true));
                 continue;
             }
-            if !play.takes.is_empty() {
-                let take = self.next_take(play.line.at, play.takes.len());
-                play.sound.sound = play.takes[take];
+            if !play.takes.sounds().is_empty() {
+                let takes = play.takes.sounds();
+                play.sound.sound = self.next_take(play.site(), takes);
+            } else if play.sound.cue.is_some() {
+                // A surface with one recording still sets the last take for the next surface.
+                self.takes.insert(play.site(), play.sound.sound.id);
             }
             if let Some([low, high]) = play.range {
-                play.sound.pitch = low + (high - low) * self.next_fraction();
+                play.sound.pitch = low + (high - low) * cue::fraction(&mut self.seed);
             }
+            play.spread(&mut self.seed);
             out.push(play.commit(false));
         }
     }
 
-    fn next_fraction(&mut self) -> f32 {
-        // A screen's own variation: SplitMix64, never the world's random.
-        self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.seed;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "24 random bits are an exact f32 fraction"
-        )]
-        let fraction = (z >> 40) as f32 / (1_u64 << 24) as f32;
-        fraction
-    }
-    /// One of `count` takes for a line of code, and not the one it gave last.
-    fn next_take(&mut self, line: &'static Location<'static>, count: usize) -> usize {
-        let last = self.takes.get(line).copied().filter(|&last| last < count);
-        let choices = count - usize::from(last.is_some() && count > 1);
+    /// A cue can change banks as a walker crosses a seam between two surfaces.
+    fn next_take(&mut self, site: Site, takes: &[SoundAsset]) -> SoundAsset {
+        let last = self.takes.get(&site).copied();
+        let mut options = takes.iter().filter(|take| Some(take.id) != last);
+        let choices = options.clone().count();
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_precision_loss,
             clippy::cast_sign_loss,
             reason = "a fraction of a short list"
         )]
-        let mut take = ((self.next_fraction() * choices as f32) as usize).min(choices - 1);
-        if count > 1 && last.is_some_and(|last| take >= last) {
-            take += 1;
-        }
-        self.takes.insert(*line, take);
+        let index = (cue::fraction(&mut self.seed) * choices as f32) as usize;
+        let take = *options
+            .nth(index.min(choices.saturating_sub(1)))
+            .unwrap_or(&takes[0]);
+        self.takes.insert(site, take.id);
         take
     }
 }
@@ -924,14 +916,18 @@ impl Speaker {
     pub(crate) fn direct<'a>(
         &mut self,
         now: f64,
+        paused: bool,
         others: impl ExactSizeIterator<Item = &'a mut Self>,
     ) {
         let many = others.len() != 0;
-        if !many && self.pending.is_empty() {
+        if !many
+            && self.pending.is_empty()
+            && !self.director.as_ref().is_some_and(|d| d.scatters.active())
+        {
             return;
         }
         let director = self.director.get_or_insert_default();
-        director.begin(crate::seconds(now));
+        director.begin(crate::seconds(now), paused && !self.stepped);
         director.gather(0, many, &mut self.pending, &mut self.queued);
         for (index, other) in others.enumerate() {
             for request in &mut other.layers {
@@ -940,6 +936,7 @@ impl Speaker {
             self.layers.append(&mut other.layers);
             director.gather(index + 1, many, &mut other.pending, &mut self.queued);
         }
+        director.scatters.finish();
     }
 
     /// End a picture: gather what frame functions said and hand it to the output. `place` says where
@@ -1233,6 +1230,7 @@ impl Speaker {
                     return None;
                 }
                 Some(PlayedSound {
+                    cue: None,
                     sound: voice.sound,
                     volume: voice.volume,
                     pitch: voice.pitch,

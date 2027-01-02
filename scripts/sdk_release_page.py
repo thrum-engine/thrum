@@ -109,7 +109,8 @@ def tidy(text):
 # What each picture beside the page shows, in the order a person meets them.
 PICTURES = {"first.png": "The first picture of a new game", "templates/platformer.png": "platformer", "templates/top-down.png": "top-down",
             "templates/3d.png": "3d", "templates/3d-empty.png": "3d-empty", "templates/first-person.png": "first-person",
-            "templates/stealth.png": "stealth", "templates/multiplayer.png": "multiplayer", "chrome-3d-person.png": "3d, exported to Chrome",
+            "templates/stealth.png": "stealth", "templates/multiplayer.png": "multiplayer", "templates/soundscape.png": "soundscape",
+            "chrome-3d-person.png": "3d, exported to Chrome",
             "phone.png": "On the iPhone simulator"}
 
 

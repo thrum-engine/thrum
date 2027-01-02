@@ -2,13 +2,16 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+mod group;
+pub use group::Group;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
     RATE, SILENCE, decibels, meter,
     recording::{Join, Recording},
     spectrum::{BANDS, HOP, middle},
-    track::{Kind, Layer, Missed, Told, Track, Where, is_nothing},
+    track::{Cue, Kind, Layer, Missed, Told, Track, Where, is_nothing},
 };
 
 /// What a report is made from.
@@ -85,6 +88,9 @@ pub struct Played {
     pub line: Option<String>,
     /// The thing that makes it, or the nearest to where it was played.
     pub on: Option<String>,
+    /// The named event and source, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue: Option<Cue>,
     /// The continuous layer, source and band, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<Layer>,
@@ -164,6 +170,9 @@ pub struct Report {
     pub right: f32,
     /// What was heard, the loudest first and the echo last. A file that no game made has none.
     pub sounds: Vec<Sound>,
+    /// Heard cues and layers keyed by their solo selectors, both together and by source.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, Group>,
     /// What was played and not heard.
     pub missed: Vec<Missed>,
     /// The sounds of the game that nothing has asked for since it started.
@@ -311,9 +320,7 @@ impl Through {
 
     /// What hid the most of it.
     fn hidden_by(&self) -> Option<(String, f32)> {
-        let all: f32 = self.hiders.values().sum();
-        let (name, share) = self.hiders.iter().max_by(|a, b| a.1.total_cmp(b.1))?;
-        (all > 0.0 && !name.is_empty()).then(|| (name.clone(), share / all))
+        group::hidden_by(&self.hiders)
     }
 }
 
@@ -481,7 +488,7 @@ pub(crate) fn of(stretch: &Stretch<'_>) -> Report {
         right: decibels(ears[1] + 1e-9) - decibels(ears[0] + 1e-9),
         ..Report::default()
     };
-    report.sounds = sounds(stretch);
+    (report.sounds, report.groups) = sounds(stretch);
     report.limited = limited(stretch);
     report.missed = missed(stretch);
     report.left_out = stretch.left_out;
@@ -533,6 +540,9 @@ impl Report {
             play.from += from;
             play.to += from;
         }
+        for group in self.groups.values_mut() {
+            group.first_second += from;
+        }
         for missed in &mut self.missed {
             missed.last += from;
         }
@@ -548,7 +558,11 @@ impl Report {
     /// the nearest is kept.
     pub fn miss(&mut self, missed: Missed) {
         let known = self.missed.iter_mut().find(|known| {
-            known.name == missed.name && known.why == missed.why && known.line == missed.line
+            known.name == missed.name
+                && known.why == missed.why
+                && known.line == missed.line
+                && known.cue == missed.cue
+                && known.layer == missed.layer
         });
         let Some(known) = known else {
             self.missed.push(missed);
@@ -683,7 +697,8 @@ fn when(looks: &[(usize, f32, f32)]) -> Vec<Span> {
     spans
 }
 
-fn sounds(stretch: &Stretch<'_>) -> Vec<Sound> {
+fn sounds(stretch: &Stretch<'_>) -> (Vec<Sound>, BTreeMap<String, Group>) {
+    let mut groups = group::Groups::default();
     let quiet = quiet();
     #[expect(clippy::cast_possible_truncation, reason = "a gain")]
     let weights = std::array::from_fn(|band| meter::weight(middle(band)) as f32);
@@ -744,6 +759,7 @@ fn sounds(stretch: &Stretch<'_>) -> Vec<Sound> {
             line: fact.line.clone(),
             on: fact.on.clone(),
             layer: fact.layer.clone(),
+            cue: fact.cue.clone(),
             at: fact.at,
             volume: fact.volume,
             muffle: fact.muffle,
@@ -770,6 +786,7 @@ fn sounds(stretch: &Stretch<'_>) -> Vec<Sound> {
             };
             (sound, Through::default(), [0.0; 2], BTreeMap::new())
         });
+        groups.add(fact, played.from, &own.looks, &own.hiders);
         entry.0.plays.push(played);
         entry.1.add(&own);
         entry.2 = [0, 1].map(|ear| entry.2[ear] + powers[ear]);
@@ -795,7 +812,7 @@ fn sounds(stretch: &Stretch<'_>) -> Vec<Sound> {
     // The echo is as loud as what it answers, and tells less.
     let echo = |own: &Sound| own.kind == Kind::Echo;
     sounds.sort_by(|a, b| (echo(a).cmp(&echo(b))).then_with(|| b.loudness.total_cmp(&a.loudness)));
-    sounds
+    (sounds, groups.finish())
 }
 
 #[cfg(test)]

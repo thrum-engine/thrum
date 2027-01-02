@@ -6,7 +6,7 @@ use crate::source::{COMPILER, GAME_CRATE, VERSION, dependency};
 type TemplateFile = (&'static str, &'static [u8]);
 
 /// The templates `thrum new --template` makes, the default first.
-pub(crate) const NAMES: [&str; 8] = [
+pub(crate) const NAMES: [&str; 9] = [
     "2d",
     "platformer",
     "top-down",
@@ -15,6 +15,7 @@ pub(crate) const NAMES: [&str; 8] = [
     "first-person",
     "stealth",
     "multiplayer",
+    "soundscape",
 ];
 
 /// What a game from a template starts with, as the book's table says it.
@@ -118,6 +119,27 @@ const MULTIPLAYER: &[TemplateFile] = &[
     file!("2d", "assets/ship/ship.png"),
 ];
 
+const SOUNDSCAPE: &[TemplateFile] = &[
+    file!("soundscape", "src/lib.rs"),
+    file!("soundscape", "src/rules.rs"),
+    file!("soundscape", "src/screen.rs"),
+    file!("soundscape", "audio.json"),
+    file!("soundscape", "assets/sounds/air.standin.ron"),
+    file!("soundscape", "assets/sounds/bronze.standin.ron"),
+    file!("soundscape", "assets/sounds/call_a.standin.ron"),
+    file!("soundscape", "assets/sounds/call_b.standin.ron"),
+    file!("soundscape", "assets/sounds/drop.standin.ron"),
+    file!("soundscape", "assets/sounds/grass_a.standin.ron"),
+    file!("soundscape", "assets/sounds/grass_b.standin.ron"),
+    file!("soundscape", "assets/sounds/heart.standin.ron"),
+    file!("soundscape", "assets/sounds/hinge.standin.ron"),
+    file!("soundscape", "assets/sounds/latch.standin.ron"),
+    file!("soundscape", "assets/sounds/pull.standin.ron"),
+    file!("soundscape", "assets/sounds/stone_a.standin.ron"),
+    file!("soundscape", "assets/sounds/stone_b.standin.ron"),
+    file!("soundscape", "assets/sounds/wind.standin.ron"),
+];
+
 pub(crate) fn create(folder: &Path, template: &str) -> Result<(), String> {
     let Some(Component::Normal(name)) = folder.components().next_back() else {
         return Err("give the new game folder a Cargo package name".to_owned());
@@ -151,6 +173,7 @@ pub(crate) fn create(folder: &Path, template: &str) -> Result<(), String> {
             "first-person" => FIRST_PERSON,
             "stealth" => STEALTH,
             "multiplayer" => MULTIPLAYER,
+            "soundscape" => SOUNDSCAPE,
             _ => TWO_D,
         };
         let title = title(name);

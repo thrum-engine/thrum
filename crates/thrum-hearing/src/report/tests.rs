@@ -48,6 +48,7 @@ fn fact(name: &str, kind: Kind) -> Fact {
         line: None,
         on: None,
         layer: None,
+        cue: None,
         at: None,
         tick: None,
         volume: 1.0,
@@ -338,4 +339,53 @@ fn a_layer_solo_keeps_exactly_its_samples_and_the_full_mix_masking() {
     assert_eq!(sound.hidden_by.as_ref().unwrap().0, "crowd");
     recorder.only(None);
     assert_eq!(recorder.report(1.0).sounds.len(), 2);
+}
+
+#[test]
+fn one_cue_can_span_takes_without_picking_up_another_cue_on_the_same_recording() {
+    let source = u64::MAX.to_string();
+    let selector = format!("cue[{source}]:stair:step");
+    let mut recorder = Recorder::new(1);
+    recorder.only(Some(&selector));
+    let take = |clip: &str, name: &str, id: &str| {
+        let mut own = fact(clip, Kind::Play);
+        own.cue = Some(crate::Cue {
+            name: name.to_owned(),
+            source: id.to_owned(),
+        });
+        own
+    };
+    recorder.tell(0, take("wood", "stair:step", &source));
+    recorder.tell(1, take("stone", "stair:step", &source));
+    recorder.tell(2, take("wood", "hit", &source));
+    recorder.tell(3, take("wood", "stair:step", "5"));
+    let tone = tone(480., 0.2);
+    let mut expected = Vec::new();
+    for frame in 0..RATE {
+        let [v, _] = both(&tone, frame);
+        let side = u64::from(frame >= RATE / 2);
+        recorder.source(side, [v, 0.]);
+        recorder.source(2, [0., v]);
+        recorder.source(3, [0., v]);
+        recorder.whole([v, 2. * v]);
+        recorder.output(&[[v, 2. * v]]);
+        expected.push([v, 0.]);
+    }
+    assert_eq!(recorder.last(1.0), expected);
+    let report = recorder.report(1.0);
+    assert_eq!(report.groups.len(), 2);
+    let group = &report.groups[&selector];
+    assert_eq!(group.voices, 2);
+    assert_eq!(group, &report.groups["cue:stair:step"]);
+    assert!(group.through > 0.7);
+    assert_eq!(report.sounds.len(), 2);
+    assert!(report.sounds.iter().all(|s| s.plays.len() == 1));
+    let wav = wav::write(&expected, Some(&report));
+    assert_eq!(wav::report(&wav).unwrap().groups, report.groups);
+    recorder.only(None);
+    let all = recorder.report(0.75);
+    assert_eq!(all.groups["cue:stair:step"].voices, 3);
+    assert_eq!(all.groups["cue:hit"].voices, 1);
+    assert!(all.groups[&selector].first_second >= all.from);
+    assert_eq!(all.groups[&selector].voices, 2);
 }

@@ -42,6 +42,7 @@ fn each_template_writes_a_game_that_names_the_engine_in_one_line() {
         "top-down",
         "3d",
         "3d-empty",
+        "soundscape",
         "first-person",
         "stealth",
     ] {
@@ -75,6 +76,14 @@ fn each_template_writes_a_game_that_names_the_engine_in_one_line() {
             "{name}"
         );
         assert!(text("tests/game.rs").contains("game().test()"));
+        if name == "soundscape" {
+            let brief: serde_json::Value = serde_json::from_str(&text("audio.json")).unwrap();
+            let walk = &brief["auditions"][0];
+            assert_eq!(walk["seconds"], 14);
+            assert_eq!(walk["solos"]["steps"], "cue:steps");
+            assert!(text("src/screen.rs").contains("audio.blend"));
+            assert!(text("assets/sounds/drop.standin.ron").starts_with("Sweep("));
+        }
         if name == "platformer" {
             let screen = text("src/screen.rs");
             assert!(screen.contains(".inside_level()") && screen.contains("camera.shake("));
@@ -141,6 +150,7 @@ fn every_template_agents_opens_with_the_book_then_check_then_mcp() {
         "top-down",
         "3d",
         "3d-empty",
+        "soundscape",
         "first-person",
         "stealth",
         "multiplayer",

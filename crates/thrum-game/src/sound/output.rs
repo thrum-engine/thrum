@@ -420,6 +420,10 @@ impl Output {
         let name = self.name(play.sound.id).map(str::to_owned);
         Fact {
             line: Some(line.to_string()),
+            cue: play.cue.map(|(name, source)| thrum_hearing::Cue {
+                name: name.to_owned(),
+                source: source.to_string(),
+            }),
             on: line.by.map(|entity| entity.0.to_string()),
             at: play.place().and_then(|at| {
                 self.nearest(at)
@@ -465,6 +469,7 @@ impl Output {
         if let Some(sound) = sound {
             let track = sound.split(": ").next().unwrap_or(sound);
             if !thrum_hearing::Layer::is_selection(sound)
+                && !thrum_hearing::Cue::is_selection(sound)
                 && !self.names.values().any(|name| name == track)
             {
                 let mut names: Vec<&str> = self.names.values().map(String::as_str).collect();

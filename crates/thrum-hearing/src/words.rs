@@ -181,6 +181,9 @@ impl Sound {
     /// The thing that made it, or that there is none where it was played, which is often a place
     /// that was worked out wrong.
     fn whose(&self, play: &Played) -> String {
+        if let Some(cue) = &play.cue {
+            return format!(" as cue[{}]:{}", cue.source, cue.name);
+        }
         if let Some(layer) = &play.layer {
             return format!(" on {}[{}]/{}", layer.name, layer.source, layer.band);
         }

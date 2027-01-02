@@ -126,9 +126,12 @@ Short answers by task. Each names what to use and the chapter that teaches it.
 | Scale weather detail for weaker devices | `Look::weather` with `WeatherDetail` | [Weather, lakes and rivers](outdoors.md#ask-what-the-weather-is-doing) |
 | Have shaded corners, bounced light, reflections and a gentle glow in 3D | Nothing: `Look::standard()` is what every 3D game has | [Light a 3D scene](light3d.md#the-look) |
 | Turn part of a 3D game's look off or up | `Game::look` with a `Look` | [Light a 3D scene](light3d.md) |
-| Play a sound when something happens | `PlaySound` from a frame function | [Give a game sound](sound.md) |
-| Hear what a player hears, and find out what clips or drowns | `thrum listen`, or `TestGame::listen` in a test | [Give a game sound](sound.md#listen-to-the-game) |
-| Have a sound before there is a recording | A stand-in, which is a small file that ends in .standin.ron, and `Audio::play` | [Give a game sound](sound.md#start-before-you-have-recordings) |
+| Build a soundscape | `thrum new bellhouse --template soundscape` | [Compose a soundscape](sound.md#compose-a-soundscape) |
+| Play an event | `Audio::cue` or `Audio::play` from a frame function | [Give a game sound](sound.md) |
+| Scatter sounds | `Audio::scatter`, `PlaySound::around`, `SoundZone` | [Let a place change the sound](sound.md#let-a-place-change-the-sound) |
+| Read a spectrogram | `thrum listen` for a picture and `--spectrogram` for the grid in JSON | [Read the spectrogram](sound.md#read-the-spectrogram) |
+| Check loudness and masking | `thrum listen`, or `TestGame::listen` in a test | [Give a game sound](sound.md#listen-to-the-game) |
+| Try a stand-in | A stand-in, which is a small file that ends in .standin.ron, and `Audio::play` | [Give a game sound](sound.md#start-before-you-have-recordings) |
 | Give a cave or a valley its echo | `scene.acoustics(Acoustics::cave())` | [Give a game sound](sound.md) |
 | Crossfade loops by speed or load | `SoundLayer`, `Audio::blend`, `Audio::pitched_blend` | [Drive a soundscape](sound.md#drive-a-soundscape-from-play) |
 | Make the music follow play | `scene.music(..)` and `Music::layer_volume` | [Give a game sound](sound.md) |
@@ -335,9 +338,13 @@ shows its section first.
 | pitch, random pitch, sound variation, voice limit, sound cooldown, impact cooldown | `PlaySound::pitch_between`, `PlaySound::limit`, `PlaySound::cooldown_for` | [Give a game sound](sound.md#play-a-sound-when-something-happens) |
 | spatial sound, spatial audio, 3D sound, positional audio, AudioSource, AudioStreamPlayer3D, AudioListener, 3D audio, pan sound left and right | `Sound` on a thing, `PlaySound::at` | [Give a game sound](sound.md#hear-a-3d-scene) |
 | audio occlusion, sound occlusion, muffled sound, low pass filter | `Acoustics`: walls muffle by themselves, and `.muffled(0.7)` says it by hand | [Give a game sound](sound.md#hear-a-3d-scene) |
-| soundscape, engine sound, RPM, RTPC, blend track, adaptive audio, sound layers, crossfade, doppler, ducking, attack and release | `SoundLayer`, `SoundEnvelope`, `Audio::layer`, `Audio::blend`, `Audio::pitched_blend` | [Drive a soundscape](sound.md#drive-a-soundscape-from-play) |
-| audio meter, loudness, LUFS, waveform, spectrogram, audio profiler, solo a sound, solo a layer | `thrum listen`, `thrum listen --only layer:drive` | [Give a game sound](sound.md#listen-to-the-game) |
-| placeholder sound, generated sound, procedural sound, motor loop, tyre noise, beep, sfxr | A stand-in cooked to a recording, played with `Audio::play` or `Audio::layer` | [Give a game sound](sound.md#start-before-you-have-recordings) |
+| soundscape, soundscapes, environmental audio, ambient sound, room tone, sound design, adaptive audio | `SoundCue`, `SoundLayer`, `SoundZone`, `SoundEnvelope` and the soundscape template | [Compose a soundscape](sound.md#compose-a-soundscape) |
+| sound cue, audio cue, sound event, audio event, one shot sound, footstep variations, random container | `SoundCue::any`, `Audio::cue`, `SoundCue::source` | [Name what happened](sound.md#name-what-happened) |
+| ambient events, random ambience, scattered sounds, intermittent sound, audio zone, sound zone, sound zones, ambience | `SoundZone`, `Audio::scatter`, `PlaySound::around` | [Let a place change the sound](sound.md#let-a-place-change-the-sound) |
+| engine sound, RPM, RTPC, blend track, sound layers, crossfade, doppler, ducking, attack and release | `SoundLayer`, `SoundEnvelope`, `Audio::layer`, `Audio::blend`, `Audio::pitched_blend` | [Drive a soundscape](sound.md#drive-a-soundscape-from-play) |
+| audio meter, loudness, LUFS, waveform, audio profiler, solo a sound, solo a cue, solo a layer, masking | `thrum listen`, `thrum listen --only cue:steps`, `Heard::group` | [Give a game sound](sound.md#listen-to-the-game) |
+| spectrogram, frequency bands, audio spectrum, spectrum analyzer, FFT | `thrum listen` for a picture, `thrum listen --spectrogram --message-format json` for the grid | [Read the spectrogram](sound.md#read-the-spectrogram) |
+| placeholder sound, generated sound, procedural sound, motor loop, tyre noise, beep, chirp, whoosh, pitch sweep, sfxr | A stand-in cooked to a recording, played with `Audio::play` or `Audio::layer` | [Give a game sound](sound.md#start-before-you-have-recordings) |
 | reverb, reverb zone, echo | `Acoustics` | [Give a game sound](sound.md#give-a-place-its-echo) |
 | music, streamed music, adaptive music, soundtrack, crossfade music, background music, dynamic music, interactive music, loop music, fade music | `Music` with a `MusicAsset` | [Give a game sound](sound.md#add-sounds-and-music) |
 | netcode, rollback, client prediction, lag compensation, online multiplayer, networking, replication, RPC, NetworkVariable, multiplayer, multiplayer game, online, online play, online game, network, networked game, co-op, PvP, versus, latency, lag, state sync, LAN, LAN game, play over the internet, internet play, how many players, number of players, player count, maximum players, more than four players, eight players, twelve players, sixteen players, 16 players | `Multiplayer::players(1..=16)`, and the rules as they are | [Play the same game alone or together](multiplayer.md) |

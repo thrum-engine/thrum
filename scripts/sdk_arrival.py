@@ -41,7 +41,7 @@ from sdk_mcp import Mcp
 from sdk_publish_registry import serve
 from sdk_release_source import ROOT, VERSION, Names, Refused, alone, run
 
-TEMPLATES = ["2d", "platformer", "top-down", "3d", "3d-empty", "first-person", "stealth", "multiplayer"]
+TEMPLATES = ["2d", "platformer", "top-down", "3d", "3d-empty", "first-person", "stealth", "multiplayer", "soundscape"]
 # No network at all, whichever program asks for it.
 OFFLINE = {"THRUM_DOWNLOADS": "/nowhere", "CARGO_HTTP_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9",
            "RUSTUP_DIST_SERVER": "http://127.0.0.1:9"}

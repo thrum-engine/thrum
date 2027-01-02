@@ -1,0 +1,29 @@
+{
+  "auditions": [
+    {
+      "name": "bellhouse",
+      "seconds": 14,
+      "solos": {
+        "air": "layer:air",
+        "calls": "cue:calls",
+        "steps": "cue:steps",
+        "door": "cue:door",
+        "drops": "cue:drops",
+        "bell": "cue:bell",
+        "rope": "cue:rope"
+      },
+      "require": {
+        "layer:air": 0.35,
+        "cue:calls": 0.65,
+        "cue:steps": 0.75,
+        "cue:door": 0.55,
+        "cue:drops": 0.5,
+        "cue:bell": 0.75,
+        "cue:rope": 0.65
+      },
+      "min_lufs": -28,
+      "max_lufs": -22,
+      "max_peak_dbtp": -2
+    }
+  ]
+}

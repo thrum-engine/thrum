@@ -123,29 +123,39 @@ pub struct Columns {
     pub levels: Vec<Vec<f32>>,
 }
 
+impl Columns {
+    /// Length of the Hann window behind each reading, in sample frames.
+    pub const WINDOW_FRAMES: usize = LOOK;
+}
+
 /// Look at these frames `wide` times over, at `high` frequencies as far from each other as the ear
 /// has them, from `low` to `top` Hz.
 #[must_use]
 pub fn columns(frames: &[[f32; 2]], wide: usize, high: usize, [low, top]: [f64; 2]) -> Columns {
     let hz = |row: usize| low * (top / low).powf(row as f64 / high.max(1) as f64);
     let bin = |hz: f64| hz * LOOK as f64 / f64::from(RATE);
+    let rows: Vec<_> = (0..high)
+        .map(|row| (bin(hz(row)), bin(hz(row + 1))))
+        .collect();
     let mut levels = Vec::with_capacity(wide);
     for column in 0..wide {
         let middle = |column: usize| frames.len() * column / wide.max(1);
         let (from, to) = (middle(column), middle(column + 1));
-        // The loudest of the looks that the column stands for, so that a click is not missed.
-        let looks = (to - from).div_ceil(LOOK).clamp(1, 24);
+        // Centre each look on the time it describes. Starting the window there would
+        // lose the first click to the Hann taper and show later sounds too early.
+        // Half-window hops cover the entire column for every normal game audition.
+        let looks = (to - from).div_ceil(HOP).clamp(1, 24);
         let mut column = vec![0.0_f32; high];
         for nth in 0..looks {
-            let start = from + (to - from) * nth / looks;
+            let centre = from + (to - from) * (2 * nth + 1) / (2 * looks);
             let mut parts = [[[0.0; 2]; HOP]; 2];
-            for (at, slot) in parts.as_flattened_mut().iter_mut().enumerate() {
-                *slot = frames.get(start + at).copied().unwrap_or_default();
-            }
+            let start = centre.saturating_sub(HOP);
+            let offset = HOP.saturating_sub(centre);
+            let source = &frames[start..frames.len().min(centre + HOP)];
+            parts.as_flattened_mut()[offset..offset + source.len()].copy_from_slice(source);
             let z = transform(&parts[0], &parts[1]);
             let both = |bin: usize| power(&z, bin.clamp(1, HOP - 1)).iter().sum::<f32>();
-            for (row, level) in column.iter_mut().enumerate() {
-                let (from, to) = (bin(hz(row)), bin(hz(row + 1)));
+            for (&(from, to), level) in rows.iter().zip(&mut column) {
                 #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
@@ -206,6 +216,22 @@ mod tests {
         assert_eq!(band, 15);
         assert!((level + 23.0).abs() < 0.4, "{level}");
         assert!(left.bands[15] < 1e-5, "the ears are kept apart");
+    }
+
+    #[test]
+    fn a_click_at_either_edge_or_a_column_boundary_is_visible() {
+        let mut frames = vec![[0.0; 2]; 48_000];
+        for at in [0, 24_000, 47_999] {
+            frames[at] = [1.0, -1.0];
+        }
+        let shown = columns(&frames, 20, 24, [60., 16_000.]);
+        for (x, column) in shown.levels.iter().enumerate() {
+            if matches!(x, 0 | 9 | 10 | 19) {
+                assert!(column.iter().all(|db| *db > -57.0), "{x}: {column:?}");
+            } else {
+                assert!(column.iter().all(|db| (*db + 100.0).abs() < f32::EPSILON));
+            }
+        }
     }
 
     #[test]

@@ -59,6 +59,11 @@ path = "top_down.rs"
 name = "multiplayer"
 path = "multiplayer.rs"
 
+# Apart: the soundscape template is a whole game with its own `crate::rules`.
+[[test]]
+name = "soundscape"
+path = "soundscape.rs"
+
 # What `./dev pictures` draws: Lamplight, Gunsmoke and two of the games as programs that Cargo alone can build.
 [[example]]
 name = "picture-lamplight"

@@ -99,6 +99,7 @@ fn a_page_has_room_for_any_name_and_any_stretch() {
         line: None,
         on: None,
         layer: None,
+        cue: None,
         at: None,
         tick: None,
         volume: 1.0,
@@ -119,7 +120,7 @@ fn a_page_has_room_for_any_name_and_any_stretch() {
     }
     let report = recorder.report(1.0);
     assert!((report.from - 2.0).abs() < 0.001, "{report}");
-    let page = picture::draw("heard.wav", &recorder.last(1.0), &report);
+    let page = picture::draw("heard.wav", &picture::measure(&recorder.last(1.0)), &report);
     // Its bar begins in the middle of the plots, which are from 260 to 1220.
     let [before, after] = [500, 1000].map(|x| *page.get_pixel(x, 450));
     assert!(before != after, "{before:?}");
@@ -130,7 +131,7 @@ fn a_stand_in_can_be_heard_before_there_is_a_game() {
     let scratch = thrum_test_support::Scratch::new("motor-preview");
     let file = scratch.path().join("idle.standin.ron");
     let out = scratch.path().join("review/idle.wav");
-    let render = |text| super::inspect(&file, text, false, super::Picture::Skip, Some(&out));
+    let render = |text| super::inspect(&file, text, false, super::Picture::Skip, Some(&out), false);
     let heard = render(b"Motor(hz: 80.0)").expect("a motor");
     let cooked = &heard.document["recording"]["cooked"];
     assert_eq!(cooked["channels"], 1);
@@ -145,4 +146,66 @@ fn a_stand_in_can_be_heard_before_there_is_a_game() {
     assert!(bytes.starts_with(b"RIFF") && bytes.len() == 4 * 48_000 * 4 + 44);
     assert!(render(b"Friction()").is_err());
     assert_eq!(crate::fs::read(out).unwrap(), bytes);
+}
+
+#[test]
+fn the_agent_peaks_and_the_studio_cells_agree_in_pitch_time_and_level() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut frames = vec![[0.0; 2]; RATE as usize];
+    for (i, frame) in frames[12_000..24_000].iter_mut().enumerate() {
+        let v = 0.25 * (std::f32::consts::TAU * 3000.0 * i as f32 / RATE as f32).sin();
+        *frame = [v, -v];
+    }
+    let bytes = wav::write(&frames, None);
+    let path = Path::new("bell.wav");
+    let small = tell(path, &bytes, false, None).unwrap().answer().unwrap();
+    let mut large = super::inspect(path, &bytes, false, super::Picture::Skip, None, true).unwrap();
+    assert!(large.paper.is_none());
+    let grid = &mut large.document["spectrogram"];
+    let cells = STANDARD
+        .decode(grid["columns_base64"].take().as_str().unwrap())
+        .unwrap();
+    let step = grid["step_db"].take().as_f64().unwrap();
+    let object = grid.as_object_mut().unwrap();
+    object.remove("columns_base64");
+    object.remove("step_db");
+    assert_eq!(small["spectrogram"], *grid);
+    assert_eq!(cells.len(), 960 * 300);
+    let floor = grid["floor_db"].as_f64().unwrap();
+    let peak = grid["peak_db"].as_f64().unwrap();
+    assert!((peak + 13.80).abs() < 0.1, "{peak}");
+    let best = grid["bands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["peak_db"] == peak)
+        .unwrap();
+    let time = best["at_second"].as_f64().unwrap();
+    let hz = best["near_hz"].as_f64().unwrap();
+    assert!(
+        (0.25..0.5).contains(&time) && (2940.0..3060.0).contains(&hz),
+        "{best}"
+    );
+    let in_tone = cells[360 * 300..361 * 300].iter().copied().max().unwrap();
+    assert!((floor + step * f64::from(in_tone) - peak).abs() <= step * 0.5);
+    assert!(cells[600 * 300..].iter().all(|cell| *cell == 0));
+}
+
+#[test]
+fn silence_stays_dark_and_requests_without_a_picture_skip_the_transform() {
+    let frames = vec![[0.0; 2]; 800];
+    let bytes = wav::write(&frames, None);
+    let doc = super::inspect(
+        Path::new("quiet.wav"),
+        &bytes,
+        false,
+        super::Picture::Skip,
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(doc.document.get("spectrogram").is_none());
+    let grid = picture::measure(&frames);
+    assert_eq!(grid.intensity(grid.peak), 0.0);
+    assert_eq!(grid.describe(0.0, false)["bands"], serde_json::json!([]));
 }

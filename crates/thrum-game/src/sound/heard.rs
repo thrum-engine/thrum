@@ -71,6 +71,24 @@ impl Heard {
         self.find(|own| crate::data::schema_id(&own.name, &[]) == sound.id)
     }
 
+    /// All takes of one cue or bands of one layer, across all recordings.
+    /// Use the same selectors as `thrum listen --only cue:steps`. None means no voice was heard.
+    ///
+    /// ```
+    /// fn the_pickup_cut_through(heard: &thrum::Heard) -> bool {
+    ///     heard.group("cue:pickup").is_some_and(|group| group.through > 0.6)
+    /// }
+    /// ```
+    #[must_use]
+    pub fn group(&self, selector: &str) -> Option<HeardGroup<'_>> {
+        self.report.groups.get(selector).map(|own| HeardGroup {
+            voices: own.voices,
+            first: crate::seconds(f64::from(own.first_second)),
+            through: own.through,
+            hidden_by: own.hidden_by.as_ref().map(|(name, _)| name.as_str()),
+        })
+    }
+
     /// All that was heard of one track, whose loudest layer speaks for it.
     ///
     /// ```
@@ -195,4 +213,39 @@ impl<'a> HeardSound<'a> {
     pub fn hidden_by(self) -> Option<&'a str> {
         self.0?.hidden_by.as_ref().map(|(name, _)| name.as_str())
     }
+}
+
+/// A cue or layer as a listener heard it. See [`Heard::group`].
+///
+/// ```
+/// fn warning(heard: &thrum::Heard) -> Option<thrum::HeardGroup<'_>> {
+///     heard.group("cue[2]:warning")
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeardGroup<'a> {
+    /// How many distinct voices sounded, including each band of a blend.
+    ///
+    /// ```
+    /// fn count(g: thrum::HeardGroup<'_>) -> usize { g.voices }
+    /// ```
+    pub voices: usize,
+    /// When the first voice was heard, from the beginning of the run.
+    ///
+    /// ```
+    /// fn at(g: thrum::HeardGroup<'_>) -> thrum::Seconds { g.first }
+    /// ```
+    pub first: crate::Seconds,
+    /// The estimated share that came through the rest of the mix.
+    ///
+    /// ```
+    /// fn faint(g: thrum::HeardGroup<'_>) -> bool { g.through < 0.2 }
+    /// ```
+    pub through: f32,
+    /// The recording that hid the largest part, if known.
+    ///
+    /// ```
+    /// fn masked(g: thrum::HeardGroup<'_>) -> bool { g.hidden_by.is_some() }
+    /// ```
+    pub hidden_by: Option<&'a str>,
 }

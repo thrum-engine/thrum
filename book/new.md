@@ -12,7 +12,7 @@ thrum check
 thrum run
 ```
 
-Without `--template` you get the `2d` template. There are eight:
+Without `--template` you get the `2d` template. Choose from these nine starting points.
 
 | Template | What it starts with |
 |---|---|
@@ -24,6 +24,10 @@ Without `--template` you get the `2d` template. There are eight:
 | `thrum new cloister --template first-person` | A 3D courtyard seen through the eyes, with sparks to throw at its lanterns. |
 | `thrum new night --template stealth` | A walled court at night, seen from behind: carry a bell out of the house, through its two doors, past two guards who look and listen. |
 | `thrum new arena --template multiplayer` | A game that plays alone or as a match of several players. |
+| `thrum new bellhouse --template soundscape` | A walk to a bell tower, with a changing room, scattered calls, footsteps, a door and a bell. |
+
+For a first listening test, make the [soundscape](sound.md#compose-a-soundscape), enter its folder and run
+`thrum listen --for 14`. All fourteen sounds are recipes you can edit without a recorder.
 
 The game is named after its folder: `thrum new marble-run` makes Marble Run. The name is in `Game::new` in
 `src/lib.rs`, so change it there.

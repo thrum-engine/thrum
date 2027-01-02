@@ -206,3 +206,203 @@ fn a_contact_burst_uses_one_take_per_source_without_consuming_the_next_choice() 
     assert_eq!(run(1)?, run(5)?);
     Ok(())
 }
+
+#[test]
+fn the_same_cue_shares_variation_and_cooldowns_across_sites_but_not_gates_across_sources() -> Result
+{
+    const WALK: SoundCue = SoundCue::any("steps", &[BEEP, TICK])
+        .cooldown(Seconds::lit(0.1))
+        .volume(0.36)
+        .pitch_between(0.9, 1.1);
+    let mut game = Game::new("Hall")
+        .scene(|s: &mut Scene| {
+            s.each_frame(|mut audio: Audio<'_>| {
+                audio.cue(WALK.source(5)).at(vec2(1, 0));
+                audio.cue(WALK.source(5)).volume(0.6);
+                audio.cue(WALK.source(6)).pitch(1.3).volume(0.2);
+            });
+        })
+        .test()?;
+    let mut screen = game.screen();
+    for dt in [0.01, 0.1, 0.1] {
+        screen.advance(seconds(dt))?;
+        let plays = screen.sounds();
+        assert_eq!(plays.len(), 2);
+        assert_ne!(plays[0].sound, plays[1].sound);
+        assert_eq!(plays[0].cue, Some(("steps", 5)));
+        assert_eq!(plays[1].cue, Some(("steps", 6)));
+        assert_eq!(plays[0].volume, 0.36);
+        assert!((0.9..=1.1).contains(&plays[0].pitch));
+        assert_eq!(plays[1].pitch, 1.3);
+        assert_eq!(plays[1].volume, 0.2);
+        let dropped = screen.unheard();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].why, Unheard::CoolingDown);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cue_avoids_the_last_take_across_reordered_and_overlapping_banks() -> Result {
+    let mut game = Game::new("Bridge")
+        .scene(|s: &mut Scene| {
+            s.each_frame(|mut audio: Audio<'_>| {
+                audio.cue(SoundCue::any("steps", &[BEEP, TICK]));
+                audio.cue(SoundCue::any("steps", &[TICK, BEEP]));
+                audio.cue(SoundCue::any("steps", &[BEEP, TICK, BEEP]));
+                audio.cue(SoundCue::any("knock", &[HUM, HUM]));
+                audio.cue(SoundCue::new("gravel", BEEP));
+                audio.cue(SoundCue::any("gravel", &[BEEP, TICK]));
+            });
+        })
+        .test()?;
+    let mut screen = game.screen();
+    for _ in 0..5 {
+        screen.advance(seconds(0.1))?;
+        let plays = screen.sounds();
+        assert_eq!(plays.len(), 6);
+        assert_ne!(plays[0].sound, plays[1].sound);
+        assert_ne!(plays[1].sound, plays[2].sound);
+        assert_eq!(plays[3].sound, HUM);
+        assert_eq!(plays[4].sound, BEEP);
+        assert_eq!(plays[5].sound, TICK);
+    }
+    Ok(())
+}
+
+#[test]
+fn scatter_keeps_its_tempo_on_displays_with_different_refresh_rates() -> Result {
+    for rate in [24, 60, 120] {
+        let mut game = Game::new("Clock")
+            .scene(|s: &mut Scene| {
+                s.each_frame(|mut audio: Audio<'_>| {
+                    audio.scatter(SoundCue::new("ticks", TICK), seconds(0.1), seconds(0.1));
+                });
+            })
+            .test()?;
+        let mut screen = game.screen();
+        screen.advance(seconds(0.01))?;
+        let mut total = 0;
+        for _ in 0..2 * rate {
+            screen.advance(seconds(1.0 / f64::from(rate)))?;
+            total += screen.sounds().len();
+        }
+        assert_eq!(total, 20, "at {rate} Hz");
+    }
+    Ok(())
+}
+
+#[test]
+fn scatter_waits_holds_through_pause_and_forgets_a_series_which_stops() -> Result {
+    const DROP: SoundCue = SoundCue::new("drops", BEEP);
+    let mut game = Game::new("Grotto")
+        .scene(|s: &mut Scene| {
+            s.each_frame(|mut audio: Audio<'_>, mut calls: Screen<'_, u32>| {
+                *calls += 1;
+                if *calls != 6 {
+                    for _ in 0..2 {
+                        audio
+                            .scatter(DROP, seconds(0.1), seconds(0.1))
+                            .around([2., 3., 1.], 2.);
+                    }
+                }
+            });
+        })
+        .test()?;
+    let picture = |game: &mut thrum::TestGame, dt: f64, expected: usize| -> Result {
+        let mut screen = game.screen();
+        screen.advance(seconds(dt))?;
+        let plays = screen.sounds();
+        assert_eq!(plays.len(), expected, "after {dt} s {plays:?}");
+        assert_eq!(screen.unheard(), Vec::<thrum::UnheardSound>::new());
+        for p in plays {
+            let at = p.at3d.unwrap();
+            assert_eq!(at.y, num(3.));
+            assert!(vec2(at.x, at.z).distance(vec2(2, 1)) <= num(2.001));
+        }
+        Ok(())
+    };
+    picture(&mut game, 0.01, 0)?;
+    picture(&mut game, 0.04, 0)?;
+    game.pause();
+    game.step()?;
+    picture(&mut game, 0.6, 0)?;
+    game.unpause();
+    game.step()?;
+    picture(&mut game, 0.06, 1)?;
+    picture(&mut game, 1., 1)?;
+    picture(&mut game, 0.2, 0)?;
+    picture(&mut game, 0.3, 0)?;
+    picture(&mut game, 0.1, 1)?;
+    Ok(())
+}
+
+#[test]
+fn ambient_clocks_are_independent_of_unrelated_events_and_spread_is_flat_in_two_dimensions()
+-> Result {
+    const BIRD: SoundCue = SoundCue::any("birds", &[BEEP, TICK]);
+    let run = |footsteps: bool| -> Result<Vec<(usize, u64)>> {
+        let mut game = Game::new("Garden")
+            .scene(move |s: &mut Scene| {
+                s.each_frame(move |mut audio: Audio<'_>| {
+                    if footsteps {
+                        audio.play_any(&[TICK, HUM]).pitch_between(0.9, 1.1);
+                    }
+                    for n in 0..2 {
+                        audio
+                            .scatter(BIRD.source(n), seconds(0.12), seconds(0.38))
+                            .around(vec2(-1, 2), 1.5);
+                    }
+                });
+            })
+            .test()?;
+        let mut screen = game.screen();
+        let mut when = Vec::new();
+        for index in 0..100 {
+            screen.advance(seconds(0.03))?;
+            for play in screen.sounds() {
+                let Some(("birds", source)) = play.cue else {
+                    continue;
+                };
+                let point = play.at.unwrap();
+                assert!(play.at3d.is_none());
+                let d = point.distance(vec2(-1, 2));
+                assert!(d > Num::ZERO && d <= num(1.501));
+                when.push((index, source));
+            }
+        }
+        Ok(when)
+    };
+    let both = run(false)?;
+    assert_eq!(both, run(true)?);
+    let times = |n| {
+        both.iter()
+            .filter_map(|&(frame, source)| (source == n).then_some(frame))
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(times(0), times(1));
+    for n in 0..2 {
+        let calls = times(n);
+        assert!((7..=24).contains(&calls.len()));
+        assert!(calls.windows(2).all(|w| (4..=13).contains(&(w[1] - w[0]))));
+    }
+    Ok(())
+}
+
+#[test]
+fn sound_zones_blend_by_world_distance_outside_walls_and_around_corners() {
+    let circle = SoundZone::around(vec2(0, 0), 3.).fade(8.);
+    assert_eq!(circle.weight(vec2(3, 0)), 1.);
+    assert_eq!(circle.weight(vec2(-5, 0)), 0.84375);
+    assert_eq!(circle.weight(vec2(7, 0)), 0.5);
+    assert_eq!(circle.weight(vec2(11, 0)), 0.);
+    let room = SoundZone::from_corners([2., 3., 1.], [-2., 0., -1.]).fade(10.);
+    assert_eq!(room.weight(vec3(2, 3, 1)), 1.);
+    assert_eq!(room.weight([5., 3., 5.]), 0.5);
+    assert_eq!(room.weight([0., -5., 0.]), 0.5);
+    assert_eq!(room.fade(0.).weight([0., -0.1, 0.]), 0.);
+    assert_eq!(
+        SoundZone::around(vec2(0, 0), f32::NAN).weight(vec2(0, 0)),
+        0.
+    );
+}

@@ -104,6 +104,12 @@ impl Recorder {
         alone.is_none_or(|alone| names(name, &alone.name))
     }
 
+    /// Whether a report includes this source, with any cue or layer selection applied.
+    #[must_use]
+    pub fn includes(&self, fact: &Fact) -> bool {
+        self.alone.is_none() || self.is_alone(Some(fact))
+    }
+
     fn is_alone(&self, fact: Option<&Fact>) -> bool {
         let alone = self.alone.as_ref();
         alone.is_some_and(|alone| is_of(fact, &alone.name))
@@ -314,7 +320,7 @@ impl Recorder {
                     .fact()
                     .cloned()
                     .filter(|fact| fact.kind != Kind::Echo)?;
-                (self.alone.is_none() || self.is_alone(Some(&fact))).then_some(Soundless {
+                self.includes(&fact).then_some(Soundless {
                     fact,
                     at: second(track.begun()),
                     since: second(self.hop - track.begun()),
@@ -344,7 +350,7 @@ impl Recorder {
         let mut report = crate::report::of(&stretch);
         if let Some(alone) = &self.alone {
             // How it came through is told as the whole mix had it.
-            report.missed.retain(|own| names(&own.name, &alone.name));
+            report.missed.retain(|own| own.matches(&alone.name));
             report.limited = None;
             report.left_out = 0.0;
             report.alone = Some(alone.name.clone());

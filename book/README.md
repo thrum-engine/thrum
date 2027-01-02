@@ -8,7 +8,7 @@ SDK item, a template, an error code or a command, and `thrum docs --full` prints
 chapter with the SDK reference.
 
 - [Install Thrum](install.md): Install the `thrum` command, move between versions, work without a network and read this book from it.
-- [Make a game from a template](new.md): Make a game folder in 2D or 3D from one of eight templates and learn its layout.
+- [Make a game from a template](new.md): Make a game folder in 2D or 3D from one of nine templates and learn its layout.
 - [Pin the SDK in your game](manifest.md): The one line that names the engine, where the compiled engine is kept, and how a game uses Cargo, an editor, other crates and a changed engine.
 - [Add your first sprite](sprites.md): Cook a sprite sheet and draw sprites in a scene.
 - [Write your first rule](rules.md): Components, resources, scenes, phases and the rules that change the world each tick.

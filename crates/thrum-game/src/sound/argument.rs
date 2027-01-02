@@ -1,6 +1,7 @@
 //! One callback may queue plays or override what its screen hears.
 use super::{
-    HEARD_WITHIN, Line, PendingPlay, PlayedSound, Sound, SoundAsset, SoundSpot, Speaker, UsesSound,
+    HEARD_WITHIN, Line, PendingPlay, PlayedSound, Sound, SoundAsset, SoundCue, SoundSpot, Speaker,
+    Takes, UsesSound,
     layer::{self, SoundLayer, share},
     place::Spot,
 };
@@ -56,11 +57,14 @@ impl Audio<'_> {
         };
         speaker.pending.push(PendingPlay {
             cooldown: None,
-            takes: smallvec::SmallVec::new(),
+            takes: Takes::Bank(&[]),
+            interval: None,
+            spread: 0.0,
             range: None,
             source: None,
             sound: PlayedSound {
                 sound,
+                cue: None,
                 at: None,
                 at3d: None,
                 radius: HEARD_WITHIN,
@@ -95,9 +99,53 @@ impl Audio<'_> {
     pub fn play_any(&mut self, takes: &[SoundAsset]) -> PlaySound<'_> {
         assert!(!takes.is_empty(), "play_any was given no sounds");
         let request = self.play(takes[0]);
-        request.speaker.borrow_mut().pending[request.index]
-            .takes
-            .extend_from_slice(takes);
+        request.speaker.borrow_mut().pending[request.index].takes =
+            Takes::Local(smallvec::SmallVec::from_slice(takes));
+        request
+    }
+
+    /// Play a named event once with its usual settings. Override any of them here.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// const UNLOCK: SoundCue = SoundCue::new("unlock", SoundAsset::new("sounds/latch"));
+    /// fn open(mut audio: Audio) { audio.cue(UNLOCK).at(vec2(1, 0)); }
+    /// ```
+    #[track_caller]
+    pub fn cue(&mut self, cue: SoundCue) -> PlaySound<'_> {
+        let request = self.play(cue.first);
+        cue.set(&mut request.speaker.borrow_mut().pending[request.index]);
+        request
+    }
+
+    /// Say this each picture for occasional sounds. Wait a repeatable random interval
+    /// before the first sound and between sounds. The first request for a name and
+    /// source wins. Omit a picture to end the series. Pausing holds its clock.
+    /// A slow picture can start at most one play per series.
+    ///
+    /// # Panics
+    /// The shortest wait is zero or longer than the longest.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// const DROP: SoundCue = SoundCue::new("drops", SoundAsset::new("sounds/drip"));
+    /// fn cave(mut audio: Audio) {
+    ///     audio.scatter(DROP, seconds(0.5), seconds(3.0)).around([0., 4., 1.], 5.);
+    /// }
+    /// ```
+    #[track_caller]
+    pub fn scatter(
+        &mut self,
+        cue: SoundCue,
+        shortest: crate::Seconds,
+        longest: crate::Seconds,
+    ) -> PlaySound<'_> {
+        assert!(
+            shortest > crate::Seconds::ZERO && shortest <= longest,
+            "scatter needs ordered positive intervals"
+        );
+        let request = self.cue(cue);
+        request.speaker.borrow_mut().pending[request.index].interval = Some([shortest, longest]);
         request
     }
 }
@@ -139,8 +187,30 @@ impl PlaySound<'_> {
             Spot::Deep(at) => (None, Some(at), None),
             Spot::On(spot) => (None, None, Some(spot)),
         };
-        self.speaker.borrow_mut().pending[self.index].spot = spot;
+        {
+            let mut speaker = self.speaker.borrow_mut();
+            let request = &mut speaker.pending[self.index];
+            request.spot = spot;
+            request.spread = 0.0;
+        }
         self.edit(|play| (play.at, play.at3d) = (at, at3d))
+    }
+
+    /// Pick a position uniformly in a disc when the sound starts. Its plane is
+    /// XY in 2D and XZ in 3D. Set how far it carries separately with [`Self::radius`].
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn sparks(mut audio: Audio, fire: Vec2) {
+    ///     audio.play(SoundAsset::new("sounds/pop")).around(fire, 1.5).radius(9.);
+    /// }
+    /// ```
+    pub fn around(self, centre: impl Into<SoundSpot>, distance: f32) -> Self {
+        let request = self.at(centre);
+        if distance.is_finite() {
+            request.speaker.borrow_mut().pending[request.index].spread = distance.max(0.0);
+        }
+        request
     }
 
     /// How much of the sound something solid takes, from 0 for none to 1 for a wall, in place of
@@ -225,7 +295,11 @@ impl PlaySound<'_> {
     /// }
     /// ```
     pub fn cooldown(self, gap: crate::Seconds) -> Self {
-        self.cooldown_for(0, gap)
+        let source = self.speaker.borrow().pending[self.index]
+            .sound
+            .cue
+            .map_or(0, |(_, id)| id);
+        self.cooldown_for(source, gap)
     }
 
     /// Like [`Self::cooldown`], with an independent timer for each source at this call site.

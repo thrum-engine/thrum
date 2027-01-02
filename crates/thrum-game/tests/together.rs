@@ -1021,6 +1021,40 @@ fn one_world_play_per_occurrence_but_a_click_for_each_seat() -> Result {
 }
 
 #[test]
+fn scattered_sounds_share_a_clock_across_views_but_keep_distinct_sources() -> Result {
+    let mut game = Game::new("Fountain")
+        .local_players(LocalPlayers::up_to(2))
+        .scene(|scene: &mut Scene| {
+            scene.players().spawn(runner).control(run);
+            scene.split(Split::per_player());
+            scene.each_frame(|me: Me, mut audio: Audio<'_>| {
+                let seat = 1 + u64::from(me.player() != Player::FIRST);
+                for id in [0, seat] {
+                    let cue = SoundCue::new("drops", super::sound::BEEP).source(id);
+                    audio
+                        .scatter(cue, seconds(0.1), seconds(0.1))
+                        .around(vec2(0, 0), 2.);
+                }
+            });
+        })
+        .test()?;
+    game.screen().key(Key::D, true);
+    tick(&mut game)?;
+    join(&mut game)?;
+    tick(&mut game)?;
+    let mut screen = game.screen();
+    screen.advance(seconds(0.1))?;
+    let mut cues: Vec<_> = screen
+        .sounds()
+        .iter()
+        .filter_map(|sound| sound.cue)
+        .collect();
+    cues.sort_unstable();
+    assert_eq!(cues, [("drops", 0), ("drops", 1), ("drops", 2)]);
+    Ok(())
+}
+
+#[test]
 fn sound_layers_share_a_room_and_keep_each_players_motor() -> Result {
     let mut game = Game::new("Room")
         .local_players(LocalPlayers::up_to(2))
