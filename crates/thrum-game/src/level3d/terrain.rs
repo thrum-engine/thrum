@@ -369,7 +369,9 @@ impl Terrain {
     /// A terrain of heights as [`thrum_land::to_bytes`] wrote them.
     pub(super) fn read(cell: Num, width: usize, heights: &[u8]) -> Option<Self> {
         let heights = thrum_land::from_bytes(heights)?;
-        let sound = width >= 2 && heights.len() >= 2 * width && heights.len().is_multiple_of(width);
+        let sound = width >= 2
+            && width.checked_mul(2).is_some_and(|min| heights.len() >= min)
+            && heights.len().is_multiple_of(width);
         let depth = heights.len() / width.max(1);
         (sound && cell.0.is_finite() && cell > 0)
             .then(|| Self::new(cell, width, depth, heights.into(), None))

@@ -138,7 +138,7 @@ pub(crate) fn borrow(
             let reason = format!("{motion:?} is this model itself, whose clips it has already");
             return Err(refuse(motion, reason, "Take it out of `motion`"));
         }
-        let (lender, _) = crate::document::load(&root.join(&found))?;
+        let lender = crate::document::open(&root.join(&found))?;
         for animation in lender.animations() {
             let name = animation.name().map_or("", str::trim);
             let known = clips.iter().any(|clip: &ClipName| clip.name == name);
@@ -156,7 +156,12 @@ pub(crate) fn borrow(
             if let gltf::buffer::Source::Uri(uri) = buffer.source()
                 && !uri.starts_with("data:")
             {
-                model.buffers.extend(beside(folder, uri));
+                let Some(resolved) = beside(folder, uri) else {
+                    return Err(CookError::Source(format!(
+                        "glTF buffer outside the source tree: {uri}"
+                    )));
+                };
+                model.buffers.push(resolved);
             }
         }
         model.motion.push(root.join(found));

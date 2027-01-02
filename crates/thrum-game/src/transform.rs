@@ -399,7 +399,12 @@ impl Angle {
     }
 
     pub(crate) fn from_input_bits(bits: u32) -> Self {
-        Self::turns(num(f32::from_bits(bits)))
+        let turns = f32::from_bits(bits);
+        if turns.is_finite() {
+            Self::turns(num(turns))
+        } else {
+            Self::ZERO
+        }
     }
 
     /// The angle of zero turns.

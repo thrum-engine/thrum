@@ -170,6 +170,9 @@ impl AimLimits {
     /// Stop a pitch at the nearer limit.
     fn hold(self, pitch: Angle) -> Angle {
         let turn = pitch.signed_turns();
+        if !turn.float().is_finite() {
+            return Angle::degrees(num(0.0_f32.clamp(self.low, self.high)));
+        }
         let (low, high) = (num(self.low) / 360, num(self.high) / 360);
         if turn < low {
             Angle::degrees(num(self.low))

@@ -454,7 +454,7 @@ pub(crate) fn for_each_dash(
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
     let length = dx.hypot(dy);
-    if length <= 1e-9 {
+    if !length.is_finite() || length <= 1e-9 {
         return;
     }
     let min = [view.min[0] - pad, view.min[1] - pad];
@@ -462,24 +462,47 @@ pub(crate) fn for_each_dash(
     let Some((t0, t1)) = clip_segment(a, b, min, max) else {
         return;
     };
-    let period = on + off;
-    if period <= 1e-9 {
+    let period = f64::from(on) + f64::from(off);
+    if !period.is_finite() || period <= 1e-9 {
         return;
     }
-    let s_start = arc_start + t0 * length;
-    let s_end = arc_start + t1 * length;
-    let seg_end = arc_start + length;
-    let mut k = (s_start / period).floor().max(0.0);
-    if k * period + on <= s_start {
-        k += 1.0;
+    let arc_start64 = f64::from(arc_start);
+    let length64 = f64::from(length);
+    let on64 = f64::from(on);
+    let s_start = arc_start64 + f64::from(t0) * length64;
+    let s_end = arc_start64 + f64::from(t1) * length64;
+    let seg_end = arc_start64 + length64;
+    let start_idx = (s_start / period).floor().max(0.0);
+    if !start_idx.is_finite() || start_idx >= u64::MAX as f64 {
+        return;
     }
-    while k * period < s_end {
-        let d0 = (k * period).max(arc_start);
-        let d1 = (k * period + on).min(seg_end);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "start_idx is non-negative, finite, and bounded below u64::MAX"
+    )]
+    let mut k = start_idx as u64;
+    if (k as f64) * period + on64 <= s_start {
+        let Some(next) = k.checked_add(1) else {
+            return;
+        };
+        k = next;
+    }
+    while (k as f64) * period < s_end {
+        let d0 = ((k as f64) * period).max(arc_start64);
+        let d1 = ((k as f64) * period + on64).min(seg_end);
         if d1 > d0 && d1 > s_start && d0 < s_end {
-            let u0 = (d0 - arc_start) / length;
-            let u1 = (d1 - arc_start) / length;
-            let at_start = (d0 - arc_start).abs() <= 1e-6;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "segment parameters lie in [0, 1] and interpolate f32 endpoints"
+            )]
+            let u0 = ((d0 - arc_start64) / length64) as f32;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "segment parameters lie in [0, 1] and interpolate f32 endpoints"
+            )]
+            let u1 = ((d1 - arc_start64) / length64) as f32;
+            let at_start = (d0 - arc_start64).abs() <= 1e-6;
             let at_end = (seg_end - d1).abs() <= 1e-6;
             visit(
                 [a[0] + dx * u0, a[1] + dy * u0],
@@ -488,7 +511,10 @@ pub(crate) fn for_each_dash(
                 at_end,
             );
         }
-        k += 1.0;
+        let Some(next) = k.checked_add(1) else {
+            break;
+        };
+        k = next;
     }
 }
 

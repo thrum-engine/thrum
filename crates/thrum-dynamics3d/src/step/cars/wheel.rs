@@ -5,7 +5,7 @@
 //! again in every sub-step, or a wheel at speed would stand on where a kerb was.
 use std::ops::Range;
 
-use thrum_core::profile::Number as N;
+use thrum_core::profile::{Number as N, StateEncode};
 use thrum_sim3d::{Shape, SweepGap, Vector3, sweep};
 
 use crate::{
@@ -525,7 +525,7 @@ impl Turning {
                 (side, along)
             }
         };
-        if most <= N::ZERO {
+        if !most.is_finite() || most <= N::literal(1e-6) {
             (wheel.side, wheel.along) = (N::ZERO, N::ZERO);
             wheel.spin = slowed(wheel.spin + drive / asked.inertia, brake / asked.inertia);
             return;
