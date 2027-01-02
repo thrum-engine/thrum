@@ -45,6 +45,12 @@ pub enum Unheard {
     /// assert_eq!(thrum::Unheard::Nowhere.name(), "nowhere");
     /// ```
     Nowhere,
+    /// Another request from this source fell inside the interval set by [`crate::PlaySound::cooldown`].
+    ///
+    /// ```
+    /// assert_eq!(thrum::Unheard::CoolingDown.name(), "cooling down");
+    /// ```
+    CoolingDown,
 }
 
 impl Unheard {
@@ -60,6 +66,7 @@ impl Unheard {
             Self::OutOfRange => "out of range",
             Self::NoDevice => "no device",
             Self::Nowhere => "nowhere",
+            Self::CoolingDown => "cooling down",
         }
     }
 }
@@ -72,6 +79,7 @@ impl std::fmt::Display for Unheard {
             Self::OutOfRange => "it was out of range",
             Self::NoDevice => "no device was playing sound",
             Self::Nowhere => "the entity it was on has no place",
+            Self::CoolingDown => "its source was still cooling down",
         })
     }
 }
@@ -125,7 +133,9 @@ impl Tally {
             return None;
         }
         let name = name();
-        let said = why == Unheard::NoDevice && std::mem::replace(&mut self.no_device, true);
+        // The game deliberately suppresses these. Count them for the inspector without a warning.
+        let said = why == Unheard::CoolingDown
+            || (why == Unheard::NoDevice && std::mem::replace(&mut self.no_device, true));
         let line = (!said).then(|| format!("sound {name} did not play: {why}"));
         self.unheard.insert((sound.id, why), (name, 1));
         line

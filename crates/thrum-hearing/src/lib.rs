@@ -21,4 +21,4 @@ pub use recorder::{Recorder, Soundless};
 pub use report::{Limited, Loudest, Played, Report, Sound, Span};
 pub use spectrum::{Columns, columns};
 
-pub use track::{Fact, Kind, Missed, Told, Where};
+pub use track::{Fact, Kind, Layer, Missed, Told, Where};

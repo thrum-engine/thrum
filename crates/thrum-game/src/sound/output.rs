@@ -259,6 +259,13 @@ impl Output {
         }
     }
 
+    /// The current selection, including entity loops and weather as well as named layers.
+    #[cfg(all(feature = "dev", thrum_play))]
+    pub(crate) fn loop_budget(&mut self) -> serde_json::Value {
+        let (eligible, voiced) = self.backend.loops();
+        serde_json::json!({"eligible": eligible, "voiced": voiced, "limit": self.loop_limit})
+    }
+
     /// Whether a sound can start in this picture.
     pub(super) fn has(&self, sound: crate::definition::picture::SoundAsset) -> bool {
         self.sounds.contains_key(&sound.id)
@@ -457,7 +464,9 @@ impl Output {
     pub(crate) fn only(&mut self, sound: Option<&str>) -> Result<(), String> {
         if let Some(sound) = sound {
             let track = sound.split(": ").next().unwrap_or(sound);
-            if !self.names.values().any(|name| name == track) {
+            if !thrum_hearing::Layer::is_selection(sound)
+                && !self.names.values().any(|name| name == track)
+            {
                 let mut names: Vec<&str> = self.names.values().map(String::as_str).collect();
                 names.sort_unstable();
                 let has = names.join(", ");
@@ -485,20 +494,7 @@ impl Output {
         self.tell_layers();
         for (entity, (emitter, voice)) in &self.emitters {
             let Some(emitter) = *emitter else { continue };
-            let name = self.names.get(&voice.sound.id).cloned();
-            let fact = Fact {
-                held: voice.held,
-                on: whose(*entity),
-                at: voice.place.and_then(|(at, radius)| {
-                    self.nearest(at).map(|ear| kept::place(ear, at, radius))
-                }),
-                volume: voice.volume,
-                muffle: voice.muffle,
-                ..kept::fact(
-                    Kind::Loop,
-                    name.unwrap_or_else(|| format!("{:?}", voice.sound)),
-                )
-            };
+            let fact = self.loop_fact(*entity, voice);
             self.backend.tell_emitter(emitter, fact);
         }
         let mut others: Vec<_> = coming
@@ -649,13 +645,50 @@ impl Output {
         for (source, voice) in std::mem::take(&mut self.emitters) {
             let key = match source {
                 LoopSource::Entity(entity) => renumbered.of(entity).map(LoopSource::Entity),
-                ambient @ LoopSource::Ambient { .. } => Some(ambient),
+                LoopSource::Ambient { .. } | LoopSource::Layer(..) => Some(source),
             };
             if let Some(key) = key {
                 self.emitters.insert(key, voice);
             } else if let Some(emitter) = voice.0 {
                 self.backend.end_emitter(emitter);
             }
+        }
+    }
+
+    fn loop_fact(&self, source: LoopSource, voice: &EntityVoice) -> Fact {
+        let name = self.names.get(&voice.sound.id).cloned();
+        let mut fact = kept::fact(
+            Kind::Loop,
+            name.unwrap_or_else(|| format!("{:?}", voice.sound)),
+        );
+        match source {
+            LoopSource::Entity(entity) => fact.on = Some(entity.0.to_string()),
+            LoopSource::Layer(name, source, band) => {
+                fact.layer = Some(thrum_hearing::Layer {
+                    name: name.to_owned(),
+                    source: source.to_string(),
+                    band,
+                });
+            }
+            LoopSource::Ambient { .. } => {}
+        }
+        fact.at = voice
+            .place
+            .and_then(|(at, radius)| self.nearest(at).map(|ear| kept::place(ear, at, radius)));
+        fact.volume = voice.volume;
+        fact.muffle = voice.muffle;
+        fact.held = voice.held;
+        fact
+    }
+
+    fn remove_loop(&mut self, source: LoopSource) {
+        if let Some((Some(emitter), voice)) = self.emitters.remove(&source) {
+            // Remember the last settings even when a crossfade finished before a capture.
+            if self.backend.kept().is_some() {
+                let fact = self.loop_fact(source, &voice);
+                self.backend.tell_emitter(emitter, fact);
+            }
+            self.backend.end_emitter(emitter);
         }
     }
 
@@ -667,9 +700,7 @@ impl Output {
             .copied()
             .collect();
         for entity in gone {
-            if let Some((Some(emitter), _)) = self.emitters.remove(&entity) {
-                self.backend.end_emitter(emitter);
-            }
+            self.remove_loop(entity);
         }
         for (&entity, voice) in entities {
             let settings = Voice {
@@ -693,9 +724,7 @@ impl Output {
                     }
                 }
                 _ => {
-                    if let Some((Some(emitter), _)) = self.emitters.remove(&entity) {
-                        self.backend.end_emitter(emitter);
-                    }
+                    self.remove_loop(entity);
                     let emitter = self.sounds.get(&voice.sound.id).and_then(|&sound| {
                         let emitter = self.backend.start_emitter(sound, settings)?;
                         if voice.held {
@@ -707,12 +736,7 @@ impl Output {
                     if let Some(started) = emitter {
                         self.emitters.insert(entity, (emitter, *voice));
                         if self.backend.kept().is_some() {
-                            let name = self.names.get(&voice.sound.id).cloned();
-                            let name = name.unwrap_or_else(|| format!("{:?}", voice.sound));
-                            let fact = Fact {
-                                on: whose(entity),
-                                ..kept::fact(Kind::Loop, name)
-                            };
+                            let fact = self.loop_fact(entity, voice);
                             self.backend.tell_emitter(started, fact);
                         }
                     }
@@ -767,14 +791,6 @@ impl Output {
     #[cfg(feature = "dev")]
     pub(crate) fn is_unheard(&self) -> bool {
         self.backend.is_unheard()
-    }
-}
-
-/// The entity a loop is on, if it is not the rain's.
-fn whose(source: LoopSource) -> Option<String> {
-    match source {
-        LoopSource::Entity(entity) => Some(entity.0.to_string()),
-        LoopSource::Ambient { .. } => None,
     }
 }
 
@@ -854,8 +870,9 @@ mod mixer {
     }
 
     /// The mix of an SDK game: AUDIO's own, with room for the loops of a 3D scene.
-    pub(super) fn config() -> Config {
+    pub(super) fn config(entries: usize) -> Config {
         Config {
+            sounds: thrum_asset::audio::table_slots(entries),
             emitters: LOOPS[1],
             echo: true,
             ..Config::default()
@@ -864,14 +881,14 @@ mod mixer {
 
     impl Mixer {
         /// A mix rendered to a buffer, pulling from the start.
-        pub(crate) fn buffer() -> Result<Self, String> {
-            let (handle, mix) = Handle::new(config()).map_err(|e| e.to_string())?;
+        pub(crate) fn buffer(entries: usize) -> Result<Self, String> {
+            let (handle, mix) = Handle::new(config(entries)).map_err(|e| e.to_string())?;
             Ok(Self::with(handle, Sink::Buffer(Box::new(Kept::new(mix)))))
         }
 
         /// A mix that keeps up with the screen's clock and that no device plays.
-        pub(crate) fn unheard() -> Result<Self, String> {
-            let (handle, mix) = Handle::new(config()).map_err(|e| e.to_string())?;
+        pub(crate) fn unheard(entries: usize) -> Result<Self, String> {
+            let (handle, mix) = Handle::new(config(entries)).map_err(|e| e.to_string())?;
             Ok(Self::with(handle, Sink::Unheard(Box::new(Kept::new(mix)))))
         }
 
@@ -1219,7 +1236,7 @@ mod tests {
             .map(str::to_owned)
             .to_vec();
         let mut output = super::Output::new(
-            Box::new(super::Mixer::buffer().expect("a mix")),
+            Box::new(super::Mixer::buffer(1).expect("a mix")),
             Box::new(super::Given(vec![track("music-fight.music")])),
             &[],
             &[("music/fight".to_owned(), layers)],
@@ -1254,7 +1271,7 @@ mod tests {
             .into(),
         };
         let mut output = super::Output::new(
-            Box::new(super::Mixer::buffer().expect("a mix")),
+            Box::new(super::Mixer::buffer(1).expect("a mix")),
             Box::new(super::Given(vec![hum])),
             &["sounds/hum".to_owned()],
             &[],
@@ -1303,7 +1320,7 @@ mod tests {
     fn a_mix_that_nobody_hears_runs_on_the_screens_clock() {
         use super::Backend;
 
-        let mut mixer = super::Mixer::unheard().expect("a mix");
+        let mut mixer = super::Mixer::unheard(1).expect("a mix");
         for picture in 1..=30 {
             mixer.run_to(f64::from(picture) / 60.0);
         }

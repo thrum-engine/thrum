@@ -1,6 +1,7 @@
 //! One callback may queue plays or override what its screen hears.
 use super::{
     HEARD_WITHIN, Line, PendingPlay, PlayedSound, Sound, SoundAsset, SoundSpot, Speaker, UsesSound,
+    layer::{self, SoundLayer, share},
     place::Spot,
 };
 use crate::{
@@ -18,6 +19,24 @@ pub struct Audio<'a> {
 }
 
 impl Audio<'_> {
+    /// Hear this picture from `at` with `right` pointing to the listener's right.
+    /// The last valid call on this screen applies to its whole picture, including earlier
+    /// plays. Without one the camera hears. Use zero Z coordinates in a flat scene.
+    /// Returns false for nonfinite values or a direction shorter than one millionth.
+    ///
+    /// ```
+    /// fn cockpit(mut audio: thrum::Audio) {
+    ///     audio.listen_from([0., 0., 0.], [1., 0., 0.]);
+    /// }
+    /// ```
+    pub fn listen_from(&mut self, at: [f32; 3], right: [f32; 3]) -> bool {
+        let Some(listener) = super::place::Listener::new(at, right) else {
+            return false;
+        };
+        self.speaker.borrow_mut().listener = Some(listener);
+        true
+    }
+
     /// Start one voice of a sound now, unless its `.limit(n)` voices are already sounding.
     ///
     /// ```
@@ -36,6 +55,7 @@ impl Audio<'_> {
             by: None,
         };
         speaker.pending.push(PendingPlay {
+            cooldown: None,
             takes: smallvec::SmallVec::new(),
             range: None,
             source: None,
@@ -194,6 +214,34 @@ impl PlaySound<'_> {
         self
     }
 
+    /// Leave at least this much screen time between requests from this call to `play` or
+    /// `play_any`. Repeated requests count as [`crate::Unheard::CoolingDown`] without drawing
+    /// a take or a pitch. The clock starts on request, even if the sound is out of range.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn click(audio: &mut Audio, key: SoundAsset) {
+    ///     audio.play(key).cooldown(seconds(0.06));
+    /// }
+    /// ```
+    pub fn cooldown(self, gap: crate::Seconds) -> Self {
+        self.cooldown_for(0, gap)
+    }
+
+    /// Like [`Self::cooldown`], with an independent timer for each source at this call site.
+    /// The first request wins, and a zero interval leaves the play unrestricted.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn strike(audio: &mut Audio, car: u64, taps: &[SoundAsset], at: Vec3) {
+    ///     audio.play_any(taps).at(at).cooldown_for(car, seconds(0.08)).limit(3);
+    /// }
+    /// ```
+    pub fn cooldown_for(self, source: u64, gap: crate::Seconds) -> Self {
+        self.speaker.borrow_mut().pending[self.index].cooldown = Some((source, gap));
+        self
+    }
+
     /// At most `voices` of this sound sound at once: a play asked for while they do is dropped,
     /// and one asked for once a voice has ended plays. A limit of 0 drops every play.
     ///
@@ -275,6 +323,26 @@ pub struct ShownSound<'a> {
 }
 
 impl ShownSound<'_> {
+    /// Replace this loop's recording for this picture. Keep saying the same clip to continue it.
+    ///
+    /// ```
+    /// fn road(sound: &mut thrum::ShownSound) { sound.clip(thrum::SoundAsset::new("gravel")); }
+    /// ```
+    pub fn clip(&mut self, recording: SoundAsset) -> &mut Self {
+        self.speaker.borrow_mut().override_for(self.entity).clip = Some(recording);
+        self
+    }
+
+    /// Move this loop for this picture, keeping its radius. A missing model spot silences it.
+    ///
+    /// ```
+    /// fn exhaust(sound: &mut thrum::ShownSound) { sound.at([0.0, 0.1, -2.0]); }
+    /// ```
+    pub fn at(&mut self, place: impl Into<SoundSpot>) -> &mut Self {
+        self.speaker.borrow_mut().override_for(self.entity).at = Some(place.into().0);
+        self
+    }
+
     /// The volume this screen hears, from 0 to 1, in place of the sound's own.
     ///
     /// ```
@@ -316,10 +384,58 @@ impl ShownSound<'_> {
     }
 }
 
-fn share(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(0.0, 1.0)
-    } else {
-        0.0
+impl Audio<'_> {
+    /// Keep a loop playing while this name and source are said each picture. Omit it to
+    /// release it. Within a screen the last call wins, across screens the first screen wins.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn wind(mut audio: Audio) { audio.layer("wind", SoundAsset::new("wind")); }
+    /// ```
+    pub fn layer(&mut self, layer: impl Into<SoundLayer>, sound: SoundAsset) {
+        self.blend(layer, 0.0, &[(0.0, sound)]);
+    }
+
+    /// Crossfade adjacent recordings with equal power, holding the first and last outside
+    /// the range. The control may be in any units. Only positive-gain neighbours play.
+    ///
+    /// # Panics
+    /// The bank is empty or its anchors are not finite and strictly increasing.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn surf(audio: &mut Audio, strength: f32) {
+    ///     audio.blend("sea", strength, &[(0.0, SoundAsset::new("calm")), (1.0, SoundAsset::new("rough"))]);
+    /// }
+    /// ```
+    pub fn blend(&mut self, layer: impl Into<SoundLayer>, value: f32, bank: &[(f32, SoundAsset)]) {
+        self.bank(layer.into(), value, bank, false);
+    }
+
+    /// Like [`Self::blend`], also tune each recording by the ratio of the control to its
+    /// recorded value. Use RPM, hertz or speed in matching units. Pitch is limited to 0.5–2.
+    ///
+    /// # Panics
+    /// The bank is empty or its anchors are not positive, finite and strictly increasing.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// fn drive(audio: &mut Audio, rpm: f32) {
+    ///     audio.pitched_blend("motor", rpm, &[(900.0, SoundAsset::new("idle")), (1800.0, SoundAsset::new("pull"))]);
+    /// }
+    /// ```
+    pub fn pitched_blend(
+        &mut self,
+        layer: impl Into<SoundLayer>,
+        value: f32,
+        bank: &[(f32, SoundAsset)],
+    ) {
+        self.bank(layer.into(), value, bank, true);
+    }
+
+    fn bank(&mut self, layer: SoundLayer, value: f32, bank: &[(f32, SoundAsset)], tune: bool) {
+        let mut speaker = self.speaker.borrow_mut();
+        let request = layer::Request::new(speaker.layers.len(), layer, value, bank, tune);
+        speaker.layers.push(request);
     }
 }

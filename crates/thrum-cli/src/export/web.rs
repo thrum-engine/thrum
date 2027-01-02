@@ -22,7 +22,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path, face: &Value) -> Result<Val
     let _turn = plan.turn(ExportTarget::Web)?;
     let wasm = plan.built(&mut build, "bin", Some("wasm"))?;
     bind::page(&wasm, folder, false)?;
-    let sound = build::sound_module(cargo, plan.stage())?;
+    let sound = build::sound_module(cargo, plan.stage(), cargo.assets)?;
     if let Some(sound) = &sound {
         let target = folder.join("sound");
         fs::create_dir_all(&target)?;
@@ -42,7 +42,11 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path, face: &Value) -> Result<Val
         "sound/mix.wasm": size("sound/mix.wasm"),
         "store": store,
     });
-    let page = page(face, &files)?;
+    let page = page(
+        face,
+        &files,
+        sound.as_ref().map_or(0, |module| module.slots),
+    )?;
     fs::write(folder.join("index.html"), page)?;
     let program = fs::read(folder.join("game_bg.wasm"))?;
     Ok(json!({
@@ -60,7 +64,7 @@ pub(super) fn export(plan: &Plan<'_>, folder: &Path, face: &Value) -> Result<Val
 
 /// The page, with the game's name and colours on what stands there until the game draws. `files`
 /// holds the bytes it fetches of each part before the game starts, 0 for a part there is not.
-fn page(face: &Value, files: &Value) -> Result<String> {
+fn page(face: &Value, files: &Value, sound_slots: usize) -> Result<String> {
     let has = |part: &str| (files[part].as_u64() > Some(0)).to_string();
     let name = text(face, "name")?
         .replace('&', "&amp;")
@@ -68,6 +72,7 @@ fn page(face: &Value, files: &Value) -> Result<String> {
     Ok(PAGE
         .replace("__THRUM_EXPORTED_STORE__", &has("store"))
         .replace("__THRUM_SOUND__", &has("sound/mix.wasm"))
+        .replace("__THRUM_SOUND_SLOTS__", &sound_slots.to_string())
         .replace("__THRUM_FILES__", &files.to_string())
         .replace("__THRUM_PANEL__", text(face, "panel")?)
         .replace("__THRUM_INK__", text(face, "ink")?)
@@ -111,7 +116,10 @@ mod tests {
     fn the_page_waits_in_the_games_name_and_colours_and_knows_its_files() {
         let face = json!({"name": "Salt & <Smoke>", "panel": "#102030", "ink": "#fff6e6", "accent": "#e08a2b"});
         let files = json!({"game_bg.wasm": 9_000_000, "sound/mix.wasm": 0, "store": 31_000_000});
-        let page = page(&face, &files).expect("page");
+        let sound = json!({"game_bg.wasm": 1, "sound/mix.wasm": 1, "store": 1});
+        let with_mix = page(&face, &sound, 336).expect("page with sound");
+        assert!(with_mix.contains("sounds: 336"));
+        let page = page(&face, &files, 0).expect("page");
         assert!(page.contains("<h1>Salt &amp; &lt;Smoke></h1>"));
         assert!(page.contains("<title>Salt &amp; &lt;Smoke></title>"));
         for said in [

@@ -679,7 +679,8 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
     #[derive(Scene, Default)]
     struct Lobby;
 
-    let ask = |saves: Saves<'_>, mut outbox: Outbox<'_>, pause: Pause<'_>| {
+    let ask = |saves: Saves<'_>, mut outbox: Outbox<'_>, pause: Pause<'_>, mut audio: Audio<'_>| {
+        audio.layer("room", SoundAsset::new("sounds/kept"));
         saves.save::<Score>(Slot::new("other"));
         assert_eq!(outbox.send(Mark), Delivery::Queued);
         pause.off();
@@ -694,6 +695,7 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
         request.scene(Lobby).restoring::<Score>(Slot::new("late"));
         assert_eq!(outbox.send(Mark), Delivery::Queued);
         pause.on();
+        audio.layer("room", SoundAsset::new("sounds/refused"));
         let _ = audio
             .play_any(&[
                 SoundAsset::new("sounds/gone"),
@@ -722,6 +724,9 @@ fn a_failed_frame_cannot_spend_or_replace_successful_requests() -> Result {
         assert_eq!(game.slot::<Score>(Slot::AUTO), Loaded::Ready(Score(2)));
         if continued {
             assert_eq!(game.screen().sounds().len(), 0);
+            let room = game.screen().sound_layer("room", 0);
+            assert_eq!(room.len(), 1);
+            assert_eq!(room[0].sound, SoundAsset::new("sounds/kept"));
             assert_eq!(
                 game.slot::<Score>(Slot::new("other")),
                 Loaded::Ready(Score(9))

@@ -840,12 +840,12 @@ fn measure_tools() -> Vec<(&'static str, McpEntry)> {
         ),
         tool(
             "listen",
-            "What a player hears, in words, a picture and a WAV: what clips, hides or goes unheard.",
+            "Hear levels, masking and layers in words, a picture and a WAV.",
             vec![
                 ("ticks", whole("First step a paused solo game this many.", 0, Some(7200)), false),
                 ("seconds", json!({"type": "number", "exclusiveMinimum": 0, "description": "How many seconds to hear. Must be positive."}), false),
                 ("all", flag("Tell of every play."), false),
-                ("only", text("A sound to hear alone."), false),
+                ("only", text("Solo a sound, layer:drive or layer[2]:drive."), false),
             ],
             &[],
         ),

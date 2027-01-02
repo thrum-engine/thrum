@@ -658,7 +658,7 @@ pub(crate) fn finish_sound(
                 player: screen.player,
                 #[cfg(not(thrum_flat))]
                 doors: &doors,
-                ear: Ear::deep(view),
+                ear: speaker.ear(Ear::deep(view)),
                 level: Some((
                     state.environment.level3d.view(None, crate::Num::ZERO),
                     &rooms[places.len()],
@@ -669,17 +669,19 @@ pub(crate) fn finish_sound(
                 player: screen.player,
                 #[cfg(not(thrum_flat))]
                 doors: &doors,
-                ear: Ear::flat(screen.value::<crate::Camera2d>().unwrap_or_default()),
+                ear: speaker.ear(Ear::flat(
+                    screen.value::<crate::Camera2d>().unwrap_or_default(),
+                )),
                 level: None,
             },
         };
         places.push(place);
     }
     let (screen, others) = screens.split_first_mut().expect("primary screen");
-    screen
-        .speaker
-        .get_mut()
-        .direct(others.iter_mut().map(|view| view.speaker.get_mut()));
+    screen.speaker.get_mut().direct(
+        screen.seconds_f64,
+        others.iter_mut().map(|view| view.speaker.get_mut()),
+    );
     let volumes = screen.with_value::<crate::Mix, _>(|mix| {
         let mix = mix.cloned().unwrap_or_default();
         [mix.master, mix.music, mix.effects]

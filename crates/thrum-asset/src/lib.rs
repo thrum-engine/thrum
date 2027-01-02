@@ -22,10 +22,32 @@ compile_error!("Thrum cooked products are little-endian");
 #[cfg(feature = "audio-products")]
 /// Typed views and codec layout for cooked sound and music.
 pub mod audio {
+    /// Storage slots in each of the SDK's sound and music tables. Pass the larger catalog
+    /// count. The native output, recording mixer and browser all reserve these before play.
+    /// Allow an extra quarter for new names on reload and the engine's weather recordings.
+    /// This does not change the number of voices the mixer renders at once.
+    #[must_use]
+    pub fn table_slots(entries: usize) -> usize {
+        entries.saturating_add(entries / 4).max(256)
+    }
+
     pub use thrum_audio_format::{
         AudioProductError, MAX_MUSIC_LAYERS, MusicLayout, MusicProduct, SAMPLE_RATE, SoundProduct,
         layered_music_header, layered_music_header_size, music_header, qoa, sound_header,
     };
+
+    #[cfg(test)]
+    mod tests {
+        use super::table_slots;
+
+        #[test]
+        fn tables_start_at_the_default_and_grow_with_the_catalog() {
+            assert_eq!(table_slots(1), 256);
+            assert_eq!(table_slots(256), 320);
+            assert_eq!(table_slots(269), 336);
+            assert_eq!(table_slots(usize::MAX), usize::MAX);
+        }
+    }
 }
 pub mod animation;
 pub mod breakable;

@@ -6,7 +6,7 @@ use crate::{
     RATE,
     report::{Report, Stretch},
     spectrum::{HOP, look},
-    track::{Fact, Kind, Missed, Track, is_nothing},
+    track::{Fact, Kind, Missed, Track, is_nothing, names},
 };
 
 /// A source that something asked for and that made no sound.
@@ -40,12 +40,7 @@ struct Alone {
 
 /// Whether a source is the sound that is asked for by this name, or a layer of the track.
 fn is_of(fact: Option<&Fact>, asked: &str) -> bool {
-    fact.is_some_and(|fact| names(&fact.name, asked))
-}
-
-fn names(name: &str, asked: &str) -> bool {
-    let rest = name.strip_prefix(asked);
-    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(": "))
+    fact.is_some_and(|fact| fact.matches(asked))
 }
 
 /// Keeps the last stretch of a mix, or all of it.
@@ -319,7 +314,7 @@ impl Recorder {
                     .fact()
                     .cloned()
                     .filter(|fact| fact.kind != Kind::Echo)?;
-                self.tells_of(&fact.name).then_some(Soundless {
+                (self.alone.is_none() || self.is_alone(Some(&fact))).then_some(Soundless {
                     fact,
                     at: second(track.begun()),
                     since: second(self.hop - track.begun()),
@@ -342,13 +337,13 @@ impl Recorder {
             ends: self.hop,
             highest: &self.highest,
             highest_from: self.hop - self.highest.len() as u64,
+            only: self.alone.as_ref().map(|one| one.name.as_str()),
             tracks: &self.tracks,
             missed: &self.missed,
         };
         let mut report = crate::report::of(&stretch);
         if let Some(alone) = &self.alone {
             // How it came through is told as the whole mix had it.
-            report.sounds.retain(|own| names(&own.name, &alone.name));
             report.missed.retain(|own| names(&own.name, &alone.name));
             report.limited = None;
             report.left_out = 0.0;

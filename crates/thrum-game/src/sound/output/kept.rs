@@ -290,6 +290,7 @@ pub(super) fn fact(kind: Kind, name: String) -> Fact {
         name,
         line: None,
         on: None,
+        layer: None,
         at: None,
         tick: None,
         volume: 1.0,

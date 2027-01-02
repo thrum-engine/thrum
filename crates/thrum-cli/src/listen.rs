@@ -54,7 +54,11 @@ pub(crate) fn command() -> (&'static str, CliEntry) {
                 Flag::taking(
                     "--only",
                     "<sound>",
-                    "Hear this sound by itself, as loud as it is in the game, such as sounds/step",
+                    "Solo a recording (sounds/step), a blend (layer:drive) or a single source (layer[2]:drive)",
+                ),
+                Flag::new(
+                    "--no-picture",
+                    "Inspect a source file without writing a picture",
                 ),
                 Flag::new("--all", "Tell of every play and every sound"),
                 FORMAT,
@@ -62,7 +66,7 @@ pub(crate) fn command() -> (&'static str, CliEntry) {
         },
         &[
             "thrum listen [--for <seconds>|--plan <file.json>|--replay <file>|--take <take>] [--scene <name>] [--only <sound>] [--out <file.wav>] [--all]",
-            "thrum listen <file.wav|file.ogg> [--all]",
+            "thrum listen <file.wav|file.ogg|file.standin.ron> [--no-picture] [--all] [--out <new.wav>]",
         ],
         run,
     );
@@ -77,6 +81,7 @@ pub(crate) fn command() -> (&'static str, CliEntry) {
 struct Asked {
     /// A recording to tell of, in place of the game.
     file: Option<String>,
+    no_picture: bool,
     length: Option<u32>,
     plan: Option<String>,
     replay: Option<String>,
@@ -93,6 +98,7 @@ fn asked(words: &[String]) -> std::result::Result<Asked, String> {
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
         match &*word {
+            "--no-picture" => asked.no_picture = true,
             "--all" => asked.all = true,
             "--for" => {
                 let value = value()?;
@@ -120,12 +126,12 @@ fn asked(words: &[String]) -> std::result::Result<Asked, String> {
     if ways.into_iter().filter(|given| *given).count() > 1 {
         return Err("choose one of --for, --plan, --replay and --take".into());
     }
-    let plays = ways.contains(&true)
-        || [&asked.scene, &asked.out, &asked.only]
-            .iter()
-            .any(|own| own.is_some());
+    let plays = ways.contains(&true) || [&asked.scene, &asked.only].iter().any(|own| own.is_some());
     if asked.file.is_some() && plays {
-        return Err("a recording is told of as it is. Leave out its name to play the game, whose sound --out names".into());
+        return Err("a recording is told of as it is. Leave out its name to play the game".into());
+    }
+    if asked.no_picture && asked.file.is_none() {
+        return Err("--no-picture needs a source file".into());
     }
     Ok(asked)
 }
@@ -138,10 +144,26 @@ fn run(context: &mut CliContext<'_>, words: &[String]) -> ExitCode {
     let told = match &asked.file {
         Some(file) => {
             let file = context.directory.join(file);
-            let picture = of_its_own(context.directory, &file);
+            let preview = asked.out.as_ref().map(|name| context.directory.join(name));
+            let picture = preview.as_ref().map_or_else(
+                || of_its_own(context.directory, &file),
+                |path| path.with_extension(PICTURE),
+            );
             fs::read(&file)
                 .map_err(|why| Refusal::new("io-error", why.to_string()).into())
-                .and_then(|bytes| tell(&file, &bytes, asked.all, Some(&picture)))
+                .and_then(|bytes| {
+                    inspect(
+                        &file,
+                        &bytes,
+                        asked.all,
+                        if asked.no_picture {
+                            Picture::Skip
+                        } else {
+                            Picture::File(&picture)
+                        },
+                        preview.as_deref(),
+                    )
+                })
         }
         None => play(context, &asked),
     };
@@ -275,18 +297,32 @@ impl Own {
 pub(crate) struct Told {
     pub(crate) document: Value,
     pub(crate) text: String,
-    paper: RgbImage,
+    paper: Option<RgbImage>,
 }
 
 impl Told {
     /// The answer of `thrum mcp`: the words, and the picture beside them.
     pub(crate) fn answer(&self) -> Result<Value> {
         let mut png = Vec::new();
-        self.paper.write_with_encoder(PngEncoder::new(&mut png))?;
+        self.paper
+            .as_ref()
+            .ok_or("listen needs a picture for MCP")?
+            .write_with_encoder(PngEncoder::new(&mut png))?;
         let mut answer = json!({"heard": self.text, "images": [STANDARD.encode(png)]});
-        if let Some(file) = self.document.get("file") {
-            answer["file"] = file.clone();
+        for key in ["file", "layers", "loop_budget"] {
+            if let Some(value) = self.document.get(key) {
+                answer[key] = value.clone();
+            }
         }
+        // Keep per-play detail and the full time series in the WAV. Give the agent
+        // enough to compare captures without parsing prose or repeating the trace.
+        let report = &self.document["report"];
+        let sounds: Vec<_> = report["sounds"].as_array().into_iter().flatten().map(|sound| {
+            json!({"name": sound["name"], "lufs": sound["loudness"], "through": sound["through"],
+                "hidden_by": sound["hidden_by"], "side": sound["side"], "join": sound["join"]})
+        }).collect();
+        answer["mix"] = json!({"seconds": report["seconds"], "lufs": report["loudness"],
+            "peak_dbtp": report["peak"], "limited": report["limited"], "sounds": sounds});
         Ok(answer)
     }
 }
@@ -294,15 +330,46 @@ impl Told {
 /// Tell of a sound file: with the names of what was heard when a game wrote it, and as a recording
 /// for a game when none did.
 pub(crate) fn tell(file: &Path, bytes: &[u8], all: bool, to: Option<&Path>) -> Result<Told> {
+    inspect(
+        file,
+        bytes,
+        all,
+        to.map_or(Picture::Inline, Picture::File),
+        None,
+    )
+}
+
+enum Picture<'a> {
+    Inline,
+    File(&'a Path),
+    Skip,
+}
+
+fn inspect(
+    file: &Path,
+    bytes: &[u8],
+    all: bool,
+    picture: Picture<'_>,
+    preview: Option<&Path>,
+) -> Result<Told> {
     let product = thrum_cook::cook_audio(file, bytes, thrum_cook::AudioKind::Sound)
         .map_err(|error| Refusal::new("invalid-source", error.to_string()))?;
-    let frames = frames(&product);
+    let sound = thrum_asset::audio::SoundProduct::open(&product)?;
+    let frames = frames(&sound);
     let told = wav::report(bytes);
     let recorded = told.is_none();
     let report = told.unwrap_or_else(|| Report::plain(frames.clone()));
     let mut text = report.words(all)?;
+    let mut document = json!({"report": report});
     if recorded {
-        let faults = recording::look(&frames).faults();
+        let recording = recording::look(&frames);
+        let join = recording::join(&frames, &frames);
+        let faults = recording.faults();
+        document["recording"] = json!({
+            "cooked": {"rate_hz": thrum_hearing::RATE, "channels": sound.channels(),
+                "frames": sound.frames(), "bytes": product.len()},
+            "levels": recording, "faults": faults,
+            "join": join, "loop_faults": join.faults()});
         if faults.is_empty() {
             text.push_str("Nothing is wrong with the recording by itself: it is loud enough, does not clip, begins at once and has both sides.\n");
         }
@@ -310,7 +377,7 @@ pub(crate) fn tell(file: &Path, bytes: &[u8], all: bool, to: Option<&Path>) -> R
             text.push_str(&fault);
             text.push('\n');
         }
-        let faults = recording::join(&frames, &frames).faults();
+        let faults = join.faults();
         if faults.is_empty() {
             text.push_str("As a loop or as music, its end leads to its beginning.\n");
         }
@@ -320,10 +387,26 @@ pub(crate) fn tell(file: &Path, bytes: &[u8], all: bool, to: Option<&Path>) -> R
             text.push('\n');
         }
     }
+    if let Some(out) = preview {
+        use std::io::Write as _;
+        if out
+            .extension()
+            .is_none_or(|ends| !ends.eq_ignore_ascii_case("wav"))
+        {
+            return Err(Refusal::new("invalid-command", "a preview needs a new .wav file").into());
+        }
+        if let Some(folder) = out.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let mut output = fs::open_as(out, fs::OpenOptions::new().write(true).create_new(true))?;
+        output.write_all(&wav::write(&frames, None))?;
+        document["file"] = json!(out);
+        text = format!("{}\n{text}", out.display());
+    }
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let paper = picture::draw(&name, &frames, &report);
-    let mut document = json!({"heard": text, "report": report});
-    if let Some(to) = to {
+    let paper = (!matches!(picture, Picture::Skip)).then(|| picture::draw(&name, &frames, &report));
+    document["heard"] = json!(text);
+    if let (Picture::File(to), Some(paper)) = (picture, &paper) {
         if let Some(folder) = to.parent() {
             fs::create_dir_all(folder)?;
         }
@@ -341,17 +424,20 @@ pub(crate) fn tell(file: &Path, bytes: &[u8], all: bool, to: Option<&Path>) -> R
 }
 
 /// The left and right of a cooked sound.
-fn frames(product: &[u8]) -> Vec<[f32; 2]> {
-    let Ok(sound) = thrum_asset::audio::SoundProduct::open(product) else {
-        return Vec::new();
-    };
-    let sides = usize::from(sound.channels());
-    let samples: Vec<f32> = sound
-        .samples()
-        .map(|sample| f32::from(sample) / 32_768.0)
-        .collect();
-    let frames = samples.chunks_exact(sides);
-    frames.map(|frame| [frame[0], frame[sides - 1]]).collect()
+fn frames(sound: &thrum_asset::audio::SoundProduct<'_>) -> Vec<[f32; 2]> {
+    let mut samples = sound.samples().map(|sample| f32::from(sample) / 32_768.0);
+    let stereo = sound.channels() == 2;
+    (0..sound.frames())
+        .map(|_| {
+            let left = samples.next().expect("a validated sound frame");
+            let right = if stereo {
+                samples.next().expect("a validated stereo frame")
+            } else {
+                left
+            };
+            [left, right]
+        })
+        .collect()
 }
 
 /// Where the picture of a recording goes: with a game's other output, or else beside it.

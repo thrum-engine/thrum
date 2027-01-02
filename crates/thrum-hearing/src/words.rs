@@ -181,6 +181,9 @@ impl Sound {
     /// The thing that made it, or that there is none where it was played, which is often a place
     /// that was worked out wrong.
     fn whose(&self, play: &Played) -> String {
+        if let Some(layer) = &play.layer {
+            return format!(" on {}[{}]/{}", layer.name, layer.source, layer.band);
+        }
         match &play.on {
             // One without a name of its own tells nobody anything.
             Some(on) if on.starts_with("entity") => String::new(),
@@ -194,6 +197,14 @@ impl Sound {
     /// Where the level of a play went between its recording and the ear.
     fn went(&self, play: &Played, volumes: Option<[f32; 3]>) -> Option<String> {
         let file = self.recording?.loudness;
+        // A loop's last settings may be quite different from those at its loudest.
+        // In particular a fading layer can be near zero when the report is requested.
+        if self.kind == Kind::Loop {
+            return Some(format!(
+                "its recording is {file:.1} LUFS, its latest volume is {:.3}",
+                play.volume
+            ));
+        }
         let [master, _, effects] = volumes.unwrap_or([1.0; 3]);
         let takes = |volume: f32| -crate::decibels(f64::from(volume).powi(2) + 1e-9);
         let (own, player) = (takes(play.volume), takes(master * effects));

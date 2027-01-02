@@ -8,7 +8,7 @@ use crate::{
     RATE, SILENCE, decibels, meter,
     recording::{Join, Recording},
     spectrum::{BANDS, HOP, middle},
-    track::{Kind, Missed, Told, Track, Where, is_nothing},
+    track::{Kind, Layer, Missed, Told, Track, Where, is_nothing},
 };
 
 /// What a report is made from.
@@ -22,6 +22,7 @@ pub(crate) struct Stretch<'a> {
     pub(crate) ends: u64,
     pub(crate) highest: &'a VecDeque<f32>,
     pub(crate) highest_from: u64,
+    pub(crate) only: Option<&'a str>,
     pub(crate) tracks: &'a BTreeMap<u64, Track>,
     pub(crate) missed: &'a VecDeque<(u64, Missed)>,
 }
@@ -84,6 +85,9 @@ pub struct Played {
     pub line: Option<String>,
     /// The thing that makes it, or the nearest to where it was played.
     pub on: Option<String>,
+    /// The continuous layer, source and band, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<Layer>,
     /// Where it was when it was played, or is now.
     pub at: Option<Where>,
     /// Its volume as the game said it.
@@ -504,6 +508,7 @@ fn plain(frames: Vec<[f32; 2]>) -> Report {
         frames,
         highest: &highest,
         highest_from: 0,
+        only: None,
         tracks: &BTreeMap::new(),
         missed: &VecDeque::new(),
     });
@@ -718,6 +723,11 @@ fn sounds(stretch: &Stretch<'_>) -> Vec<Sound> {
     // Each sound with what came through of all its plays, their powers by ear, and by look.
     let mut all = BTreeMap::<&str, (Sound, Through, [f64; 2], BTreeMap<usize, f64>)>::new();
     for (track, fact, looks) in &tracks {
+        // Keep the entire mix above for masking. Count only the requested sources below,
+        // before grouping by asset, as two players can share the same recording.
+        if stretch.only.is_some_and(|asked| !fact.matches(asked)) {
+            continue;
+        }
         let name = family(track, &fact.name);
         let mut own = through(looks, name, &families, &quiet, &weights);
         let heard: Vec<_> = looks
@@ -733,6 +743,7 @@ fn sounds(stretch: &Stretch<'_>) -> Vec<Sound> {
             tick: fact.tick,
             line: fact.line.clone(),
             on: fact.on.clone(),
+            layer: fact.layer.clone(),
             at: fact.at,
             volume: fact.volume,
             muffle: fact.muffle,

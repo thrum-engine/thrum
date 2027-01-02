@@ -130,10 +130,12 @@ pub(super) fn serve(
                     tools.is_some() && !options.web_debug_names,
                     tools.is_some(),
                 )?;
-                page.render(next, assets.has_sheets())
+                let sound = build::sound_module(cargo, Stage::Making, &assets)?.map(Arc::new);
+                let html = page.render(next, assets.has_sheets(), sound.as_deref())?;
+                Ok((html, sound))
             });
             match rebuilt {
-                Ok(page) => {
+                Ok((page, sound)) => {
                     if let Some(tools) = &tools {
                         tell_prints(cargo, &tools.bridge)?;
                     }
@@ -158,7 +160,6 @@ pub(super) fn serve(
                     let mut edition = server.edition.lock().expect("game server edition");
                     let replay = edition.replay.clone();
                     let resume = edition.latest.take().or_else(|| edition.resume.take());
-                    let sound = edition.sound.clone();
                     if let Some(tools) = &tools {
                         tools.bridge.reset();
                     }
@@ -189,18 +190,29 @@ pub(super) fn serve(
 #[derive(Clone)]
 struct GamePage {
     origin: Option<String>,
-    sound: bool,
     tools_url: String,
     scene: String,
     paused: bool,
 }
 
 impl GamePage {
-    fn render(&self, generation: u64, has_sheets: bool) -> Result<String> {
+    fn render(
+        &self,
+        generation: u64,
+        has_sheets: bool,
+        sound: Option<&SoundModule>,
+    ) -> Result<String> {
         let origin = serde_json::to_string(&self.origin.as_deref().filter(|_| has_sheets))?;
         Ok(PAGE
             .replace("__THRUM_ASSET_ORIGIN__", &origin)
-            .replace("__THRUM_SOUND__", if self.sound { "true" } else { "false" })
+            .replace(
+                "__THRUM_SOUND__",
+                if sound.is_some() { "true" } else { "false" },
+            )
+            .replace(
+                "__THRUM_SOUND_SLOTS__",
+                &sound.map_or(0, |module| module.slots).to_string(),
+            )
             .replace("__THRUM_TOOLS_URL__", &self.tools_url)
             .replace("__THRUM_SCENE__", &self.scene)
             .replace(
@@ -272,10 +284,9 @@ fn initial(
     if let Some([width, height]) = options.trace_size {
         write!(scene, r#" style="width:{width}px;height:{height}px""#)?;
     }
-    let sound = build::sound_module(cargo, Stage::Making)?.map(Arc::new);
+    let sound = build::sound_module(cargo, Stage::Making, cargo.assets)?.map(Arc::new);
     let page = GamePage {
         origin,
-        sound: sound.is_some(),
         tools_url,
         scene,
         paused,
@@ -294,7 +305,7 @@ fn initial(
         outcome: None,
         generation: 1,
         root,
-        page: page.render(1, cargo.assets.has_sheets())?,
+        page: page.render(1, cargo.assets.has_sheets(), sound.as_deref())?,
         replay,
         resume: None,
         handoff: None,
@@ -450,13 +461,12 @@ impl Server {
             let active = self.edition.lock().expect("game server edition");
             (active.root.clone(), active.sound.clone())
         };
-        page.sound = sound.is_some();
         let initial = Edition {
             pending: None,
             outcome: None,
             generation: 1,
             root,
-            page: page.render(1, has_sheets)?,
+            page: page.render(1, has_sheets, sound.as_deref())?,
             replay,
             resume: None,
             handoff: None,
@@ -845,6 +855,28 @@ fn reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_game_page_sizes_the_audio_module_for_its_current_edition() {
+        let page = GamePage {
+            origin: None,
+            tools_url: "null".into(),
+            scene: String::new(),
+            paused: false,
+        };
+        let module = SoundModule {
+            slots: 336,
+            mix: PathBuf::new(),
+            scripts: PathBuf::new(),
+        };
+        let quiet = page.render(1, false, None).expect("a quiet page");
+        assert!(quiet.contains("window.thrumSound = false"));
+        let live = page
+            .render(2, false, Some(&module))
+            .expect("a page with sound");
+        assert!(live.contains("window.thrumSound = true"));
+        assert!(live.contains("sounds: 336"));
+    }
+
     impl Server {
         pub(in crate::launch) fn at_rest(root: PathBuf) -> Self {
             let edition = Edition {

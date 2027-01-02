@@ -506,6 +506,24 @@ impl TestScreen<'_> {
             .sounding()
     }
 
+    /// The last picture's requested loops for this name and source, in bank order, before
+    /// attenuation or voice limits. Use `game.heard()` to check what reached the listener.
+    ///
+    /// ```
+    /// use thrum::prelude::*;
+    /// let mut game = Game::new("Room").scene(|_: &mut Scene| {}).test().unwrap();
+    /// assert!(game.screen().sound_layer("wind", 0).is_empty());
+    /// ```
+    pub fn sound_layer(&mut self, name: &str, source: u64) -> Vec<crate::PlayedSound> {
+        self.0
+            .screens
+            .active_mut()
+            .primary_mut()
+            .speaker
+            .get_mut()
+            .sound_layer(name, source)
+    }
+
     /// Read the music this screen said in its last picture, with each layer's volume.
     ///
     /// ```
@@ -535,7 +553,7 @@ impl TestScreen<'_> {
     #[cfg(feature = "sound")]
     pub fn __mix(&mut self, products: Vec<(String, Vec<u8>)>) {
         use crate::sound::output::{Given, Mixer, Output};
-        let mixer = Mixer::buffer().expect("a mix with default limits");
+        let mixer = Mixer::buffer(products.len()).expect("a test mix");
         let deep = self.0.is_3d();
         self.0
             .screens

@@ -130,6 +130,7 @@ Short answers by task. Each names what to use and the chapter that teaches it.
 | Hear what a player hears, and find out what clips or drowns | `thrum listen`, or `TestGame::listen` in a test | [Give a game sound](sound.md#listen-to-the-game) |
 | Have a sound before there is a recording | A stand-in, which is a small file that ends in .standin.ron, and `Audio::play` | [Give a game sound](sound.md#start-before-you-have-recordings) |
 | Give a cave or a valley its echo | `scene.acoustics(Acoustics::cave())` | [Give a game sound](sound.md) |
+| Crossfade loops by speed or load | `SoundLayer`, `Audio::blend`, `Audio::pitched_blend` | [Drive a soundscape](sound.md#drive-a-soundscape-from-play) |
 | Make the music follow play | `scene.music(..)` and `Music::layer_volume` | [Give a game sound](sound.md) |
 
 ## Keep, test and inspect
@@ -331,11 +332,12 @@ shows its section first.
 | mouse look, mouse capture, pointer lock, hide the cursor, lock the mouse, aim at the mouse, aiming, twin stick aiming, mouse grab, capture the mouse | `Aim`, `PointerCapture` | [Read the player's controls](input.md#look-up-down-and-around) |
 | sound, sounds, audio, sound effect, SFX, footstep, voice line, play audio, AudioStreamPlayer | `PlaySound`, `Sound` | [Give a game sound](sound.md) |
 | volume, master volume, mute, music volume | `PauseMenu`, whose Sound page has them | [Give a game sound](sound.md#let-the-player-set-the-volume) |
-| pitch, random pitch, sound variation, voice limit | `PlaySound::pitch_between`, `PlaySound::limit` | [Give a game sound](sound.md#play-a-sound-when-something-happens) |
+| pitch, random pitch, sound variation, voice limit, sound cooldown, impact cooldown | `PlaySound::pitch_between`, `PlaySound::limit`, `PlaySound::cooldown_for` | [Give a game sound](sound.md#play-a-sound-when-something-happens) |
 | spatial sound, spatial audio, 3D sound, positional audio, AudioSource, AudioStreamPlayer3D, AudioListener, 3D audio, pan sound left and right | `Sound` on a thing, `PlaySound::at` | [Give a game sound](sound.md#hear-a-3d-scene) |
 | audio occlusion, sound occlusion, muffled sound, low pass filter | `Acoustics`: walls muffle by themselves, and `.muffled(0.7)` says it by hand | [Give a game sound](sound.md#hear-a-3d-scene) |
-| audio meter, loudness, LUFS, waveform, spectrogram, audio profiler | `thrum listen` | [Give a game sound](sound.md#listen-to-the-game) |
-| placeholder sound, generated sound, beep, sfxr | A stand-in, played with `Audio::play` | [Give a game sound](sound.md#start-before-you-have-recordings) |
+| soundscape, engine sound, RPM, RTPC, blend track, adaptive audio, sound layers, crossfade, doppler, ducking, attack and release | `SoundLayer`, `SoundEnvelope`, `Audio::layer`, `Audio::blend`, `Audio::pitched_blend` | [Drive a soundscape](sound.md#drive-a-soundscape-from-play) |
+| audio meter, loudness, LUFS, waveform, spectrogram, audio profiler, solo a sound, solo a layer | `thrum listen`, `thrum listen --only layer:drive` | [Give a game sound](sound.md#listen-to-the-game) |
+| placeholder sound, generated sound, procedural sound, motor loop, tyre noise, beep, sfxr | A stand-in cooked to a recording, played with `Audio::play` or `Audio::layer` | [Give a game sound](sound.md#start-before-you-have-recordings) |
 | reverb, reverb zone, echo | `Acoustics` | [Give a game sound](sound.md#give-a-place-its-echo) |
 | music, streamed music, adaptive music, soundtrack, crossfade music, background music, dynamic music, interactive music, loop music, fade music | `Music` with a `MusicAsset` | [Give a game sound](sound.md#add-sounds-and-music) |
 | netcode, rollback, client prediction, lag compensation, online multiplayer, networking, replication, RPC, NetworkVariable, multiplayer, multiplayer game, online, online play, online game, network, networked game, co-op, PvP, versus, latency, lag, state sync, LAN, LAN game, play over the internet, internet play, how many players, number of players, player count, maximum players, more than four players, eight players, twelve players, sixteen players, 16 players | `Multiplayer::players(1..=16)`, and the rules as they are | [Play the same game alone or together](multiplayer.md) |

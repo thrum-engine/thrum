@@ -53,8 +53,8 @@ pub(crate) struct Assets {
     sheet_groups: Vec<SheetGroup>,
     /// Each track's layer names, as the catalog lists them.
     tracks: Vec<(String, Vec<String>)>,
-    /// Whether the catalog has a sound or a track.
-    sound: bool,
+    /// Slots per sound and music table, zero for a page without audio.
+    sound_slots: usize,
     /// Set when another version wrote the game's `src/art.rs` until now.
     pub(crate) moved: Option<Moved>,
 }
@@ -141,7 +141,7 @@ impl Assets {
             sheets: Vec::new(),
             sheet_groups: Vec::new(),
             tracks: Vec::new(),
-            sound: false,
+            sound_slots: 0,
             moved: None,
         }
     }
@@ -218,7 +218,7 @@ impl Assets {
                 sheets: Vec::new(),
                 sheet_groups: Vec::new(),
                 tracks: Vec::new(),
-                sound: false,
+                sound_slots: 0,
                 moved: None,
             });
         }
@@ -309,11 +309,7 @@ impl Assets {
                 Some((record["music"].as_str()?.to_owned(), layers))
             })
             .collect();
-        let sound = inventory
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|record| record.get("sound").is_some() || record.get("music").is_some());
+        let sound_slots = sound_slots(&inventory);
         let inventory = serde_json::to_string(&inventory)?;
         put(&output.join("catalog.json"), inventory.as_bytes())?;
         let cook_at_start = has_sheets || (store.is_dir() && !check);
@@ -326,7 +322,7 @@ impl Assets {
             sheets,
             sheet_groups,
             tracks,
-            sound,
+            sound_slots,
             moved,
         })
     }
@@ -397,9 +393,8 @@ impl Assets {
         !self.sheets.is_empty()
     }
 
-    /// Whether the catalog has a sound or a track, so a page needs the sound mix's module.
-    pub(crate) fn has_sound(&self) -> bool {
-        self.sound
+    pub(crate) fn sound_slots(&self) -> usize {
+        self.sound_slots
     }
 
     // Do not hand a rebuilt game a catalog ahead of its cooked products.
@@ -534,6 +529,22 @@ pub(crate) fn cook_apart(root: &Path, output: &Path, json_mode: bool) -> crate::
     }
     fs::write(output.join("catalog.json"), models.to_string())?;
     Ok(())
+}
+
+/// Count catalog entries, not the number of layers in a music product.
+fn sound_slots(inventory: &Value) -> usize {
+    let count = |key: &str| {
+        inventory
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|record| record.get(key).is_some())
+            .count()
+    };
+    match count("sound").max(count("music")) {
+        0 => 0,
+        entries => thrum_asset::audio::table_slots(entries),
+    }
 }
 
 /// What a cook left out of a picture or sound, once for each file it cooked.
@@ -1360,6 +1371,18 @@ mod tests {
     use thrum_test_support::Scratch;
 
     use super::*;
+
+    #[test]
+    fn only_a_catalog_with_audio_reserves_sound_tables() {
+        assert_eq!(sound_slots(&json!([{"model": "car"}])), 0);
+        let mut inventory = vec![json!({"sound":"hit"}); 269];
+        inventory.push(json!({"music":"theme","layers":["low","high"]}));
+        assert_eq!(sound_slots(&Value::Array(inventory)), 336);
+        assert_eq!(
+            sound_slots(&Value::Array(vec![json!({"music":"bed"}); 400])),
+            500
+        );
+    }
 
     #[test]
     fn catalog_lists_frames_clips_and_tiles() {

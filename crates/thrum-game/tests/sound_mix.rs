@@ -684,3 +684,97 @@ fn status_counts_the_sounds_that_did_not_play() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn sound_layers_retune_the_mix_pause_and_release() -> Result {
+    let mut game = Game::new("Motor")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(|mut audio: Audio<'_>, mut picture: Screen<'_, u32>| {
+                *picture += 1;
+                if *picture <= 48 {
+                    let rpm = if *picture <= 12 { 220. } else { 330. };
+                    audio.pitched_blend(
+                        SoundLayer::new("drive").volume(0.25),
+                        rpm,
+                        &[(220., HUM), (440., BEEP)],
+                    );
+                }
+            });
+        })
+        .test()?;
+    game.screen().__mix(products());
+    let idle = play_for(&mut game, 12);
+    assert_eq!(idle.voiced_emitters, 1);
+    assert!(both(&idle.samples[4800..], 220.) > 0.01);
+    let pull = play_for(&mut game, 12);
+    assert_eq!(pull.voiced_emitters, 2);
+    let stable = &pull.samples[4800..];
+    assert!(both(stable, 330.) > 0.01 && both(stable, 220.) < 0.005 && both(stable, 440.) < 0.005);
+    game.pause();
+    game.step()?;
+    let held = play_for(&mut game, 12);
+    assert!(both(&held.samples[4800..], 330.) < 0.005);
+    game.unpause();
+    game.step()?;
+    let resumed = play_for(&mut game, 12);
+    assert!(both(&resumed.samples[4800..], 330.) > 0.01);
+    let gone = play_for(&mut game, 12);
+    assert_eq!(gone.voiced_emitters, 0);
+    assert_eq!(
+        game.screen().sound_layer("drive", 0),
+        Vec::<thrum::PlayedSound>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn sound_layers_move_and_replace_an_entity_loop_for_one_picture() -> Result {
+    let mut game = Game::new("Surface")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(
+                |mut shown: Shown<'_, Sound>,
+                 sounds: Query<'_, (Entity, &Sound)>,
+                 mut picture: Screen<'_, u32>| {
+                    *picture += 1;
+                    if *picture == 1 {
+                        for (entity, _) in sounds.iter() {
+                            shown.of(entity).clip(BEEP).at(vec2(3, 0));
+                        }
+                    }
+                },
+            );
+        })
+        .test()?;
+    game.spawn((Sound::looping(HUM), Transform2d::at(-1, 0)))?;
+    game.step()?;
+    play_for(&mut game, 1);
+    let first = game.screen().sounding()[0];
+    assert_eq!((first.sound, first.at), (BEEP, Some(vec2(3, 0))));
+    play_for(&mut game, 1);
+    let next = game.screen().sounding()[0];
+    assert_eq!((next.sound, next.at), (HUM, Some(vec2(-1, 0))));
+    Ok(())
+}
+
+#[test]
+fn the_listener_covers_earlier_plays_and_returns_to_the_camera_next_picture() -> Result {
+    let (mut game, say) = stage(vec2(500, 0))?;
+    *say.lock().unwrap() = Some(Box::new(|audio, _| {
+        audio.play(BEEP).at(vec2(2, 0));
+        assert!(audio.listen_from([500., 0., 0.], [1., 0., 0.]));
+        assert!(audio.listen_from([0.; 3], [-3., 0., 0.]));
+        assert!(!audio.listen_from([0.; 3], [0.; 3]));
+        assert!(!audio.listen_from([f32::INFINITY; 3], [1., 0., 0.]));
+        assert!(!audio.listen_from([0.; 3], [f32::NAN; 3]));
+    }));
+    let heard = play_for(&mut game, 1);
+    assert_eq!(heard.started, 1);
+    assert!(tone(&heard.samples, 0, 440.) > tone(&heard.samples, 1, 440.));
+    *say.lock().unwrap() = Some(Box::new(|audio, _| {
+        audio.play(TICK).at(vec2(501, 0));
+        audio.play(TICK).at(vec2(2, 0));
+    }));
+    assert_eq!(play_for(&mut game, 1).started, 2);
+    assert_eq!(game.screen().unheard()[0].why, Unheard::OutOfRange);
+    Ok(())
+}

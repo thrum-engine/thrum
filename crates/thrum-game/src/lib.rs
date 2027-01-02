@@ -224,7 +224,7 @@ pub use run::edits::{Attach, Detach, Entities, Reparenting};
 pub use settings::Settings;
 pub use sound::{
     Acoustics, HEARD_WITHIN, Mix, Music, MusicAsset, MusicLayer, PlayedSound, PlayingMusic, Sound,
-    SoundAsset, SoundSpot, SoundingEntity, Unheard, UnheardSound,
+    SoundAsset, SoundEnvelope, SoundLayer, SoundSpot, SoundingEntity, Unheard, UnheardSound,
     argument::{Audio, PlaySound, ShownSound},
 };
 pub use space::path::edit::Moving2d;
@@ -508,11 +508,11 @@ pub mod prelude {
         Players, PlayersMut, Pointer, Pose2d, Pose3d, Prefab, PrefabDef, Pull, Query, Random,
         Ray3d, Rect, Request, Res, ResMut, Resource, Result, Rot3, Rules, Rumble, Scene, Scenes,
         Screen, Seconds, Settings, ShaderAsset, ShaderInput, ShaderInputs, Shape2d, Shown, Side,
-        Single, Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, Space2d, Spawn, Split,
-        Sprite, SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick, TickNumber, TileAsset,
-        Tilemap, TilesAsset, Tileset, Timer, Transform2d, Transform3d, Ui, Unheard, Vec2, Vec3,
-        View3d, ViewName, Weather, With, WithDisabled, Without, Words, Zoom, ids, num, physics,
-        prefabs, rules_module, seconds, sketch, test_id, vec2, vec3,
+        Single, Size, Skin, Sky, Socket, SolidLayer, Sound, SoundAsset, SoundEnvelope, SoundLayer,
+        Space2d, Spawn, Split, Sprite, SpriteAsset, Stance, Stick, Style, Tally, Text, Theme, Tick,
+        TickNumber, TileAsset, Tilemap, TilesAsset, Tileset, Timer, Transform2d, Transform3d, Ui,
+        Unheard, Vec2, Vec3, View3d, ViewName, Weather, With, WithDisabled, Without, Words, Zoom,
+        ids, num, physics, prefabs, rules_module, seconds, sketch, test_id, vec2, vec3,
     };
     #[cfg(not(thrum_flat))]
     pub use crate::{

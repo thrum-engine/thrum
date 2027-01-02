@@ -88,6 +88,26 @@ enum StandIn {
         #[serde(default = "half")]
         roughness: f64,
     },
+    /// Firing pulses, gear whine and air drawn under load.
+    Motor {
+        #[serde(default = "mains")]
+        hz: f64,
+        #[serde(default = "half")]
+        load: f64,
+        #[serde(default = "half")]
+        whine: f64,
+        #[serde(default)]
+        take: u32,
+    },
+    /// A surface rolling or sliding against another.
+    Friction {
+        #[serde(default = "half")]
+        roughness: f64,
+        #[serde(default)]
+        slip: f64,
+        #[serde(default)]
+        take: u32,
+    },
     /// Wind. It loops without a seam.
     Gust {
         /// How much it swells and falls.
@@ -227,7 +247,10 @@ fn struck(long: f64, contact: f64, dull: f64, rings: &[(f64, f64, f64)], take: u
 
 impl StandIn {
     fn loops(self) -> bool {
-        matches!(self, Self::Hum { .. } | Self::Gust { .. })
+        matches!(
+            self,
+            Self::Hum { .. } | Self::Gust { .. } | Self::Motor { .. } | Self::Friction { .. }
+        )
     }
 
     fn check(self) -> Result<(), String> {
@@ -265,6 +288,17 @@ impl StandIn {
             Self::Hum { hz: own, roughness } => {
                 hz(30.0, 1000.0, own).or(share("roughness", roughness))
             }
+            Self::Motor {
+                hz: own,
+                load,
+                whine,
+                ..
+            } => hz(25.0, 500.0, own)
+                .or(share("load", load))
+                .or(share("whine", whine)),
+            Self::Friction {
+                roughness, slip, ..
+            } => share("roughness", roughness).or(share("slip", slip)),
             Self::Gust { gusts, howl, .. } => share("gusts", gusts).or(share("howl", howl)),
         };
         wrong.map_or(Ok(()), Err)
@@ -347,6 +381,17 @@ impl StandIn {
                     .collect()
             }
             Self::Hum { hz, roughness } => hum(hz, roughness),
+            Self::Motor {
+                hz,
+                load,
+                whine,
+                take,
+            } => motor(hz, load, whine, take),
+            Self::Friction {
+                roughness,
+                slip,
+                take,
+            } => friction(roughness, slip, take),
             Self::Gust { gusts, howl, take } => gust(gusts, howl, 503 + u64::from(take)),
         }
     }
@@ -413,6 +458,45 @@ fn hum(hz: f64, roughness: f64) -> Vec<f64> {
         .collect()
 }
 
+/// Pulse train with alternate strong and weak strokes, gear mesh and a filtered air intake.
+/// Four seconds hold a whole number of pairs of strokes and flutter cycles.
+fn motor(hz: f64, load: f64, whine: f64, take: u32) -> Vec<f64> {
+    let long = frames(4.0);
+    let base = (hz * 2.0).round() * 0.5;
+    let mut air = Dull::new(700.0 + load * 2600.0);
+    let hiss = around(long, 701 + u64::from(take), |x| air.pass(x));
+    let phase = f64::from(take % 101) * TAU / 101.0;
+    hiss.into_iter()
+        .enumerate()
+        .map(|(i, noise)| {
+            let t = i as f64 / RATE;
+            let wobble = (TAU * 3.75 * t + phase).sin() + 0.4 * (TAU * 6.5 * t).sin();
+            let angle = TAU * base * t + 0.04 * wobble;
+            let pulse = angle.sin()
+                + (0.28 + 0.3 * load) * (2.0 * angle).sin()
+                + 0.24 * load * (3.0 * angle).sin();
+            let stroke = (pulse * (1.0 + load * 2.0)).tanh() * (0.82 + 0.18 * (angle * 0.5).cos());
+            let gear = (angle * 9.0 + 0.23 * angle.sin()).sin();
+            stroke + whine * 0.29 * gear + (0.23 + load * 0.55) * noise * (1.0 + 0.6 * pulse)
+        })
+        .collect()
+}
+
+/// Rolling contact and sliding friction. Sparse high spots excite the surface, and two
+/// narrow resonances take over as grip breaks. Warm every filter on the same circular input.
+fn friction(roughness: f64, slip: f64, take: u32) -> Vec<f64> {
+    let mut bed = Dull::new(300.0 + 1800.0 * roughness);
+    let mut body = Ring::new(185.0 + 130.0 * roughness, 0.026);
+    let mut tire = Ring::new(1020.0 - 370.0 * roughness, 0.09);
+    let mut edge = Ring::new(1630.0 - 290.0 * roughness, 0.043);
+    around(frames(4.0), 907 + u64::from(take), |x| {
+        let bumps = (x.abs() - 0.96).max(0.0) * 25.0 * x.signum();
+        let rolling = bed.pass(x) + 0.14 * roughness * body.pass(bumps);
+        let sliding = 0.026 * tire.pass(x) + 0.018 * edge.pass(x) + 0.14 * x;
+        rolling * (1.0 - 0.65 * slip) + slip * sliding
+    })
+}
+
 /// Eight seconds of wind that end where they begin.
 fn gust(gusts: f64, howl: f64, take: u64) -> Vec<f64> {
     const LONG: f64 = 8.0;
@@ -463,8 +547,16 @@ fn around(long: usize, take: u64, mut pass: impl FnMut(f64) -> f64) -> Vec<f64> 
 mod tests {
     use super::*;
 
-    const ALL: [&str; 7] = [
-        "Knock()", "Step()", "Creak()", "Click()", "Chime()", "Hum()", "Gust()",
+    const ALL: [&str; 9] = [
+        "Knock()",
+        "Step()",
+        "Creak()",
+        "Click()",
+        "Chime()",
+        "Hum()",
+        "Gust()",
+        "Motor()",
+        "Friction()",
     ];
 
     #[test]
@@ -477,6 +569,8 @@ mod tests {
             "Chime(hz: 660.0, seconds: 2.0)",
             "Hum(hz: 55.0, roughness: 1.0)",
             "Gust(gusts: 1.0, howl: 0.0)",
+            "Motor(hz: 180.0, load: 0.8, whine: 0.2)",
+            "Friction(roughness: 0.2, slip: 0.9)",
         ];
         for (plain, other) in ALL.iter().zip(turned) {
             let sound = compute(plain).expect("a stand-in");
@@ -484,7 +578,7 @@ mod tests {
             assert!(highest > Some(6000), "{plain} {highest:?}");
             assert_ne!(sound, compute(other).expect("a stand-in"), "{plain}");
             let (first, last) = (sound[0], sound[sound.len() - 1]);
-            if ["Hum()", "Gust()"].contains(plain) {
+            if ["Hum()", "Gust()", "Motor()", "Friction()"].contains(plain) {
                 let steps = sound.windows(2).map(|pair| pair[0].abs_diff(pair[1])).max();
                 assert!(Some(first.abs_diff(last)) <= steps, "{plain} has a seam");
             } else {
@@ -499,6 +593,8 @@ mod tests {
         assert!(refused("Knock(weight: 3.0)").contains("weight goes from 0 to 1"));
         assert!(refused("Chime(hz: 9.0)").contains("hz goes from 100 to 8000"));
         assert!(refused("Knock(wood: 1.0)").contains("wood"));
+        assert!(refused("Motor(hz: 0.0)").contains("hz goes"));
+        assert!(refused("Friction(slip: 1.1)").contains("slip goes"));
         assert!(refused("Bang()").contains("Bang"));
     }
 }

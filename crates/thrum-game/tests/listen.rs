@@ -496,3 +496,109 @@ fn rain_is_heard_on_what_it_hits_and_duller_indoors_with_no_recording() -> Resul
     assert_eq!(silent.of(ground).times(), 0, "{silent}");
     Ok(())
 }
+
+#[cfg(feature = "dev")]
+#[test]
+fn sound_layers_are_identifiable_in_the_recording_and_live_mix() -> Result {
+    let mut game = Game::new("Garage")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(|mut audio: Audio<'_>| {
+                audio.blend(
+                    SoundLayer::new("motor").source(3).volume(0.3),
+                    0.25,
+                    &[(0.0, VOICE), (1.0, DOOR)],
+                );
+            });
+        })
+        .test()?;
+    // Two close tones. The louder one masks its neighbour, so the report explains its level.
+    game.__listen_to(vec![
+        cooked("sounds/voice", 0.4, tone(900.0)),
+        cooked("sounds/door", 0.4, tone(910.0)),
+    ])?;
+    let mut link = super::frame_costs::Link::to(game);
+    link.request(serde_json::json!({"request":"pause"}));
+    link.request(serde_json::json!({"request":"step","ticks":30}));
+    let heard = link.game.heard();
+    assert_eq!(heard.of(VOICE).times(), 1, "{heard}");
+    assert!(heard.to_string().contains("motor[3]"), "{heard}");
+    assert!(
+        heard.to_string().contains("latest volume is 0.150"),
+        "{heard}"
+    );
+    let reply = link.request(serde_json::json!({"request":"listen","ticks":30}));
+    let layers = &reply["result"]["layers"];
+    assert_eq!(reply["result"]["loop_budget"]["voiced"], 2);
+    assert_eq!(reply["result"]["loop_budget"]["eligible"], 2);
+    assert_eq!(layers[0]["loaded"], true);
+    assert_eq!(layers[0]["sound"], "sounds/voice");
+    assert_eq!(layers[1]["band"], 1);
+    assert_eq!(layers[1]["source"], "3");
+    assert!((layers[1]["volume"].as_f64().unwrap() - 0.15).abs() < 1e-6);
+    Ok(())
+}
+
+#[cfg(feature = "dev")]
+#[test]
+fn solo_a_blend_or_one_driver_when_both_use_the_same_recordings() -> Result {
+    let mut game = Game::new("Duet")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(|mut audio: Audio<'_>| {
+                for (id, x) in [(3, -1), (30, 1)] {
+                    let motor = SoundLayer::new("drive")
+                        .source(id)
+                        .volume(0.25)
+                        .at(vec2(x, 0))
+                        .radius(f32::INFINITY);
+                    audio.blend(motor, 0.4, &[(0.0, VOICE), (1.0, DOOR)]);
+                }
+                audio.layer("driveway", BELL);
+            });
+        })
+        .test()?;
+    game.__listen_to(products())?;
+    let mut link = super::frame_costs::Link::to(game);
+    link.request(serde_json::json!({"request":"pause"}));
+    link.request(serde_json::json!({"request":"step","ticks":4}));
+    for (name, count) in [("layer[3]:drive", 1), ("layer:drive", 2)] {
+        let reply = link.request(serde_json::json!({"request":"listen_to","sound":name}));
+        assert!(reply.get("error").is_none(), "{reply}");
+        link.request(serde_json::json!({"request":"step","ticks":30}));
+        let heard = link.game.heard();
+        for clip in [VOICE, DOOR] {
+            let sound = heard.of(clip);
+            assert_eq!(sound.times(), count, "{heard}");
+            if count == 1 {
+                assert!(
+                    (sound.side() + 0.5).abs() < 0.03,
+                    "{} {heard}",
+                    sound.side()
+                );
+            } else {
+                assert!(sound.side().abs() < 0.05, "{heard}");
+            }
+        }
+        assert_eq!(heard.of(BELL).times(), 0, "{heard}");
+        assert!(heard.loudness() > -40.0, "{heard}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_last_recording_in_a_large_catalog_reaches_the_listener() -> Result {
+    let mut game = Game::new("Starting grid")
+        .scene(|scene: &mut Scene| {
+            scene.each_frame(|mut audio: Audio<'_>| audio.layer("signal", BELL));
+        })
+        .test()?;
+    let mut bank: Vec<_> = (0..268)
+        .map(|n| cooked(&format!("sounds/car{n}"), 0.01, tone(240.0)))
+        .collect();
+    bank.push(cooked("sounds/bell", 0.5, tone(880.0)));
+    game.__listen_to(bank)?;
+    game.step_for(seconds(0.5))?;
+    let heard = game.heard();
+    assert_eq!(heard.of(BELL).times(), 1, "{heard}");
+    assert!(heard.of(BELL).loudness() > -20.0, "{heard}");
+    Ok(())
+}

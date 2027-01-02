@@ -58,6 +58,8 @@ so `Knock()` is a file too.
 | `Creak(..)` | `seconds`, and `pitch`, from a floorboard to a small hinge |
 | `Click(..)` | `pitch`, and `hardness`, from a rubber key to a steel latch |
 | `Chime(..)` | `hz`, and how many `seconds` it rings |
+| `Motor(..)` | `hz` from 25 to 500, `load` for the strength of the pulses, and `whine` for the gears. Loops |
+| `Friction(..)` | `roughness` for the surface and `slip` from rolling to sliding, zero by default. Loops |
 | `Hum(..)` | `hz`, and `roughness`, from a transformer to an engine. It loops without a seam |
 | `Gust(..)` | `gusts`, how much the wind swells, and `howl`, how much it whistles. It loops without a seam |
 
@@ -126,6 +128,10 @@ its side.
 A footstep or a shot sounds false when the same recording repeats. `audio.play_any(&TAKES)` picks one of several
 recordings, and never the same one twice running.
 
+For a walking figure, [read each foot as it lands](acting.md#hear-every-step). A `Footstep` gives
+the speed, landing speed and position. Its `Underfoot` gives the layer, soil and supporting entity.
+Use these to choose the takes and gain. A boot on metal can ring over a quiet cloth rustle on every step.
+
 A sound played many times at once can be held to a number of voices. A play asked for while that many
 are sounding is dropped, and one asked for after a voice ends plays. `limit(0)` turns a sound off.
 
@@ -141,12 +147,128 @@ fn sparks(mut audio: Audio<'_>) {
 }
 ```
 
+One bump can produce many contacts. Call `.cooldown(seconds(0.08))` on a play to let the first
+request through and skip repeats from the same `play` or `play_any` call for 80 milliseconds.
+Use `.cooldown_for(car_number, seconds(0.08))` to let two cars hit at once. The clock runs in
+screen time and starts on request, even if a wall or distance makes the sound inaudible.
+An omitted source means zero. A zero interval always lets a play through.
+
+```rust
+use thrum::prelude::*;
+
+fn bump(audio: &mut Audio, car: u64, at: Vec3, takes: &[SoundAsset], strength: f32) {
+    audio.play_any(takes).at(at).volume(strength.clamp(0.0, 1.0))
+        .pitch_between(0.94, 1.06).cooldown_for(car, seconds(0.08)).limit(3);
+}
+```
+
+All the takes at this call site share the timer for that car. A skipped request leaves the next
+random choice alone. The voice limit still counts each recording separately. For a sustained
+scrape, make the first impact a play and follow the rubbing with a continuous layer.
+
+## Drive a soundscape from play
+
+Use `Audio::layer` for one continuous recording, `Audio::blend` for a change of texture and
+`Audio::pitched_blend` when you know the speed of each recording. Say them each picture. The mixer
+keeps the cursor for the same name, source, band and clip. Stop saying a layer to release it.
+A pause holds the loops. This needs no extra entities.
+
+For a small motor, save these files under `assets/sounds/`. Change one number and hear the result
+before the game runs with `thrum listen assets/sounds/idle.standin.ron --out target/idle.wav`.
+Use a fresh output name each time. Keep previews out of assets so they never replace the stand-ins.
+
+| File | Contents |
+|---|---|
+| `idle.standin.ron` | `Motor(hz: 80.0, load: 0.2, whine: 0.1)` |
+| `pull.standin.ron` | `Motor(hz: 140.0, load: 0.75, whine: 0.3)` |
+| `rush.standin.ron` | `Motor(hz: 240.0, load: 1.0, whine: 0.5)` |
+| `roll.standin.ron` | `Friction(roughness: 0.35)` |
+| `slide.standin.ron` | `Friction(roughness: 0.35, slip: 1.0)` |
+
+Here is a six-second audition. Register `scene.each_frame(drive)` in a 2D scene with the camera at the origin and run
+`thrum listen --for 6`. The motor rises, the tyres break away, then both settle. In play use the
+vehicle's firing frequency for the motor, wheel slip for the squeal and ground contact for road volume.
+A wheel in the air should stop making road noise even when the motor is racing. The audition
+separates the two textures a little in stereo. For a passing car put both at the vehicle.
+
+```rust
+use thrum::prelude::*;
+
+const MOTOR: [(f32, SoundAsset); 3] = [
+    (80.0, SoundAsset::new("sounds/idle")),
+    (140.0, SoundAsset::new("sounds/pull")),
+    (240.0, SoundAsset::new("sounds/rush")),
+];
+const ROAD: [(f32, SoundAsset); 2] = [
+    (0.0, SoundAsset::new("sounds/roll")),
+    (1.0, SoundAsset::new("sounds/slide")),
+];
+
+fn drive(mut audio: Audio, frame: Frame, mut skid: Screen<SoundEnvelope>) {
+    let t = frame.in_scene();
+    let speed = (t / 4.0).min((6.0 - t) / 2.0).clamp(0.0, 1.0);
+    let slip = if (3.4..4.2).contains(&t) { 1.0 } else { 0.0 };
+    let scrape = skid.follow(slip, seconds(0.04), seconds(0.24), frame);
+    let motor = SoundLayer::new("drive").volume(0.78)
+        .at(vec2(-0.4, 0)).radius(f32::INFINITY);
+    audio.pitched_blend(motor, 80.0 + 160.0 * speed, &MOTOR);
+    let tyres = SoundLayer::new("tyres").volume(0.86 * speed.sqrt())
+        .pitch(0.75 + 0.6 * speed).at(vec2(0.4, 0)).radius(f32::INFINITY);
+    audio.blend(tyres, scrape, &ROAD);
+}
+```
+
+- **Choose anchors.** Give the recordings in strictly increasing order with finite values.
+  A blend holds the outer recordings beyond the ends. At most two neighbours play. Halfway between
+  them each gets about 0.707 gain, so unrelated recordings keep their combined power. Similar tones
+  can reinforce or cancel. Listen across the handover and leave headroom.
+- **Match pitch.** A pitched blend needs positive anchors. At 120 Hz the 80 Hz loop runs at 1.5
+  and the 140 Hz loop at about 0.86. Use the same units on both sides. Keep successive anchors
+  within a factor of two. Thrum limits the final pitch to 0.5 through 2. A nonfinite control selects
+  the first recording. For wind, crowd size or an open door, a plain blend keeps the recorded pitches.
+- **Place each source.** Add `.source(2).at([3.0, 1.0, -6.0]).radius(20.0)` to the layer.
+  A `Spot3d` follows a model. Walls muffle placed loops unless you override them with `.muffled(..)`.
+  For a pass, `.doppler(20.0)` means closing by 20 metres per second. Use a negative speed going away.
+  It is a pitch shift from the supplied speed, independent of camera motion.
+- **Share a room.** A plain name such as `audio.layer("wind", WIND)` uses source zero.
+  Each name and source plays once across split views. The first screen to say it wins, and within
+  that screen the last call wins. Give two vehicles distinct stable source numbers even for the same clip.
+- **Shape the mix.** A `SoundEnvelope` starts at zero and takes the given attack and release times to
+  cover 90 percent of a rise or fall. Call `follow` once per picture for each signal. For dialogue,
+  follow a speaking flag with fast attack and slow release and multiply a bed by `1.0 - 0.6 * speech`.
+- **Check the result.** `game.screen().sound_layer("drive", 0)` returns the last requested bands
+  in bank order. Check actual loudness and masking with [the recording](#listen-to-the-game).
+  Solo a suspect clip with `thrum listen --for 6 --only sounds/pull` and repeat the same route.
+  To hear the motor change between clips, use `thrum listen --for 6 --only layer:drive`.
+
+### Give a place a changing bed
+
+A sheltered courtyard can use the same controls. Here `open` is the fraction of a gate that stands
+open. Put the busy crowd on the other side. The closed gate dulls the voices. This example
+supplies that muffling itself because the moving gate belongs to the game. With a fixed wall and
+a level that declares it, leave off `.muffled(..)` for the automatic wall test.
+
+```rust
+use thrum::prelude::*;
+
+fn courtyard(audio: &mut Audio, gate: Vec3, open: f32, guests: u16) {
+    let square = SoundLayer::new("market").at(gate).radius(30.0)
+        .volume(0.35 + 0.4 * open).muffled(0.9 * (1.0 - open));
+    audio.blend(square, f32::from(guests), &[
+        (0.0, SoundAsset::new("air")),
+        (6.0, SoundAsset::new("voices")),
+        (25.0, SoundAsset::new("crowd")),
+    ]);
+}
+```
+
 ## Give a thing its own sound
 
 A `Sound` on an entity loops while the entity exists and is enabled, and follows it as it moves. It waits
 while the game is paused. `Shown<Sound>` turns one entity's sound up, down or off on this screen. Say it
 each frame, as the engine's speed does here. `of(entity)` returns a `ShownSound`, whose `volume`,
-`pitch` and `off` take the place of the sound's own for this picture.
+`pitch` and `off` take the place of the sound's own for this picture. Use `shown.of(entity).clip(GRAVEL).at(point)`
+to replace the recording and move its origin for this picture. The radius stays the same.
 
 ```rust
 use thrum::prelude::*;
@@ -222,7 +344,7 @@ fn noises(
 
 In a 3D scene `at` takes a `Vec3`, three numbers for a place only this screen knows, or a
 `Spot3d::on(gun, MUZZLE)` for a point of a model, and a `Sound` on an entity follows its `Transform3d`.
-The camera hears, wherever it is, and a shake or a kick does not move what is heard. Without a word from
+By default the camera hears, and a shake or a kick does not move what is heard. Without a word from
 you a sound falls off with distance, comes from its side, loses treble as it gets farther away, and is
 muffled while the level stands in between. The 48 loudest loops within reach sound at once, where a 2D
 scene has 16.
@@ -235,6 +357,28 @@ scene has 16.
   they go with the scene. One played at more than twice its radius is out of range at once.
 - A scene that does not say `scene.acoustics` is open, with every layer a wall and no echo. `Screen<Acoustics>` changes
   it while a scene that says it runs.
+
+### Put the listener in the seat
+
+An overhead race camera can follow the whole circuit while the player hears from the car.
+Call `audio.listen_from` each picture with the listener's position and a vector pointing to its right.
+In a flat scene use zero for both Z coordinates. The last valid call on each screen applies to its
+whole picture, even sounds requested earlier. A zero direction or nonfinite coordinate returns
+false and leaves the previous choice alone. Skip the call to return to the camera.
+
+```rust
+use thrum::prelude::*;
+
+fn ride(mut audio: Audio) {
+    // The cockpit is at the origin and looks along negative Z.
+    audio.listen_from([0., 0., 0.], [1., 0., 0.]);
+    audio.layer(SoundLayer::new("vent").at([0.6, 0., -0.5]), SoundAsset::new("sounds/air"));
+}
+```
+
+With two views, let each one choose its own listener. For a shared dashboard mix, use the same
+listener in both and put each motor a little to its own side. Walls, rain and distance use the
+listener's position, so keep its coordinates in the same space as the sounds.
 
 ## Give a place its echo
 
@@ -343,7 +487,7 @@ Heard, the loudest first (LUFS):
   -17.3  music/night: calm all the time, in the middle: clear
   -25.4  sounds/heavy_2 x6 from 2.5 to 15.7 s, a little right: clear  [creature_sounds, src/view.rs:254]
   -35.2  sounds/breath for 4.7 s, in the middle (14 off, ahead) on thing: HIDDEN by music/night, 5 % comes through, 9 dB under it
-         its recording is -20.1 LUFS: its volume takes 6 dB, its distance takes 9 dB
+         its recording is -20.1 LUFS, its latest volume is 0.500
 
 Played and not heard:
   sounds/bell: it was out of range. It was 40 off, ahead, and it carries 12  [bells, src/view.rs:31]
@@ -381,6 +525,12 @@ name of its own, such as `heard-2.wav`, so read the name it prints.
 what each of these takes of it however well it comes through. How it comes through is still told as the whole mix has it.
 A track's name is all its layers, and `"music/night: calm"` is one. The echo of the place isn't in it.
 
+**One blend or one driver.** Use `--only layer:drive` for all the motors named `drive` or
+`--only 'layer[2]:drive'` to hear just the source numbered 2, even if other drivers use the same
+recordings. Include the quotes in the shell. A layer can come and go during a run. A layer that
+never plays yields silence. The JSON report keeps each band's `layer.name`, `layer.source` and
+`layer.band` in `report.sounds[].plays[]` after that band has finished.
+
 ```text
 sounds/step by itself, as loud as it is in the game.
 ...
@@ -396,6 +546,18 @@ those five seconds. `listen` with `{"seconds":20}` tells of the last twenty of a
 `"all":true` is `--all`. `listen` with `{"ticks":300,"only":"sounds/step"}` plays on and hears that sound by itself. The
 first line of an answer says which seconds of the run these are, and every other time is counted from the run's beginning
 too. Of a running game the last two minutes are kept: ask for more, and that line says what is missing.
+
+MCP accepts the same names. Call `listen` with `{"ticks":300,"only":"layer[2]:drive"}` to isolate
+one driver's motor across gear changes. The MCP answer includes `mix.lufs`, `mix.peak_dbtp`, limiter activity and `mix.sounds` with
+each recording's share heard, what hid it, stereo balance and loop join. The `layers` array
+describes what the last picture asked for, including the name, source as a decimal string, band
+index starting at zero, sound, whether it loaded, volume, pitch, position, muffle and pause state.
+`loop_budget` counts all eligible and voiced loops against the limit, including entities and rain. A requested band
+may be inaudible. For a file alone, `thrum listen sounds/step.wav --message-format json` gives
+`recording.levels`, `recording.faults`, `recording.join` and `recording.loop_faults`.
+`recording.cooked` gives the sample rate in `rate_hz`, `channels`, `frames` and `bytes` for the
+48 kHz sound effect including its product header. A music stream uses a different format.
+Add `--no-picture` when checking a batch of files to leave their folders untouched.
 
 ### Make a sound come through
 
@@ -423,6 +585,9 @@ console in a browser, once for each sound and reason:
 | `TooMany` | The play is past its `limit`, or 48 louder sounds are playing. Play fewer, or give the sound a smaller radius. |
 | `OutOfRange` | The camera is outside its radius. Usually that is what you want. |
 | `NoDevice` | No device plays the mix: the Mac has none, the app is hidden, or a browser's page has not had its first press. |
+
+The tools also count `CoolingDown` without a console warning. These are deliberate skips.
+For a set of takes the first name identifies the set, since a skipped request never picks one.
 
 `thrum mcp`'s `status` tool counts them under `sound`, with the output's state (`muted` in a run without a window,
 which mixes for nobody), the music, and how many loops would be

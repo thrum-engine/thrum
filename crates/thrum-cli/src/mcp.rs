@@ -446,6 +446,11 @@ impl<'a> Session<'a> {
         crate::fs::write(&file, &sound)?;
         let mut told = crate::listen::tell(&file, &sound, all, None)?;
         told.document["file"] = json!(file);
+        for key in ["layers", "loop_budget"] {
+            if let Some(value) = reply["result"].get(key) {
+                told.document[key] = value.clone();
+            }
+        }
         told.answer()
     }
 

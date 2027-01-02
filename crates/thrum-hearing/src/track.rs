@@ -49,6 +49,35 @@ pub enum Kind {
     Echo,
 }
 
+/// The playing part of a named blend. The source is decimal text so a JSON client keeps all 64 bits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Layer {
+    /// The name given in the game.
+    pub name: String,
+    /// Its stable source number.
+    pub source: String,
+    /// The recording's zero-based index in this blend.
+    pub band: usize,
+}
+
+impl Layer {
+    /// A named layer, with an optional source number. The name itself may contain punctuation.
+    fn selection(asked: &str) -> Option<(&str, Option<&str>)> {
+        if let Some(name) = asked.strip_prefix("layer:") {
+            return (!name.is_empty()).then_some((name, None));
+        }
+        let (source, name) = asked.strip_prefix("layer[")?.split_once("]:")?;
+        let number = source.parse::<u64>().ok()?;
+        (!name.is_empty() && source == number.to_string()).then_some((name, Some(source)))
+    }
+
+    /// Does this request select a layer by its name in the game, rather than a catalog asset?
+    #[must_use]
+    pub fn is_selection(asked: &str) -> bool {
+        Self::selection(asked).is_some()
+    }
+}
+
 /// What is known of a source beside its sound.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fact {
@@ -60,6 +89,8 @@ pub struct Fact {
     pub line: Option<String>,
     /// The thing it is on, for a loop, or the nearest to it, for a play at a place.
     pub on: Option<String>,
+    /// A named loop, if the sound belongs to one.
+    pub layer: Option<Layer>,
     /// Where it is.
     pub at: Option<Where>,
     /// The world's tick when it was played.
@@ -70,6 +101,23 @@ pub struct Fact {
     pub muffle: f32,
     /// The game's pause holds it.
     pub held: bool,
+}
+
+impl Fact {
+    pub(crate) fn matches(&self, asked: &str) -> bool {
+        if let Some((name, source)) = Layer::selection(asked) {
+            return self.layer.as_ref().is_some_and(|layer| {
+                layer.name == name && source.is_none_or(|id| id == layer.source)
+            });
+        }
+        names(&self.name, asked)
+    }
+}
+
+/// A track's name selects all of its musical layers.
+pub(crate) fn names(name: &str, asked: &str) -> bool {
+    let rest = name.strip_prefix(asked);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(": "))
 }
 
 /// A sound that was played and not heard.

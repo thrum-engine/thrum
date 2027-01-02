@@ -13,13 +13,17 @@ use std::{
 pub(crate) mod argument;
 #[cfg(feature = "sound")]
 mod batch;
+mod envelope;
+pub use envelope::SoundEnvelope;
+mod layer;
+pub use layer::SoundLayer;
 mod track;
 mod voice;
+#[cfg(feature = "sound")]
+use batch::Said;
 pub use track::{MusicAsset, MusicLayer};
 pub use voice::PlayedSound;
-use voice::{EntityVoice, Line};
-#[cfg(feature = "sound")]
-use {batch::Said, voice::LoopSource};
+use voice::{EntityVoice, Line, LoopSource};
 mod acoustics;
 #[cfg(feature = "sound")]
 mod heard;
@@ -39,15 +43,7 @@ pub use unheard::{Unheard, UnheardSound};
 
 pub use crate::definition::picture::SoundAsset;
 
-/// How far a sound played at a place carries when it does not say, in world units.
-///
-/// ```
-/// assert!(thrum::HEARD_WITHIN > 0.0);
-/// ```
-pub const HEARD_WITHIN: f32 = 32.0;
-
-/// Metres that sound goes in a second, for [`crate::PlaySound::travels`].
-const SPEED: f64 = 343.0;
+pub use place::HEARD_WITHIN;
 
 /// The most sounds on their way at once.
 const TRAVELLING: usize = 128;
@@ -263,6 +259,7 @@ pub(crate) struct UsesSound;
 
 /// Until all local screens have spoken, no random take or pitch has been drawn.
 struct PendingPlay {
+    cooldown: Option<(u64, crate::Seconds)>,
     takes: smallvec::SmallVec<[SoundAsset; 3]>,
     range: Option<[f32; 2]>,
     source: Option<Entity>,
@@ -277,6 +274,7 @@ struct PendingPlay {
 
 #[derive(Clone, Copy)]
 struct Queued {
+    cooling: bool,
     sound: PlayedSound,
     muffled: bool,
     travels: bool,
@@ -299,18 +297,20 @@ impl PendingPlay {
         self.sound.place().map(|at| Origin::Cell(at.map(cell)))
     }
 
-    fn commit(self) -> Queued {
+    fn commit(self, cooling: bool) -> Queued {
         let Self {
             sound,
             muffled,
             travels,
             line,
             source: _,
+            cooldown: _,
             spot: _,
             range: _,
             takes: _,
         } = self;
         Queued {
+            cooling,
             sound,
             muffled,
             travels,
@@ -325,6 +325,7 @@ struct WorldPlay {
     site: Location<'static>,
     sounds: smallvec::SmallVec<[u128; 3]>,
     origin: Origin,
+    source: u64,
 }
 
 /// A single stream of choices and a single occurrence counter for a whole
@@ -332,6 +333,8 @@ struct WorldPlay {
 #[derive(Default)]
 pub(crate) struct AudioDirector {
     counts: HashMap<WorldPlay, [usize; 4]>,
+    now: crate::Seconds,
+    ready: BTreeMap<(Location<'static>, u64), crate::Seconds>,
     takes: HashMap<Location<'static>, usize>,
     seed: u64,
 }
@@ -345,6 +348,34 @@ impl AudioDirector {
         mut speakers: impl Iterator<Item = std::cell::Ref<'a, Speaker>>,
     ) -> bool {
         speakers.any(|speaker| !speaker.travelling.is_empty())
+    }
+
+    fn begin(&mut self, now: crate::Seconds) {
+        self.counts.clear();
+        if now < self.now {
+            self.ready.clear();
+        }
+        self.now = now;
+        // Frame deltas arrive as f32. For example, 40 ms plus 60 ms can land two
+        // nanoseconds early. Allow one microsecond, well below a single 48 kHz sample.
+        let boundary = now + crate::Seconds::lit(0.000_001);
+        self.ready.retain(|_, until| *until > boundary);
+    }
+
+    fn cooling(&mut self, play: &PendingPlay) -> bool {
+        let Some((source, gap)) = play.cooldown else {
+            return false;
+        };
+        if gap == crate::Seconds::ZERO {
+            return false;
+        }
+        // One gate for all the takes. Ignore repeats before drawing any random numbers.
+        let key = (*play.line.at, source);
+        let std::collections::btree_map::Entry::Vacant(slot) = self.ready.entry(key) else {
+            return true;
+        };
+        slot.insert(self.now + gap);
+        false
     }
 
     fn accepts(&mut self, play: &PendingPlay, seat: usize) -> bool {
@@ -361,6 +392,8 @@ impl AudioDirector {
             site: *play.line.at,
             sounds,
             origin,
+            // Separate contacts at one point can belong to different players.
+            source: play.cooldown.map_or(0, |(source, _)| source),
         };
         let row = self.counts.entry(key).or_default();
         row[seat] += 1;
@@ -378,6 +411,10 @@ impl AudioDirector {
             if many && !self.accepts(&play, seat) {
                 continue;
             }
+            if self.cooling(&play) {
+                out.push(play.commit(true));
+                continue;
+            }
             if !play.takes.is_empty() {
                 let take = self.next_take(play.line.at, play.takes.len());
                 play.sound.sound = play.takes[take];
@@ -385,7 +422,7 @@ impl AudioDirector {
             if let Some([low, high]) = play.range {
                 play.sound.pitch = low + (high - low) * self.next_fraction();
             }
-            out.push(play.commit());
+            out.push(play.commit(false));
         }
     }
 
@@ -504,6 +541,8 @@ pub struct PlayingMusic {
 
 #[derive(Clone, Copy, Default)]
 struct ShownSettings {
+    clip: Option<SoundAsset>,
+    at: Option<place::Spot>,
     volume: Option<f32>,
     pitch: Option<f32>,
     muffle: Option<f32>,
@@ -539,6 +578,8 @@ impl<'a> Surroundings<'a> {
 /// callback simply removes its uncommitted plays from the queue.
 #[derive(Default)]
 struct SoundDraft {
+    listener: Option<place::Listener>,
+    layers: usize,
     start: usize,
     shown: Vec<(Entity, Option<ShownSettings>)>,
 }
@@ -546,6 +587,7 @@ struct SoundDraft {
 /// One screen's sound: what frame functions said this picture and what was heard before.
 #[derive(Default)]
 pub(crate) struct Speaker {
+    listener: Option<place::Listener>,
     pending: Vec<PendingPlay>,
     director: Option<Box<AudioDirector>>,
     queued: Vec<Queued>,
@@ -567,7 +609,8 @@ pub(crate) struct Speaker {
     travelling: Vec<(f64, Queued)>,
     walls: acoustics::Walls,
     rain: rain::RainMix,
-    entities: BTreeMap<Entity, EntityVoice>,
+    layers: Vec<layer::Request>,
+    entities: BTreeMap<LoopSource, EntityVoice>,
     /// The entities' places are in a 3D scene.
     deep: bool,
     /// The picture is of a tick that a tool stepped in a game it holds, whose sounds go on for it.
@@ -586,7 +629,20 @@ pub(crate) struct Speaker {
 }
 
 impl Speaker {
+    pub(crate) fn ear(&self, camera: Ear) -> Ear {
+        match self.listener {
+            Some(place::Listener { at, right }) => Ear {
+                at,
+                right,
+                ..camera
+            },
+            None => camera,
+        }
+    }
+
     pub(crate) fn begin_requests(&mut self) {
+        self.draft.listener = self.listener;
+        self.draft.layers = self.layers.len();
         self.draft.start = self.pending.len();
         self.draft.shown.clear();
     }
@@ -599,6 +655,8 @@ impl Speaker {
     }
 
     pub(crate) fn reject_requests(&mut self) {
+        self.listener = self.draft.listener;
+        self.layers.truncate(self.draft.layers);
         self.pending.truncate(self.draft.start);
         for (entity, before) in self.draft.shown.drain(..).rev() {
             if let Some(value) = before {
@@ -628,6 +686,8 @@ impl Speaker {
 
     /// Start a picture: what was shown for the last one is forgotten.
     pub(crate) fn begin(&mut self) {
+        self.listener = None;
+        self.layers.clear();
         self.pending.clear();
         self.queued.clear();
         self.shown.clear();
@@ -779,24 +839,29 @@ impl Speaker {
     pub(crate) fn sounding(&self) -> Vec<SoundingEntity> {
         self.entities
             .iter()
-            .map(|(&entity, voice)| SoundingEntity {
-                entity,
-                sound: voice.sound,
-                at: voice
-                    .place
-                    .filter(|_| !self.deep)
-                    .map(|([x, y, _], _)| Vec2 {
-                        x: Num::from(x),
-                        y: Num::from(y),
-                    }),
-                at3d: voice
-                    .place
-                    .filter(|_| self.deep)
-                    .map(|([x, y, z], _)| crate::vec3(x, y, z)),
-                muffle: voice.muffle,
-                volume: voice.volume,
-                pitch: voice.pitch,
-                held: voice.held,
+            .filter_map(|(&key, voice)| {
+                let LoopSource::Entity(entity) = key else {
+                    return None;
+                };
+                Some(SoundingEntity {
+                    entity,
+                    sound: voice.sound,
+                    at: voice
+                        .place
+                        .filter(|_| !self.deep)
+                        .map(|([x, y, _], _)| Vec2 {
+                            x: Num::from(x),
+                            y: Num::from(y),
+                        }),
+                    at3d: voice
+                        .place
+                        .filter(|_| self.deep)
+                        .map(|([x, y, z], _)| crate::vec3(x, y, z)),
+                    muffle: voice.muffle,
+                    volume: voice.volume,
+                    pitch: voice.pitch,
+                    held: voice.held,
+                })
             })
             .collect()
     }
@@ -822,6 +887,12 @@ impl Speaker {
     /// Find the places of the sounds that this picture says on a [`Spot3d`]. `find` gives one and
     /// whether the player holds it: no wall is nearer than the hand.
     pub(crate) fn find_spots(&mut self, find: &dyn Fn(Spot3d) -> Option<([f32; 3], bool)>) {
+        for shown in self.shown.values_mut() {
+            place::resolve(&mut shown.at, &mut shown.muffle, find);
+        }
+        for request in &mut self.layers {
+            request.resolve(find);
+        }
         let mut queued = std::mem::take(&mut self.pending);
         queued.retain_mut(|play| {
             let Some(spot) = play.spot.take() else {
@@ -830,6 +901,7 @@ impl Speaker {
             let Some(([x, y, z], held)) = find(spot) else {
                 self.missed(
                     &Queued {
+                        cooling: false,
                         sound: play.sound,
                         muffled: play.muffled,
                         travels: play.travels,
@@ -849,15 +921,23 @@ impl Speaker {
         self.pending = queued;
     }
 
-    pub(crate) fn direct<'a>(&mut self, others: impl ExactSizeIterator<Item = &'a mut Self>) {
+    pub(crate) fn direct<'a>(
+        &mut self,
+        now: f64,
+        others: impl ExactSizeIterator<Item = &'a mut Self>,
+    ) {
         let many = others.len() != 0;
         if !many && self.pending.is_empty() {
             return;
         }
         let director = self.director.get_or_insert_default();
-        director.counts.clear();
+        director.begin(crate::seconds(now));
         director.gather(0, many, &mut self.pending, &mut self.queued);
         for (index, other) in others.enumerate() {
+            for request in &mut other.layers {
+                request.seat = index + 1;
+            }
+            self.layers.append(&mut other.layers);
             director.gather(index + 1, many, &mut other.pending, &mut self.queued);
         }
     }
@@ -879,10 +959,17 @@ impl Speaker {
         #[cfg(not(thrum_flat))]
         let shown = &self.shown;
         #[cfg(not(thrum_flat))]
-        self.walls
-            .loops(around.places, around.dt, &mut self.entities, |entity| {
-                shown.get(&entity).is_some_and(|over| over.muffle.is_some())
-            });
+        self.walls.loops(
+            around.places,
+            around.dt,
+            &mut self.entities,
+            |entity| match entity {
+                LoopSource::Entity(id) => shown.get(&id).is_some_and(|over| over.muffle.is_some()),
+                LoopSource::Layer(name, source, _) => layer::overridden(&self.layers, name, source),
+                #[cfg(feature = "sound")]
+                LoopSource::Ambient { .. } => true,
+            },
+        );
         let weather = world.resource::<crate::Weather>();
         #[cfg(not(thrum_flat))]
         let held = crate::runtime::PublishedContext::paused(world) && !self.stepped;
@@ -914,11 +1001,7 @@ impl Speaker {
             {
                 output.give(vec![product]);
             }
-            let mut loops: BTreeMap<_, _> = self
-                .entities
-                .iter()
-                .map(|(&id, &voice)| (LoopSource::Entity(id), voice))
-                .collect();
+            let loops = &mut self.entities;
             for (source, voice) in self.rain.voices() {
                 if output.has(voice.sound) {
                     loops.insert(source, voice);
@@ -939,7 +1022,7 @@ impl Speaker {
                 .collect();
             output.picture(&Said {
                 plays: &said,
-                entities: &loops,
+                entities: loops,
                 music: (music.track, gains, music.fade),
                 listeners: &listeners,
                 volumes: around.volumes,
@@ -981,16 +1064,25 @@ impl Speaker {
                 return;
             }
             let over = shown.get(&entity).copied().unwrap_or_default();
-            let at = (sound.placed && stands).then(|| place(handle, entity));
-            let place = at.flatten().map(|at| {
+            let at = match over.at {
+                Some(spot) => {
+                    let Some(position) = spot.position() else {
+                        return;
+                    };
+                    Some(position)
+                }
+                None if sound.placed && stands => place(handle, entity),
+                None => None,
+            };
+            let place = at.map(|at| {
                 let radius = sound.radius.map_or(HEARD_WITHIN, Num::float);
                 let endless = radius >= f32::MAX;
                 (at, if endless { f32::INFINITY } else { radius })
             });
             entities.insert(
-                entity,
+                LoopSource::Entity(entity),
                 EntityVoice {
-                    sound: sound.asset,
+                    sound: over.clip.unwrap_or(sound.asset),
                     volume: over.volume.unwrap_or(sound.volume.float()),
                     pitch: over.pitch.unwrap_or(sound.pitch.float()),
                     place,
@@ -1008,6 +1100,7 @@ impl Speaker {
                 hear(handle, id, sound, at.is_some());
             });
         }
+        layer::gather(&mut self.layers, held, &mut entities);
         self.entities = entities;
     }
 
@@ -1067,6 +1160,10 @@ impl Speaker {
         starting.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut starting: Vec<_> = starting.into_iter().map(|(_, play)| play).collect();
         for play in std::mem::take(&mut self.queued) {
+            if play.cooling {
+                self.missed(&play, Unheard::CoolingDown);
+                continue;
+            }
             if play.sound.at.is_some() && around.places[0].level.is_some() {
                 self.say(play.sound.sound, |tally, name| tally.flat(name));
             }
@@ -1080,7 +1177,8 @@ impl Speaker {
             } else if self.travelling.len() == TRAVELLING {
                 self.missed(&play, Unheard::TooMany);
             } else {
-                self.travelling.push((now + away / SPEED, play));
+                self.travelling
+                    .push((now + away / f64::from(place::SPEED), play));
             }
         }
         for queued in starting {
@@ -1120,5 +1218,60 @@ impl Speaker {
             said.push((self.next_event, play, line));
             self.played.push((self.next_event, play));
         }
+    }
+}
+
+impl Speaker {
+    pub(crate) fn sound_layer(&self, name: &str, source: u64) -> Vec<PlayedSound> {
+        self.entities
+            .iter()
+            .filter_map(|(&key, voice)| {
+                let LoopSource::Layer(label, id, _) = key else {
+                    return None;
+                };
+                if (label, id) != (name, source) {
+                    return None;
+                }
+                Some(PlayedSound {
+                    sound: voice.sound,
+                    volume: voice.volume,
+                    pitch: voice.pitch,
+                    muffle: voice.muffle,
+                    radius: voice.place.map_or(HEARD_WITHIN, |(_, radius)| radius),
+                    at: voice
+                        .place
+                        .filter(|_| !self.deep)
+                        .map(|([x, y, _], _)| crate::vec2(x, y)),
+                    at3d: voice
+                        .place
+                        .filter(|_| self.deep)
+                        .map(|([x, y, z], _)| crate::vec3(x, y, z)),
+                    limit: None,
+                })
+            })
+            .collect()
+    }
+
+    #[cfg(all(feature = "sound", feature = "dev", thrum_play))]
+    pub(crate) fn layer_snapshot(&self) -> Vec<serde_json::Value> {
+        self.entities
+            .iter()
+            .filter_map(|(&key, voice)| {
+                let LoopSource::Layer(name, source, band) = key else {
+                    return None;
+                };
+                let sound = self
+                    .output
+                    .as_ref()
+                    .and_then(|output| output.name(voice.sound.id))
+                    .or(voice.sound.label);
+                Some(serde_json::json!({
+                    "name": name, "source": source.to_string(), "band": band, "sound": sound,
+                    "loaded": self.output.as_ref().is_some_and(|output| output.has(voice.sound)),
+                    "volume": voice.volume, "pitch": voice.pitch, "muffle": voice.muffle,
+                    "at": voice.place.map(|(at,_)| at), "held": voice.held,
+                }))
+            })
+            .collect()
     }
 }

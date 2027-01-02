@@ -38,17 +38,24 @@ pub(super) fn development(cargo: &Cargo<'_>, command: &GameCommand) -> bool {
 
 /// The sound mix's module and its page scripts, which a Chrome page loads.
 pub(crate) struct SoundModule {
+    pub(crate) slots: usize,
     pub(crate) mix: PathBuf,
     pub(crate) scripts: PathBuf,
 }
 
 /// The sound mix that belongs to a page's engine, when the game's catalog has sound.
-pub(crate) fn sound_module(cargo: &Cargo<'_>, stage: Stage) -> Result<Option<SoundModule>> {
-    if !cargo.assets.has_sound() {
+pub(crate) fn sound_module(
+    cargo: &Cargo<'_>,
+    stage: Stage,
+    assets: &catalog::Assets,
+) -> Result<Option<SoundModule>> {
+    let slots = assets.sound_slots();
+    if slots == 0 {
         return Ok(None);
     }
     let folder = cargo.sound_mix(stage)?;
     Ok(Some(SoundModule {
+        slots,
         mix: folder.join("mix.wasm"),
         scripts: folder,
     }))

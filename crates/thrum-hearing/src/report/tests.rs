@@ -47,6 +47,7 @@ fn fact(name: &str, kind: Kind) -> Fact {
         name: name.to_owned(),
         line: None,
         on: None,
+        layer: None,
         at: None,
         tick: None,
         volume: 1.0,
@@ -295,4 +296,46 @@ fn the_echo_is_told_last() {
     ];
     let (_, report) = heard(&parts, 1.0);
     assert_eq!(report.sounds[1].kind, Kind::Echo);
+}
+
+#[test]
+fn a_layer_solo_keeps_exactly_its_samples_and_the_full_mix_masking() {
+    let mut recorder = Recorder::new(1);
+    let voice = tone(550.0, 0.1);
+    let other = tone(560.0, 0.4);
+    let source = u64::MAX.to_string();
+    let selection = format!("layer[{source}]:local:driver");
+    recorder.only(Some(&selection));
+    for (key, id) in [(0, source.clone()), (1, String::from("0"))] {
+        let mut own = fact("motor", Kind::Loop);
+        own.layer = Some(crate::Layer {
+            name: "local:driver".to_owned(),
+            source: id,
+            band: 0,
+        });
+        recorder.tell(key, own);
+    }
+    recorder.tell(2, fact("crowd", Kind::Loop));
+    let mut expected = Vec::new();
+    for frame in 0..RATE {
+        let [v, _] = both(&voice, frame);
+        let [w, _] = both(&other, frame);
+        let whole = [v + w, v];
+        expected.push([v, 0.0]);
+        recorder.source(0, [v, 0.0]);
+        recorder.source(1, [0.0, v]);
+        recorder.source(2, [w, 0.0]);
+        recorder.whole(whole);
+        recorder.output(&[whole]);
+    }
+    assert_eq!(recorder.last(1.0), expected);
+    let report = recorder.report(1.0);
+    assert_eq!(report.sounds.len(), 1);
+    let sound = &report.sounds[0];
+    assert_eq!(sound.plays.len(), 1);
+    assert_eq!(sound.plays[0].layer.as_ref().unwrap().source, source);
+    assert!(sound.through < 0.5, "{report}");
+    assert_eq!(sound.hidden_by.as_ref().unwrap().0, "crowd");
+    recorder.only(None);
+    assert_eq!(recorder.report(1.0).sounds.len(), 2);
 }

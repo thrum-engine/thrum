@@ -1,6 +1,7 @@
 //! Source identity and the final values of each voice.
+use crate::Entity;
 #[cfg(feature = "sound")]
-use crate::{Entity, definition::rain::RainOn};
+use crate::definition::rain::RainOn;
 use crate::{Vec2, Vec3, definition::picture::SoundAsset};
 use std::panic::Location;
 /// A sound a test screen's pictures started, with its place and volume.
@@ -102,9 +103,13 @@ pub(crate) struct EntityVoice {
     pub(crate) held: bool,
 }
 
-#[cfg(feature = "sound")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LoopSource {
     Entity(Entity),
-    Ambient { listener: u64, bed: RainOn },
+    Layer(&'static str, u64, usize),
+    #[cfg(feature = "sound")]
+    Ambient {
+        listener: u64,
+        bed: RainOn,
+    },
 }

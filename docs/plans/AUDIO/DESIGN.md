@@ -224,8 +224,13 @@ It follows the tab from the start of setup, or a tab hidden during setup would p
 
 - **Sounds come from frame functions**, which run for one screen. A predicted event and its confirmation are one sound.
   A rule can't take `Audio` or the `Mix` setting.
-- **The picture's listener goes first**, then its plays, loops and music, so a play is judged from where the picture is
-  seen (`Output::finish`). In 3D that is the camera's eye before any shake.
+- **Each screen sets its listener before the mix judges any plays or loops.** The default in 3D is
+  the camera's eye before shake. `Audio::listen_from` can set another position and right axis for
+  one picture. `finish_sound` uses that same ear for walls, weather, the device and the recording.
+- **The catalog sets the storage budget.** Native mixes, recordings and the two web pages use
+  `thrum_asset::audio::table_slots` before play. The larger of the sound and track counts gets
+  an extra quarter for weather and live additions, with a floor of 256. Voice limits stay the same.
+  Restart after adding more names than the reserved space can hold.
 - **A wall is one ray** from the eye to 0.3 m short of the sound, against the level's `.walls` layers
   (`sound/acoustics.rs`). A ray that is stopped is cast once more to 5 cm above its end, or a foot that sinks into the
   ground would go dull with distance. A piece that contains the sound is passed by. New plays get eight rays a picture and are clear
@@ -237,6 +242,13 @@ It follows the tab from the start of setup, or a tab hidden during setup would p
   One played at more than twice its radius is judged at once, so it takes no place from one that will be heard.
 - **Every play is answered.** `Speaker` keeps a play until the mix says it started or why not, says the first of each
   sound and reason, and counts the rest for `status`. `TestScreen::sounds` lists only what was not refused.
+- **A cooldown is on a request.** After split views agree which plays are shared, the primary director
+  keeps an expiry for each play site and source that asked for a gap. It rejects a repeat before choosing
+  the recording or its pitch. The mixer still decides a recording's voice limit when the sound arrives.
+- **A named blend is one or two emitters.** A stable name, source and bank index keep a recording across
+  pictures. A change of recording starts a fresh emitter. The recorder keeps these identities apart even if
+  two players use the same clip. A layer solo selects the samples by source before adding them together.
+  Masking still uses the entire mix, with the selection applied before the report groups plays by recording.
 - **A live reload keeps the output**, the handle and what sounds, and gives them the new game's names
   (`Output::catalogue`).
 - **Files are read off the game's thread** on the Mac and iPhone. `sound/output/store.rs` looks at the store four times
@@ -293,8 +305,8 @@ would pass an output that ignored them. Set `THRUM_SOUND_TAP` for `thrum run` or
   knee, distance curve and QOA's noise in quiet music first.
 - **The SDK reaches only the small form.** Buses, headphones, crowds and progressive music need `thrum-audio`
   directly. It can't stop a one-shot.
-- **A play is muffled as it starts and stays so**, since only loops ask the level again. Headphones and Doppler apply
-  to emitters.
+- **A play is muffled as it starts and stays so**, since only loops ask the level again. Automatic Doppler and headphones apply
+  to emitters. The SDK's named layers also accept an explicit closing speed for a pitch shift.
 - **There is one place at a time.** A shot heard through a cave's mouth echoes as where the listener stands.
 - **A track in Chrome is downloaded whole** and held several times: by the page, its module and the worklet.
 - **No physical iPhone has been run.** The shell tells the output when the app leaves the screen

@@ -360,6 +360,11 @@ their state in components and one resource.
 **Sound** is presentation. Frame functions say what should be heard, and `sound/output.rs` tells [the
 mix](../AUDIO/DESIGN.md) only what changed. A rule asks for a sound by sending an event that a frame function hears.
 
+A frame can also name a continuous layer. The first screen to request a name and source owns it this picture.
+Its last request chooses up to two adjacent recordings. The band index stays with a recording as the control
+moves across an anchor. The same emitter path handles these bands, entity loops and rain. Only entity identities
+change during prediction. The test screen and the listening tool can inspect the resulting layer settings.
+
 ## 3D scenes
 
 - **A 3D scene is the same game.** Rules, input, saves, replay and the interface work in either dimension.

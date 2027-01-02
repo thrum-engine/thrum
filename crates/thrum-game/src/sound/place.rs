@@ -66,6 +66,26 @@ pub(crate) struct Ear {
     pub(crate) air: f32,
 }
 
+/// A screen can move its listener without changing the scene's distance or air.
+#[derive(Clone, Copy)]
+pub(super) struct Listener {
+    pub(super) at: [f32; 3],
+    pub(super) right: [f32; 3],
+}
+
+impl Listener {
+    pub(super) fn new(at: [f32; 3], right: [f32; 3]) -> Option<Self> {
+        let length = right[0].hypot(right[1]).hypot(right[2]);
+        if !at.into_iter().all(f32::is_finite) || !length.is_finite() || length < 1.0e-6 {
+            return None;
+        }
+        Some(Self {
+            at,
+            right: right.map(|part| part / length),
+        })
+    }
+}
+
 impl Ear {
     /// The ear a 2D camera gives: its centre, facing the screen.
     pub(crate) fn flat(camera: Camera2d) -> Self {
@@ -110,3 +130,38 @@ impl Ear {
         bits(self) == bits(other)
     }
 }
+
+impl Spot {
+    pub(super) fn position(self) -> Option<[f32; 3]> {
+        match self {
+            Self::Flat(p) => Some([p.x.float(), p.y.float(), 0.0]),
+            Self::Deep(p) => Some([p.x.float(), p.y.float(), p.z.float()]),
+            Self::On(_) => None,
+        }
+    }
+}
+
+pub(super) fn resolve(
+    at: &mut Option<Spot>,
+    muffle: &mut Option<f32>,
+    find: &dyn Fn(Spot3d) -> Option<([f32; 3], bool)>,
+) {
+    if let Some(Spot::On(spot)) = *at
+        && let Some(([x, y, z], held)) = find(spot)
+    {
+        *at = Some(Spot::Deep(vec3(x, y, z)));
+        if held {
+            muffle.get_or_insert(0.0);
+        }
+    }
+}
+
+/// How far a sound played at a place carries when it does not say, in world units.
+///
+/// ```
+/// assert!(thrum::HEARD_WITHIN > 0.0);
+/// ```
+pub const HEARD_WITHIN: f32 = 32.0;
+
+/// Metres that sound travels in one second.
+pub(super) const SPEED: f32 = 343.0;

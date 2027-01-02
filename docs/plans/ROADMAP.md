@@ -95,6 +95,9 @@ nine ambitions has come.*
   style, and the game goes on ([undo or keep](../../book/tools.md#undo-or-keep-what-you-changed)).
 - **An agent plays as a player does.** The `screen` tool reads the texts and buttons on the screen and presses them, and keys and
   a pad, with no window, no sound and none of the player's own saves.
+- **[A soundscape follows play](../../book/sound.md#drive-a-soundscape-from-play).** A named loop can follow a model or
+  blend its two nearest recordings by speed, load or any other value. The listening tool reports the layers and what
+  came through. A mixer test hears 220 and 440 Hz recordings meet at 330 Hz.
 - **An agent hears a game as a player does.** `thrum listen` plays a stretch and answers with a sound file, its loudness, what
   clips, what played when and what drowned what. An agent that knew nothing of it found four planted faults in a mix within
   five minutes, and two more that nobody had planted ([listen to the game](../../book/sound.md#listen-to-the-game)).

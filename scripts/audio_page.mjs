@@ -195,6 +195,17 @@ for (const [name, call] of Object.entries(calls)) {
 }
 
 {
+    // Both sides of the worklet must accept the game's table size. A catalog
+    // of 269 effects is larger than the default of 256.
+    const handle = await AudioHandle.create(module, { sounds: 336, emitters: 48, echo: true });
+    const bank = Array.from({ length: 269 }, () => handle.addSound(effect));
+    handle.startEmitter(bank.at(-1), { volume: 0.5 });
+    const output = await handle.open();
+    await until('the last loop in a large bank', () => { handle.update(); return node.peak() > 0.01; });
+    await output.close();
+}
+
+{
     // Commands and restored snapshots each carry the whole audience.
     const handle = await AudioHandle.create(module, { emitters: 4, echo: true });
     const ears = [0, 20, 40, 60].map(x => ({ position: [x, 0, 0] }));

@@ -20,6 +20,8 @@ fn the_command_plays_a_game_or_tells_of_a_file_and_never_both() {
     let read = |line: &str| asked(&words(line));
     assert!(read("").is_ok_and(|own| own.file.is_none()));
     assert!(read("--for 30 --scene Cellar --out a.wav --all").is_ok());
+    assert!(read("idle.standin.ron --no-picture --out new.wav").is_ok());
+    assert!(read("--no-picture").is_err());
     assert!(read("night.wav --all").is_ok_and(|own| own.all));
     for refused in [
         "--for 90",
@@ -41,12 +43,22 @@ fn a_recording_is_told_of_with_what_is_wrong_with_it() {
         "{}",
         told.text
     );
+    assert!(
+        told.document["recording"]["levels"]["flat"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+    assert!(told.document["recording"]["join"]["click"].is_number());
+    assert_ne!(told.document["recording"]["faults"], serde_json::json!([]));
     let answer = told.answer().expect("a picture");
     assert!(
         answer["images"][0]
             .as_str()
             .is_some_and(|png| png.len() > 1000)
     );
+    assert!(answer["mix"]["peak_dbtp"].is_number());
+    assert!(answer["mix"]["lufs"].is_number());
     let fine = wav::write(&tone(0.3, 1), None);
     let told = tell(Path::new("shot.wav"), &fine, false, None).expect("a WAV file");
     assert!(!told.text.contains("clips"), "{}", told.text);
@@ -86,6 +98,7 @@ fn a_page_has_room_for_any_name_and_any_stretch() {
         name: format!("sounds/{}", "w".repeat(300)),
         line: None,
         on: None,
+        layer: None,
         at: None,
         tick: None,
         volume: 1.0,
@@ -110,4 +123,26 @@ fn a_page_has_room_for_any_name_and_any_stretch() {
     // Its bar begins in the middle of the plots, which are from 260 to 1220.
     let [before, after] = [500, 1000].map(|x| *page.get_pixel(x, 450));
     assert!(before != after, "{before:?}");
+}
+
+#[test]
+fn a_stand_in_can_be_heard_before_there_is_a_game() {
+    let scratch = thrum_test_support::Scratch::new("motor-preview");
+    let file = scratch.path().join("idle.standin.ron");
+    let out = scratch.path().join("review/idle.wav");
+    let render = |text| super::inspect(&file, text, false, super::Picture::Skip, Some(&out));
+    let heard = render(b"Motor(hz: 80.0)").expect("a motor");
+    let cooked = &heard.document["recording"]["cooked"];
+    assert_eq!(cooked["channels"], 1);
+    assert_eq!(cooked["frames"], 192_000);
+    assert_eq!(cooked["rate_hz"], 48_000);
+    assert_eq!(cooked["bytes"], 384_032);
+    assert_eq!(
+        heard.document["recording"]["loop_faults"],
+        serde_json::json!([])
+    );
+    let bytes = crate::fs::read(&out).unwrap();
+    assert!(bytes.starts_with(b"RIFF") && bytes.len() == 4 * 48_000 * 4 + 44);
+    assert!(render(b"Friction()").is_err());
+    assert_eq!(crate::fs::read(out).unwrap(), bytes);
 }

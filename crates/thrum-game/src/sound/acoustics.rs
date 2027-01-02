@@ -4,11 +4,11 @@
 use crate::{Level3d, definition::door::Doorway, vec3};
 use std::collections::BTreeMap;
 
-use crate::{Entity, Layers, Num};
+use crate::{Layers, Num};
 
-use super::place::Ear;
 #[cfg(not(thrum_flat))]
 use super::voice::EntityVoice;
+use super::{place::Ear, voice::LoopSource};
 use crate::definition::{picture::SoundAsset, rain::RainOn};
 
 /// How the place of a 3D scene changes what is heard in it: `scene.acoustics` says it, and a
@@ -318,7 +318,7 @@ struct Wall {
 /// What the level puts between the listener and each loop, cast for a few loops in every picture.
 #[derive(Default)]
 pub(super) struct Walls {
-    loops: BTreeMap<Entity, Wall>,
+    loops: BTreeMap<LoopSource, Wall>,
     pictures: u64,
     plays: usize,
 }
@@ -380,7 +380,18 @@ impl Walls {
         &mut self,
         renumbered: &crate::game::multiplayer::prediction::births::Renumbered,
     ) {
-        renumbered.keys(&mut self.loops);
+        for (key, wall) in std::mem::take(&mut self.loops) {
+            let key = match key {
+                LoopSource::Entity(id) => {
+                    let Some(id) = renumbered.of(id) else {
+                        continue;
+                    };
+                    LoopSource::Entity(id)
+                }
+                other => other,
+            };
+            self.loops.insert(key, wall);
+        }
     }
 
     /// Begin a picture's lines.
@@ -406,8 +417,8 @@ impl Walls {
         &mut self,
         listeners: &[Place<'_>],
         dt: f32,
-        loops: &mut BTreeMap<Entity, EntityVoice>,
-        said: impl Fn(Entity) -> bool,
+        loops: &mut BTreeMap<LoopSource, EntityVoice>,
+        said: impl Fn(LoopSource) -> bool,
     ) {
         if listeners[0].level.is_none() {
             self.loops.clear();

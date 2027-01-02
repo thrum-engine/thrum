@@ -424,3 +424,36 @@ fn the_slopes_of_a_valley_answer_when_its_size_says() {
     assert_eq!(answer(Acoustics::open()), None);
     assert_eq!(answer(Acoustics::valley().echo(0.0)), None);
 }
+
+#[test]
+fn sound_layers_use_the_same_walls_as_entities_unless_overridden() -> Result {
+    let mut range = Range::new(|scene| scene.on_enter(yard));
+    range.game.step()?;
+    range.say(|audio| {
+        audio.layer(SoundLayer::new("machine").at(HIDDEN_STEP), HUM);
+        audio.layer(
+            SoundLayer::new("outside").at(HIDDEN_STEP).muffled(0.25),
+            BEEP,
+        );
+    });
+    let mut screen = range.game.screen();
+    let machine = screen.sound_layer("machine", 0);
+    assert!((machine[0].muffle - 1.).abs() < 1e-6);
+    assert!((screen.sound_layer("outside", 0)[0].muffle - 0.25).abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
+fn a_listener_beyond_the_wall_hears_its_side_of_the_room() -> Result {
+    let mut range = Range::new(|scene| scene.on_enter(yard));
+    range.game.step()?;
+    range.say(|audio| {
+        audio.layer(SoundLayer::new("tap").at(HIDDEN_STEP), HUM);
+        audio.play(BEEP).at(HIDDEN_STEP);
+        assert!(audio.listen_from([-4., 1., -8.], [1., 0., 0.]));
+    });
+    let mut screen = range.game.screen();
+    assert!(screen.sound_layer("tap", 0)[0].muffle.abs() < 1e-6);
+    assert!(screen.sounds()[0].muffle.abs() < 1e-6);
+    Ok(())
+}

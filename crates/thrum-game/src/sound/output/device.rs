@@ -17,13 +17,13 @@ use crate::sound::Speaker;
     thrum_play,
     any(target_os = "macos", target_os = "ios", target_arch = "wasm32")
 ))]
-fn and_kept(device: Box<dyn Backend>, keeps: bool) -> Box<dyn Backend> {
+fn and_kept(device: Box<dyn Backend>, keeps: bool, entries: usize) -> Box<dyn Backend> {
     #[cfg(feature = "dev")]
-    if keeps && let Ok(kept) = Mixer::unheard() {
+    if keeps && let Ok(kept) = Mixer::unheard(entries) {
         return Box::new(twin::Twin::new(device, kept));
     }
     #[cfg(not(feature = "dev"))]
-    let _: bool = keeps;
+    let _ = (keeps, entries);
     device
 }
 
@@ -40,6 +40,7 @@ pub(crate) fn open(
     if sounds.is_empty() && tracks.is_empty() && !rains {
         return;
     }
+    let entries = sounds.len().max(tracks.len());
     // A game with none of its own sounds has no store, and the rain needs none.
     let products = |live: bool| -> Box<dyn Products> {
         match store {
@@ -52,19 +53,19 @@ pub(crate) fn open(
         Hearer::Speakers => None,
         Hearer::Tap(tap) => Some(tap.clone()),
         Hearer::Nobody => {
-            if let Ok(mixer) = Mixer::unheard() {
+            if let Ok(mixer) = Mixer::unheard(entries) {
                 let output = Output::new(Box::new(mixer), products(false), sounds, tracks, deep);
                 speaker.output = Some(output);
             }
             return;
         }
     };
-    let Ok((handle, mix)) = thrum_audio::Handle::new(mixer::config()) else {
+    let Ok((handle, mix)) = thrum_audio::Handle::new(mixer::config(entries)) else {
         return;
     };
     let mixer = Mixer::with(handle, mixer::Sink::Apple(apple::Device::new(mix, tap)));
     speaker.output = Some(Output::new(
-        and_kept(Box::new(mixer), keeps),
+        and_kept(Box::new(mixer), keeps, entries),
         products(true),
         sounds,
         tracks,
@@ -84,6 +85,7 @@ pub(crate) fn open(
     if sounds.is_empty() && tracks.is_empty() && !rains {
         return;
     }
+    let entries = sounds.len().max(tracks.len());
     // A game with none of its own sounds has no store, and the rain needs none.
     let products: Box<dyn Products> = match cooked {
         Some(thrum_render::products::CookedSource::Remote(feed)) => {
@@ -95,7 +97,7 @@ pub(crate) fn open(
         return;
     };
     speaker.output = Some(Output::new(
-        and_kept(Box::new(mixer), keeps),
+        and_kept(Box::new(mixer), keeps, entries),
         products,
         sounds,
         tracks,

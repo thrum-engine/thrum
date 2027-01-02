@@ -950,6 +950,7 @@ fn the_pad_works_only_its_picture_and_a_new_occupant_starts_fresh() -> Result {
 #[test]
 fn one_world_play_per_occurrence_but_a_click_for_each_seat() -> Result {
     const CLICK: SoundAsset = SoundAsset::new("sounds/card");
+    const BUMP: SoundAsset = SoundAsset::new("sounds/bumper");
     const TAKES: [SoundAsset; 3] = [
         SoundAsset::new("sounds/hit1"),
         SoundAsset::new("sounds/hit2"),
@@ -982,6 +983,11 @@ fn one_world_play_per_occurrence_but_a_click_for_each_seat() -> Result {
                                 .at(vec2(0, 0));
                         }
                         audio.play(OTHER).at(vec2(100, 0)).radius(5.0);
+                        // The bumpers meet at the same point. Each seat reports its own contact.
+                        audio
+                            .play(BUMP)
+                            .at(vec2(0, 0))
+                            .cooldown_for(u64::from(!first), seconds(0.1));
                     },
                 );
             })
@@ -1010,5 +1016,49 @@ fn one_world_play_per_occurrence_but_a_click_for_each_seat() -> Result {
     assert_eq!(chosen(&both), chosen(&solo));
     assert_eq!(both.iter().filter(|s| s.sound == CLICK).count(), 2);
     assert_eq!(both.iter().filter(|s| s.sound == OTHER).count(), 1);
+    assert_eq!(both.iter().filter(|s| s.sound == BUMP).count(), 2);
+    Ok(())
+}
+
+#[test]
+fn sound_layers_share_a_room_and_keep_each_players_motor() -> Result {
+    let mut game = Game::new("Room")
+        .local_players(LocalPlayers::up_to(2))
+        .scene(|scene: &mut Scene| {
+            scene.players().spawn(runner).control(run);
+            scene.split(Split::per_player());
+            scene.each_frame(|me: Me, mut audio: Audio<'_>| {
+                let second = me.player() != Player::FIRST;
+                audio.layer(
+                    "room",
+                    if second {
+                        super::sound::BEEP
+                    } else {
+                        super::sound::HUM
+                    },
+                );
+                audio.layer(
+                    SoundLayer::new("drive").source(u64::from(second)),
+                    super::sound::TICK,
+                );
+            });
+        })
+        .test()?;
+    game.screen().key(Key::D, true);
+    tick(&mut game)?;
+    let (_, other) = join(&mut game)?;
+    tick(&mut game)?;
+    let room = game.screen().sound_layer("room", 0);
+    assert_eq!(room.len(), 1);
+    assert_eq!(room[0].sound, super::sound::HUM);
+    for id in 0..2 {
+        assert_eq!(game.screen().sound_layer("drive", id).len(), 1);
+    }
+    game.leave(other);
+    tick(&mut game)?;
+    assert_eq!(
+        game.screen().sound_layer("drive", 1),
+        Vec::<thrum::PlayedSound>::new()
+    );
     Ok(())
 }

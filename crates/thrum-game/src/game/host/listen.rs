@@ -76,7 +76,8 @@ impl TestGame {
         sounds: &[String],
         tracks: &[(String, Vec<String>)],
     ) -> Result {
-        let mixer = Mixer::unheard().map_err(|why| Error::invalid("listen", why))?;
+        let mixer = Mixer::unheard(sounds.len().max(tracks.len()))
+            .map_err(|why| Error::invalid("listen", why))?;
         let deep = self.is_3d();
         let mut output = Output::new(Box::new(mixer), products, sounds, tracks, deep);
         output.begins(self.screens.active().primary().seconds_f64);
@@ -185,7 +186,14 @@ impl TestGame {
                 "nothing has been played yet. `ticks` steps a paused game and tells of what it played",
             ));
         }
-        Ok(serde_json::json!({ "wav": thrum_link::picture::base64(&heard.wav()) }))
+        let mut speaker = self.screens.active().primary().speaker.borrow_mut();
+        let layers = speaker.layer_snapshot();
+        let budget = speaker.output.as_mut().map(Output::loop_budget);
+        drop(speaker);
+        Ok(serde_json::json!({
+            "wav": thrum_link::picture::base64(&heard.wav()),
+            "layers": layers, "loop_budget": budget,
+        }))
     }
 
     /// Hear one sound by itself from now on, or all of them again.

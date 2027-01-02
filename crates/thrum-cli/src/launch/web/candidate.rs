@@ -75,9 +75,9 @@ impl Server {
             .as_ref()
             .ok_or("no development game page")?
             .clone();
-        page.sound = cargo.assets.has_sound();
-        let sound = crate::launch::build::sound_module(cargo, crate::engine::Stage::Making)?
-            .map(std::sync::Arc::new);
+        let sound =
+            crate::launch::build::sound_module(cargo, crate::engine::Stage::Making, cargo.assets)?
+                .map(std::sync::Arc::new);
         inputs::write(cargo.directory, &root, pass)?;
         let active = bridge.page_ready();
         let handoff = if active {
@@ -105,7 +105,7 @@ impl Server {
         } else {
             None
         };
-        let page = page.render(number, cargo.assets.has_sheets())?;
+        let page = page.render(number, cargo.assets.has_sheets(), sound.as_deref())?;
         let old = {
             let mut edition = self.edition.lock().expect("game server edition");
             bridge.reset();
